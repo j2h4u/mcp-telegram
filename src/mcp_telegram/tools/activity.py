@@ -262,7 +262,7 @@ async def get_my_recent_activity(args: GetMyRecentActivity) -> ToolResult:
                 text_query=args.text_query,
             )
     except DaemonNotRunningError as exc:
-        return error_result(_daemon_not_running_text(exc))
+        return error_result(_daemon_not_running_text(exc), error_code=f"daemon_{exc.kind}")
 
     if err := _check_daemon_response(response):
         return err

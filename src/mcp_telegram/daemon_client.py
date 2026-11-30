@@ -30,7 +30,7 @@ from typing import Literal, NotRequired, TypedDict, Unpack, cast
 
 from . import config as _config
 from .config import ENTITY_PROFILE_DAEMON_TIMEOUT_SECONDS, load_config
-from .correlation import current_operation_id, record_correlation_id
+from .correlation import current_operation_id, record_correlation_id, record_daemon_response_cancellation
 from .daemon_ipc import REQUEST_LIMIT, get_daemon_socket_path, read_response
 
 logger = logging.getLogger(__name__)
@@ -228,6 +228,9 @@ class DaemonConnection:
         """Translate transport failures and close an interrupted response stream."""
         try:
             line = await asyncio.wait_for(read_response(self._reader), timeout=self._timeout_seconds)
+        except asyncio.CancelledError:
+            record_daemon_response_cancellation()
+            raise
         except TimeoutError as exc:
             self._writer.close()
             raise DaemonNotRunningError(

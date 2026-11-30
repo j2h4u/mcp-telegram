@@ -149,7 +149,7 @@ async def get_folder(args: GetFolder) -> ToolResult:
         async with daemon_connection() as conn:
             response = await conn.request({"method": "get_folder", "folder_id": args.folder_id})
     except DaemonNotRunningError as exc:
-        return error_result(_daemon_not_running_text(exc))
+        return error_result(_daemon_not_running_text(exc), error_code=f"daemon_{exc.kind}")
     if error := _check_daemon_response(response):
         return error
     response.pop("request_id", None)
@@ -181,7 +181,7 @@ async def manage_folder(args: ManageFolder) -> ToolResult:
             )
     except DaemonNotRunningError as exc:
         if exc.kind in {"not_running", "connect_timeout"}:
-            return error_result(_daemon_not_running_text(exc))
+            return error_result(_daemon_not_running_text(exc), error_code=f"daemon_{exc.kind}")
         return error_result(
             "Folder completion is unconfirmed.\nAction: retry the exact operation using the same operation key.",
             error_code="folder_completion_unconfirmed",

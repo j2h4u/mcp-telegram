@@ -103,7 +103,7 @@ async def submit_feedback(args: SubmitFeedback) -> ToolResult:
                 harness=args.harness,
             )
     except DaemonNotRunningError as exc:
-        return error_result(_daemon_not_running_text(exc))
+        return error_result(_daemon_not_running_text(exc), error_code=f"daemon_{exc.kind}")
 
     if err := _check_daemon_response(response):
         return err

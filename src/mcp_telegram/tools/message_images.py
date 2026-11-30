@@ -143,7 +143,7 @@ async def _run(args: MessageImage, method: str) -> ToolResult:
                 {"method": method, "dialog_id": args.exact_dialog_id, "message_id": args.message_id}
             )
     except DaemonNotRunningError as exc:
-        return error_result(_daemon_not_running_text(exc))
+        return error_result(_daemon_not_running_text(exc), error_code=f"daemon_{exc.kind}")
     if err := _check_daemon_response(response):
         return err
     try:

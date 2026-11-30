@@ -1430,7 +1430,7 @@ async def _resolve_topic_id(
             else:
                 response = await conn.list_topics(dialog=dialog_name)
     except DaemonNotRunningError as exc:
-        return error_result(_daemon_not_running_text(exc))
+        return error_result(_daemon_not_running_text(exc), error_code=f"daemon_{exc.kind}")
 
     return _project_resolved_topic(response, topic_name, dialog_id)
 
@@ -1794,7 +1794,7 @@ async def list_messages(args: ListMessages) -> ToolResult:
     try:
         response = await _request_list_messages(args, request_context, resolved_topic_id)
     except DaemonNotRunningError as exc:
-        return error_result(_daemon_not_running_text(exc))
+        return error_result(_daemon_not_running_text(exc), error_code=f"daemon_{exc.kind}")
 
     if not response.get("ok"):
         return _list_messages_response_error(response, request_context)
@@ -1947,7 +1947,7 @@ async def search_messages(args: SearchMessages) -> ToolResult:
                 until_utc=args.until_utc,
             )
     except DaemonNotRunningError as exc:
-        return error_result(_daemon_not_running_text(exc))
+        return error_result(_daemon_not_running_text(exc), error_code=f"daemon_{exc.kind}")
 
     if not response.get("ok"):
         return _search_messages_error_result(

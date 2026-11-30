@@ -72,7 +72,7 @@ def _check_public_consumption() -> list[str]:
         if isinstance(node, ast.ImportFrom) and node.module == "correlation"
         for alias in node.names
     }
-    if daemon_imports != {"current_operation_id", "record_correlation_id"}:
+    if daemon_imports != {"current_operation_id", "record_correlation_id", "record_daemon_response_cancellation"}:
         errors.append("daemon_client.py must consume the public operation and request correlation API")
 
     server_imports = {
@@ -81,7 +81,7 @@ def _check_public_consumption() -> list[str]:
         if isinstance(node, ast.ImportFrom) and node.module == "correlation"
         for alias in node.names
     }
-    if server_imports != {"correlation_context", "current_correlation_ids"}:
+    if server_imports != {"correlation_context", "current_correlation_ids", "daemon_response_was_cancelled"}:
         errors.append("server.py must consume the public correlation context API")
 
     bootstrap = [node for node in server.body if isinstance(node, ast.FunctionDef) and node.name == "bootstrap_server"]

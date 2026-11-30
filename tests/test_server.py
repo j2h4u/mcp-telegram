@@ -3296,3 +3296,101 @@ async def test_registered_folder_references_survive_missing_metadata_and_read_re
     assert conn.total_changes == before
     assert not client.mock_calls and not sink.mock_calls
     await api.shutdown_clients()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "tool_name, code, expected",
+    [
+        ("list_dialogs", "daemon_response_timeout", "local_read_unavailable"),
+        ("list_dialogs", "daemon_connect_timeout", "daemon_connect_timeout"),
+        ("submit_feedback", "daemon_response_timeout", "daemon_response_timeout"),
+    ],
+)
+async def test_daemon_timeout_classification_preserves_mutation_safety(
+    monkeypatch: pytest.MonkeyPatch, tool_name: str, code: str, expected: str
+) -> None:
+    monkeypatch.setattr(server.tools, "tool_args", lambda tool, **kwargs: object())
+
+    async def failed(_args: object) -> ToolResult:
+        return error_result("Daemon failed.\nAction: Inspect.", error_code=code, has_filter=True)
+
+    monkeypatch.setattr(server.tools, "tool_runner", failed)
+    monkeypatch.setattr(
+        server, "_account_protection_status", AsyncMock(return_value=server._account_protection_unavailable())
+    )
+    monkeypatch.setattr(server, "_schedule_telemetry", lambda _event: None)
+    result = await server.call_tool(tool_name, {})
+    error = cast(dict[str, object], cast(dict[str, object], result.structured_content)["error"])
+    assert error["code"] == expected
+    if expected == "local_read_unavailable":
+        assert "Retry the read" in cast(str, error["action"])
+
+
+@pytest.mark.asyncio
+async def test_expired_deadline_after_successful_daemon_call_has_unknown_stage(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    async def respond(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await reader.readline()
+        writer.write(b'{"ok":true}\n')
+        await writer.drain()
+        writer.close()
+        await writer.wait_closed()
+
+    socket_path = tmp_path / "daemon.sock"
+    monkeypatch.setattr(server.tools, "tool_args", lambda tool, **kwargs: object())
+    monkeypatch.setattr(server, "_TOOL_CALL_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(server, "_schedule_telemetry", lambda _event: None)
+
+    async def after_response(_args: object) -> ToolResult:
+        reader, writer = await asyncio.open_unix_connection(socket_path)
+        conn = DaemonConnection(reader, writer)
+        assert (await conn.request({"method": "test"}))["ok"] is True
+        writer.close()
+        await writer.wait_closed()
+        await asyncio.Event().wait()
+        return ToolResult()
+
+    monkeypatch.setattr(server.tools, "tool_runner", after_response)
+    async with await asyncio.start_unix_server(respond, path=socket_path):
+        result = await server.call_tool("list_dialogs", {})
+    error = cast(dict[str, object], cast(dict[str, object], result.structured_content)["error"])
+    assert error["code"] == "tool_call_timeout"
+    assert "unknown" in cast(str, error["message"])
+
+
+@pytest.mark.asyncio
+async def test_entity_timeout_without_daemon_response_evidence_remains_distinct(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(server.tools, "tool_args", lambda tool, **kwargs: object())
+
+    async def failed(_args: object) -> ToolResult:
+        return error_result("Deadline.\nAction: Retry.", error_code="entity_info_timeout")
+
+    monkeypatch.setattr(server.tools, "tool_runner", failed)
+    monkeypatch.setattr(
+        server, "_account_protection_status", AsyncMock(return_value=server._account_protection_unavailable())
+    )
+    monkeypatch.setattr(server, "_schedule_telemetry", lambda _event: None)
+    result = await server.call_tool("get_entity_info", {})
+    error = cast(dict[str, object], cast(dict[str, object], result.structured_content)["error"])
+    assert error["code"] == "entity_info_timeout"
+
+
+@pytest.mark.asyncio
+async def test_mutation_deadline_does_not_advise_blind_retry(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(server.tools, "tool_args", lambda tool, **kwargs: object())
+    monkeypatch.setattr(server, "_TOOL_CALL_TIMEOUT_SECONDS", 0.03)
+    monkeypatch.setattr(server, "_schedule_telemetry", lambda _event: None)
+
+    async def blocked(_args: object) -> ToolResult:
+        await asyncio.Event().wait()
+        return ToolResult()
+
+    monkeypatch.setattr(server.tools, "tool_runner", blocked)
+    result = await server.call_tool("submit_feedback", {})
+    error = cast(dict[str, object], cast(dict[str, object], result.structured_content)["error"])
+    assert error["code"] == "tool_call_timeout"
+    assert "mutations may have completed" in cast(str, error["action"])

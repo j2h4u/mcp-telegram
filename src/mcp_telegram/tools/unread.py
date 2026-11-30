@@ -571,7 +571,7 @@ async def get_inbox(args: GetInbox) -> ToolResult:
                 ),
             )
     except DaemonNotRunningError as exc:
-        return error_result(_daemon_not_running_text(exc), has_filter=has_inbox_filter)
+        return error_result(_daemon_not_running_text(exc), error_code=f"daemon_{exc.kind}", has_filter=has_inbox_filter)
 
     return _project_inbox_response(
         args,
@@ -598,7 +598,7 @@ async def get_unread_summary(args: GetUnreadSummary) -> ToolResult:
         async with daemon_connection() as conn:
             response = await conn.get_unread_summary(limit=args.limit)
     except DaemonNotRunningError as exc:
-        return error_result(_daemon_not_running_text(exc))
+        return error_result(_daemon_not_running_text(exc), error_code=f"daemon_{exc.kind}")
 
     if err := _check_daemon_response(response):
         return err

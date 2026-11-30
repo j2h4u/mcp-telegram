@@ -127,7 +127,7 @@ async def list_contacts(args: ListContacts) -> ToolResult:
                 {"method": "list_contacts", **args.model_dump(exclude_unset=True, exclude={"timezone"})}
             )
     except DaemonNotRunningError as exc:
-        return error_result(_daemon_not_running_text(exc))
+        return error_result(_daemon_not_running_text(exc), error_code=f"daemon_{exc.kind}")
     if error := _check_daemon_response(response):
         return error
     response.pop("request_id", None)
@@ -159,7 +159,7 @@ async def manage_contact(args: ManageContact) -> ToolResult:
             )
     except DaemonNotRunningError as exc:
         if exc.kind in {"not_running", "connect_timeout"}:
-            return error_result(_daemon_not_running_text(exc))
+            return error_result(_daemon_not_running_text(exc), error_code=f"daemon_{exc.kind}")
         return error_result(
             "Contact completion is unconfirmed.\nAction: retry the exact operation with the same operation key.",
             error_code="contact_completion_unconfirmed",

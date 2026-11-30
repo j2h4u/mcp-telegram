@@ -14,7 +14,7 @@ import sys
 import time
 import typing as t
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
 
 from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
@@ -47,7 +47,7 @@ from .config import (
     resolve_http_server_config,
     resolve_logging_config,
 )
-from .correlation import correlation_context, current_correlation_ids
+from .correlation import correlation_context, current_correlation_ids, daemon_response_was_cancelled
 from .daemon_client import AccountProtectionError, daemon_connection
 from .request_timing import standalone_operation_id
 from .runtime_logging import install_telethon_log_filter
@@ -62,6 +62,10 @@ _MCP_HTTP_SSE_ERROR_MESSAGE = "SSE response error"
 _ANYIO_CLOSED_RESOURCE_ERROR = ("anyio", "ClosedResourceError")
 _TELEMETRY_FLUSH_TIMEOUT_SECONDS = 1.0
 _TOOL_CALL_TIMEOUT_SECONDS = 30.0
+_LOCAL_READ_UNAVAILABLE_TEXT = (
+    "MCP accepted the request, but the local daemon did not respond in time. Data is temporarily unavailable.\n"
+    "Action: Retry the read later."
+)
 _OPTIONAL_DAEMON_TIMEOUT_SECONDS = 1.0
 _TELEMETRY_OUTCOMES = frozenset({"success", "tool_error", "validation_error", "exception", "cancelled"})
 _SLOW_TOOL_CALL_SECONDS = resolve_logging_config().daemon_api_slow_request_seconds
@@ -299,6 +303,43 @@ def _error_call_result(text: str, *, code: str) -> CallToolResult:
         structured_content={"error": _error_fields_from_text(text, code)},
         is_error=True,
     )
+
+
+def _unknown_timeout_result(read_only: bool) -> CallToolResult:
+    action = (
+        "Retry the read later."
+        if read_only
+        else "Check the operation outcome before retrying; mutations may have completed."
+    )
+    return _error_call_result(
+        "MCP accepted the request, but it did not finish before the deadline; the stage and cause are unknown.\n"
+        f"Action: {action}",
+        code="tool_call_timeout",
+    )
+
+
+def _normalize_local_read_timeout(tool: Tool, result: tools.ToolResult) -> tools.ToolResult:
+    if not result.is_error or not tool.annotations or not tool.annotations.read_only_hint:
+        return result
+    if result.error_code == "daemon_response_timeout" or (
+        result.error_code == "entity_info_timeout" and daemon_response_was_cancelled()
+    ):
+        return replace(
+            result,
+            content=[TextContent(type="text", text=_LOCAL_READ_UNAVAILABLE_TEXT)],
+            error_code="local_read_unavailable",
+            structured_content=None,
+        )
+    return result
+
+
+def _deadline_result(tool: Tool, telemetry: _CallTelemetry) -> CallToolResult:
+    read_only = bool(tool.annotations and tool.annotations.read_only_hint)
+    local_read = read_only and daemon_response_was_cancelled()
+    telemetry.error_code = "local_read_unavailable" if local_read else "tool_call_timeout"
+    if local_read:
+        return _error_call_result(_LOCAL_READ_UNAVAILABLE_TEXT, code="local_read_unavailable")
+    return _unknown_timeout_result(read_only)
 
 
 def _error_fields_from_text(text: str, code: str) -> dict[str, object]:
@@ -716,7 +757,7 @@ async def _execute_tool(
         )
 
     try:
-        tool_result = await tools.tool_runner(args)
+        tool_result = _normalize_local_read_timeout(tool, await tools.tool_runner(args))
         telemetry.result = tool_result
     except asyncio.CancelledError:
         telemetry.outcome = "cancelled"
@@ -725,6 +766,11 @@ async def _execute_tool(
         telemetry.outcome = "tool_error"
         telemetry.error_code = "flood_wait_kill_switch_open"
         return _protection_error_call_result(exc)
+    except TimeoutError:
+        telemetry.outcome = "exception"
+        telemetry.error_type = "TimeoutError"
+        telemetry.error_code = "tool_call_timeout"
+        return _unknown_timeout_result(bool(tool.annotations and tool.annotations.read_only_hint))
     except Exception as exc:  # noqa: BLE001 - tool boundary must classify runner failures
         telemetry.outcome = "exception"
         telemetry.error_type = type(exc).__name__
@@ -774,10 +820,7 @@ async def call_tool(name: str, arguments: dict[str, object]) -> CallToolResult:
             except TimeoutError as exc:
                 telemetry.outcome = "exception"
                 telemetry.error_type = type(exc).__name__
-                result = _error_call_result(
-                    _safe_boundary_error_text(tool_name=name, stage="runtime", exc=exc),
-                    code="tool_error",
-                )
+                result = _deadline_result(tool, telemetry)
             primary_elapsed = time.monotonic() - t0
             protection_started = time.monotonic()
             status = _account_protection_unavailable()
