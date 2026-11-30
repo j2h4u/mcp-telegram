@@ -189,7 +189,7 @@ async def test_pending_rescued_update_survives_reopen_and_replay(
         assert reopened.execute("SELECT status FROM entity_profile_refresh_state WHERE entity_id=55").fetchone() == (
             "complete",
         )
-    client = _client(tmp_path / "replay_session", delivery.writer, channel=False)
+    client = _client(tmp_path / "replay_session", delivery.writer, channel=False, fake_lease=False)
     client._safety_store = gate._safety_store
     client._safety = None
     client._mb_entity_cache.set_self_user(42, False, 999)

@@ -35,7 +35,7 @@ async def test_delivered_delete_settles_receipt_without_another_rpc(tmp_path: Pa
     profile_conn = sqlite3.connect(path)
     profile_conn.execute("UPDATE dialog_directory_state SET account_id=99 WHERE singleton=1")
     profile_conn.commit()
-    gate = _client(tmp_path / "session", writer, channel=False)
+    gate = _client(tmp_path / "session", writer, channel=False, fake_lease=False)
     lease_context = telegram_session_lease(tmp_path)
     gate.bind_session_lease(lease_context.__enter__())
     wire = _Harness()

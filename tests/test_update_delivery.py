@@ -40,6 +40,7 @@ from mcp_telegram.delivered_update import (
 from mcp_telegram.observation_order import delivered_observation_order
 from mcp_telegram.peer_access import PeerAccess
 from mcp_telegram.sqlite_writer import SQLiteWriter
+from mcp_telegram.state import TelegramSessionLease
 from mcp_telegram.sync_db import ensure_sync_schema
 from mcp_telegram.sync_transactions import write_transaction
 from mcp_telegram.telegram_delivery import ProtocolSnapshot, load_protocol_snapshot
@@ -73,7 +74,7 @@ class _Circuit:
         return "offline"
 
 
-def _client(path: Path, writer: SQLiteWriter, *, channel: bool = True) -> TelegramRpcGate:
+def _client(path: Path, writer: SQLiteWriter, *, channel: bool = True, fake_lease: bool = True) -> TelegramRpcGate:
     session = SQLiteSession(str(path))
     session.set_dc(2, "127.0.0.1", 443)
     session.auth_key = AuthKey(bytes(range(256)))
@@ -94,6 +95,8 @@ def _client(path: Path, writer: SQLiteWriter, *, channel: bool = True) -> Telegr
         scheduler_policy=TelegramRpcSchedulerConfig(),
         safety_store=safety.api(),
     )
+    if fake_lease:
+        client._session_lease = cast(TelegramSessionLease, SimpleNamespace(is_held=lambda: True))
     client._mb_entity_cache.set_self_user(99, False, 999)
     channels = [ChannelState(123, 20)] if channel else []
     client._message_box.load(SessionState(99, 0, False, 10, 3, int(DATE.timestamp()), 0, None), channels)
@@ -365,10 +368,6 @@ async def test_replacement_loop_rejects_failed_cancelled_admission_before_waitin
         entered.set()
         assert release.wait(5)
 
-    async def hold_preprocess(_client: TelegramClient, *_args: object) -> list[object]:
-        vendor_entered.set()
-        return await asyncio.Future[list[object]]()
-
     async def forbidden_vendor(_client: TelegramClient) -> None:
         raise AssertionError("failed delivery must not open vendor intake")
 
@@ -378,11 +377,20 @@ async def test_replacement_loop_rejects_failed_cancelled_admission_before_waitin
             blocker = asyncio.create_task(writer.run(hold))
             assert await asyncio.to_thread(entered.wait, 2)
         else:
-            monkeypatch.setattr(TelegramClient, "_preprocess_updates", hold_preprocess)
+            repository = client._delivery_repository
+            assert repository is not None
+            original_admit = repository.admit
+
+            async def hold_receipt(payload: bytes, count: int) -> tuple[tuple[int, int], ...]:
+                await original_admit(payload, count)
+                vendor_entered.set()
+                return await asyncio.Future[tuple[tuple[int, int], ...]]()
+
+            monkeypatch.setattr(repository, "admit", hold_receipt)
         admission = asyncio.create_task(_mixed(client))
         if stage == "committed":
             await asyncio.wait_for(vendor_entered.wait(), 2)
-            assert client._active_delivery is not None and not client._active_delivery.done.is_set()
+            assert _pending(path) is not None and client._active_delivery is None
         else:
             # The blocked real writer keeps admit queued before cancellation.
             await _wait_for_queued_admission(writer, admission, blocker)

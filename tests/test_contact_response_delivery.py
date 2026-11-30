@@ -87,7 +87,7 @@ async def test_owned_contact_response_reaches_durable_update_pipeline(tmp_path: 
     path = _database(tmp_path)
     writer = await SQLiteWriter.open(path)
     reader = open_sync_db_reader(path)
-    client = _client(tmp_path / "session", writer, channel=False)
+    client = _client(tmp_path / "session", writer, channel=False, fake_lease=False)
     lease_context = telegram_session_lease(tmp_path)
     client.bind_session_lease(lease_context.__enter__())
     wire = _Harness()
@@ -165,7 +165,7 @@ async def test_contact_response_is_queued_only_for_valid_owner(
 async def test_queued_contact_response_is_fenced_after_scope_change(tmp_path: Path) -> None:
     path = _database(tmp_path)
     writer = await SQLiteWriter.open(path)
-    client = _client(tmp_path / "session", writer, channel=False)
+    client = _client(tmp_path / "session", writer, channel=False, fake_lease=False)
     lease_context = telegram_session_lease(tmp_path)
     client.bind_session_lease(lease_context.__enter__())
     wire = _Harness()
@@ -190,7 +190,7 @@ async def test_queued_contact_response_is_fenced_after_scope_change(tmp_path: Pa
 async def test_contact_too_long_uses_messagebox_gap_path(tmp_path: Path) -> None:
     path = _database(tmp_path)
     writer = await SQLiteWriter.open(path)
-    client = _client(tmp_path / "session", writer, channel=False)
+    client = _client(tmp_path / "session", writer, channel=False, fake_lease=False)
     lease_context = telegram_session_lease(tmp_path)
     client.bind_session_lease(lease_context.__enter__())
     wire = _Harness()
