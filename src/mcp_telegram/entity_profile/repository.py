@@ -238,7 +238,7 @@ class _DeletionObserver:
         row = self._conn.execute(
             "SELECT json_extract(fields_json, '$.\"user.deleted\"'), "
             "json_extract(coverage_json, '$.\"user.deleted\".authoritative'), "
-            "json_extract(provenance_json, '$.fields.\"user.deleted\".order') "
+            "json_extract(provenance_json, '$.fields.\"user.deleted\".order'), fields_json "
             "FROM entity_profile_semantic_snapshots WHERE owner_account_id=? AND entity_id=?",
             (observation.owner_account_id, identity.dialog_id),
         ).fetchone()
@@ -249,12 +249,12 @@ class _DeletionObserver:
             if identity.observed_deleted
             else (False, False)
         )
-        if self._same_deletion_status(row, identity.observed_deleted):
+        fields = self._fields_to_apply(row, identity.observed_deleted, cleared)
+        if not fields:
             return
         ensure_entity_stub(
             self._conn, EntitySnapshot(identity.dialog_id, "user", None, None, None, observation.observed_at)
         )
-        fields = self._deletion_fields(identity.observed_deleted, cleared)
         coverage = ProfileFieldCoverage(ProfileFieldClass.PROFILE, ProfileFieldState.PRESENT, authoritative=True)
         cleared_coverage = ProfileFieldCoverage(
             ProfileFieldClass.PROFILE, ProfileFieldState.CLEARED, authoritative=True
@@ -269,6 +269,20 @@ class _DeletionObserver:
         )
         merged = store_semantic_patch(self._conn, incoming, observation)
         append_effective_history(self._conn, merged, observation, {}, {})
+
+    def _fields_to_apply(
+        self, row: tuple[object, ...] | None, deleted: bool | None, cleared: tuple[bool, bool]
+    ) -> dict[str, object]:
+        fields = self._deletion_fields(deleted, cleared)
+        if not self._same_deletion_status(row, deleted):
+            return fields
+        assert row is not None
+        current = cast(dict[str, object], json.loads(cast(str, row[3])))
+        return {
+            key: value
+            for key, value in fields.items()
+            if key != "user.deleted" and key in current and current[key] != value
+        }
 
     @staticmethod
     def _deletion_fields(deleted: bool | None, cleared: tuple[bool, bool]) -> dict[str, object]:

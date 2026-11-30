@@ -30,6 +30,7 @@ from mcp_telegram.delivered_update import DeliveredUpdate, current_delivered_upd
 from mcp_telegram.demand_composition import LinkedChatFactDemandAdapter
 from mcp_telegram.dialog_identity import capture_identity_baseline, publish_dialog_identity
 from mcp_telegram.dialog_identity_contracts import DialogIdentityObservation
+from mcp_telegram.entity_profile.reader import semantic_profile
 from mcp_telegram.event_handlers import (
     EventHandlerManager,
     UpdateProcessingBarrier,
@@ -2283,6 +2284,57 @@ async def test_new_enrichment_failure_keeps_original_delivery_pending(
     assert delivered.failed
     mock_client.get_entity.assert_not_awaited()
     assert sync_db.execute("SELECT COUNT(*) FROM messages WHERE dialog_id=42").fetchone()[0] == 0
+
+
+@pytest.mark.asyncio
+async def test_delivered_dm_user_history_preserves_identity_after_deletion(
+    mock_client: MagicMock, sync_db: _SQLiteConnection, shutdown_event: asyncio.Event
+) -> None:
+    manager = make_manager(mock_client, sync_db, shutdown_event)
+    manager.set_self_id(99)
+    sync_db.execute("UPDATE dialog_directory_state SET account_id=99 WHERE singleton=1")
+    sync_db.commit()
+    scope = TelegramAuthScope(1, 99, 2, 123)
+    cell = ScopeCell()
+    assert cell.publish(scope)
+    mock_client.retained_auth_scope.return_value = scope
+    mock_client.claim_image_scope.side_effect = cell.claim
+
+    for order, user in (
+        (2, types.User(id=101, first_name="Alice", last_name="Smith", username="alice")),
+        (3, types.User(id=101, deleted=True)),
+    ):
+        event = cast(
+            _NewMessageEvent,
+            SimpleNamespace(
+                chat_id=101,
+                message=build_mock_message(id=1000 + order, text="message"),
+                is_private=True,
+                sender=user,
+                _entities={101: user},
+            ),
+        )
+        delivery = DeliveredUpdate(order, order * 100, order, auth_scope=scope, scope_token=cell.capture())
+        with delivered_update_context(delivery):
+            await manager.on_new_message(event)
+        assert not delivery.failed
+
+    last_known = semantic_profile(sync_db, 99, 101, 400)["last_known"]
+    assert last_known == {
+        "name": {
+            "value": {"text": "Alice Smith", "is_telegram_content": True, "content_kind": "snippet"},
+            "observed_at": 200,
+            "source": "update",
+            "precision": "observed_name",
+        },
+        "username": {
+            "value": {"text": "alice", "is_telegram_content": True, "content_kind": "snippet"},
+            "observed_at": 200,
+            "source": "update",
+        },
+        "gaps": [],
+    }
+    assert sync_db.execute("SELECT COUNT(*) FROM retained_peer_identity").fetchone() == (0,)
 
 
 @pytest.mark.asyncio

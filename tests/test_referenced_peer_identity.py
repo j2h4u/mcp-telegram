@@ -1,18 +1,74 @@
 """Referenced response peers publish only authorized canonical identity facts."""
 
+import json
 import sqlite3
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 
 from telethon.tl import types
 
 from mcp_telegram.dialog_fact_observations import claim_dialog_fact
 from mcp_telegram.dialog_identity import publish_supplied_identities, read_dialog_identities
+from mcp_telegram.entity_profile.collection_repository import store_semantic_patch
+from mcp_telegram.entity_profile.contracts import ObservationBoundary, ProfileFieldObservation
 from mcp_telegram.entity_profile.repository import observe_identity_deletions
+from mcp_telegram.entity_profile.semantic_normalization import normalize_semantic_profile
 from mcp_telegram.observation_order import allocate_observation_order
 from mcp_telegram.sync_db import ensure_sync_schema
 from mcp_telegram.sync_transactions import write_transaction
 from mcp_telegram.telethon_dialog import observe_referenced_dialog_identities
+
+
+def test_repeated_deletion_clears_later_identity_without_replacing_deletion_evidence(tmp_path: Path) -> None:
+    path = tmp_path / "ordered-delete.db"
+    ensure_sync_schema(path)
+    with closing(sqlite3.connect(path)) as conn, write_transaction(conn):
+        conn.execute("UPDATE dialog_directory_state SET account_id=42 WHERE singleton=1")
+        initial = observe_referenced_dialog_identities(
+            [types.User(55, first_name="Earlier")], {55}, source="profile", observed_at=100
+        )
+        publish_supplied_identities(conn, initial, observation_order=10, owner_account_id=42)
+        observe_identity_deletions(conn, 42, initial, 10)
+        user = types.User(55, first_name="Newer", username="newer_user")
+        full = types.UserFull(
+            id=55, settings=types.PeerSettings(), notify_settings=types.PeerNotifySettings(), common_chats_count=0
+        )
+        snapshot = normalize_semantic_profile(
+            user, full, target_id=55, owner_account_id=42, observation=ObservationBoundary(300, 300)
+        )
+        identities = observe_referenced_dialog_identities([user], {55}, source="profile", observed_at=300)
+        publish_supplied_identities(conn, identities, observation_order=30, owner_account_id=42)
+        paths = {"user.first_name", "user.last_name", "user.username", "user.usernames"}
+        incoming = replace(
+            snapshot,
+            fields={k: v for k, v in snapshot.fields.items() if k in paths},
+            coverage={k: v for k, v in snapshot.coverage.items() if k in paths},
+        )
+        store_semantic_patch(conn, incoming, ProfileFieldObservation(42, 30, 300, "rpc"))
+        deleted = observe_referenced_dialog_identities(
+            [types.User(55, deleted=True)], {55}, source="directory", observed_at=200
+        )
+        observe_identity_deletions(conn, 42, deleted, 20)
+        row = conn.execute(
+            "SELECT fields_json,provenance_json FROM entity_profile_semantic_snapshots WHERE entity_id=55"
+        ).fetchone()
+        assert json.loads(row[0])["user.first_name"] == "Newer"
+        original = json.loads(row[1])["fields"]["user.deleted"]
+        repeated = observe_referenced_dialog_identities(
+            [types.User(55, deleted=True)], {55}, source="directory", observed_at=400
+        )
+        observe_identity_deletions(conn, 42, repeated, 40)
+        row = conn.execute(
+            "SELECT fields_json,provenance_json FROM entity_profile_semantic_snapshots WHERE entity_id=55"
+        ).fetchone()
+        fields, provenance = json.loads(row[0]), json.loads(row[1])
+        assert fields["user.first_name"] is None and fields["user.username"] is None
+        assert provenance["fields"]["user.deleted"] == original
+        assert conn.execute(
+            "SELECT before_json,after_json,observed_at FROM entity_profile_change_events "
+            "WHERE entity_id=55 AND change_key='user.deleted'"
+        ).fetchall() == [("false", "true", 200)]
 
 
 def test_retained_observations_are_scoped_and_never_restore_current_alias(tmp_path: Path) -> None:
