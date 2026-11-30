@@ -16,6 +16,7 @@ from ..auth_scope import TelegramAuthScope
 from ..dialog_identity import publish_supplied_identities
 from ..dialog_targeted_metadata import capture_dialog_revision, publish_targeted_categories, publish_targeted_dialog
 from ..entity_profile.contracts import ChannelReference, GroupReference, UserReference
+from ..entity_profile.repository import observe_identity_deletions
 from ..image_authorization import ScopeToken
 from ..observation_order import allocate_observation_order
 from ..peer_access import PeerAccessRejectedError
@@ -263,7 +264,10 @@ class FolderPeerMetadataDemandAdapter:
                     )
                     is not None
                 )
-                publish_supplied_identities(conn, facts, observation_order=order)
+                publish_supplied_identities(
+                    conn, facts, observation_order=order, owner_account_id=token.scope.account_id
+                )
+                observe_identity_deletions(conn, token.scope.account_id, facts, order)
                 publish_targeted_categories(conn, entities, observed_at, order)
                 SQLiteFolderSnapshotRepository(conn).reproject_current_rules_in_transaction(now=observed_at)
             if not self._client.claim_image_scope(token):

@@ -285,6 +285,29 @@ def profile_read_schemas() -> tuple[dict, dict]:
             "complete": {"type": "boolean"},
             "normalization_version": {"type": "string"},
             "acquisition": _ACQUISITION,
+            "last_known": closed(
+                {
+                    "name": closed(
+                        {
+                            "value": history_value_schema("legacy.name"),
+                            "observed_at": _TIMESTAMP,
+                            "source": {"type": "string"},
+                            "precision": {"enum": ["observed_name", "single_component"]},
+                        },
+                        ("value", "observed_at", "source", "precision"),
+                    ),
+                    "username": closed(
+                        {
+                            "value": history_value_schema("user.username"),
+                            "observed_at": _TIMESTAMP,
+                            "source": {"type": "string"},
+                        },
+                        ("value", "observed_at", "source"),
+                    ),
+                    "gaps": {"type": "array", "items": {"enum": ["name", "username"]}},
+                },
+                ("gaps",),
+            ),
         }
     )
     history = closed(

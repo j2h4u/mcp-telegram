@@ -18,6 +18,7 @@ from .dialog_identity_contracts import (
 )
 from .entity_store import PartialEntityIdentity, apply_partial_entity_identity
 from .models import DialogType
+from .retained_peer_identity import retain_observed_identity
 from .sync_transactions import require_write_transaction
 
 _SOURCES = frozenset({"directory", "realtime", "profile"})
@@ -396,16 +397,20 @@ def publish_dialog_identity(
 
 
 def publish_supplied_identities(
-    conn: sqlite3.Connection, identities: Sequence[DialogIdentityObservation], *, observation_order: int
+    conn: sqlite3.Connection,
+    identities: Sequence[DialogIdentityObservation],
+    *,
+    observation_order: int,
+    owner_account_id: int,
 ) -> None:
     """Merge facts in the caller's original-scope guarded transaction."""
     require_write_transaction(conn)
     for identity in identities:
-        _publish_supplied_identity(conn, identity, observation_order)
+        _publish_supplied_identity(conn, identity, observation_order, owner_account_id)
 
 
 def _publish_supplied_identity(
-    conn: sqlite3.Connection, identity: DialogIdentityObservation, observation_order: int
+    conn: sqlite3.Connection, identity: DialogIdentityObservation, observation_order: int, owner_account_id: int
 ) -> None:
     row = cast(
         tuple[str] | None, conn.execute("SELECT type FROM entities WHERE id=?", (identity.dialog_id,)).fetchone()
@@ -420,6 +425,7 @@ def _publish_supplied_identity(
         return
     if identity.observed_at is None:
         raise ValueError("supplied identity requires its original observation time")
+    retain_observed_identity(conn, owner_account_id, accepted, observation_order)
     apply_partial_entity_identity(conn, identity.dialog_id, _entity_identity_patch(accepted, entity_type))
     projected = replace(accepted, dialog_type=entity_type, complete=accepted.complete and entity_type == observed_type)
     publish_dialog_identity(conn, identity.dialog_id, projected, capture_identity_baseline(conn, identity.dialog_id))

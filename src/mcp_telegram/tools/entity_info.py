@@ -908,6 +908,7 @@ class GetEntityInfo(ToolArgs):
 
     Optional section/cursor/limit selects bounded retained collection or observed
     history pages. No section returns scalar facts and collection progress.
+    For deleted accounts, semantic.last_known shows previously observed identity; its username is historical and cannot resolve current requests.
     Field observation age is separate from acquisition age and coverage.
     Photo dates describe uploads; change bounds describe local observations,
     not action dates or actors. Avatar history contains metadata only; no download capability. The `type` field tells you which kind was

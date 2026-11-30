@@ -584,3 +584,18 @@ async def test_full_user_pair_preserves_owned_timeout_without_publishing_section
     finally:
         await service.shutdown()
         conn.close()
+
+
+async def test_real_full_user_pair_retains_original_identity_evidence(tmp_path: Path) -> None:
+    conn, service = _prepare(tmp_path / "identity-pair.sqlite")
+    coordinator = service.refresh_coordinator  # type: ignore[attr-defined]
+    assert coordinator is not None
+    try:
+        await run_ready_slice(EntityProfileDemandAdapter(coordinator))
+        assert conn.execute(
+            "SELECT field,value,observed_at,source FROM retained_peer_identity "
+            "WHERE owner_account_id=99 AND entity_id=42 ORDER BY field"
+        ).fetchall() == [("name", "Target", 100, "profile"), ("username", "target", 100, "profile")]
+    finally:
+        await service.shutdown()  # type: ignore[attr-defined]
+        conn.close()

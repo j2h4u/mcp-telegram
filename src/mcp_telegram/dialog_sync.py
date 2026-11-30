@@ -20,9 +20,12 @@ from .dialog_fact_observations import claim_dialog_fact
 from .dialog_identity import capture_identity_baseline, publish_dialog_identity
 from .dialog_identity_contracts import IDENTITY_OMITTED, DialogIdentityObservation
 from .entity_profile.membership import MembershipSignalCounts
+from .entity_profile.repository import bound_profile_account, observe_identity_deletions
 from .flood import TelegramRpcThrottled
+from .image_authorization import ScopeToken
 from .maintenance_logging import log_maintenance_cycle
 from .observation_order import allocate_observation_order
+from .retained_peer_identity import retain_observed_identity
 from .sqlite_writer import SQLiteWriter
 from .sync_transactions import write_transaction
 from .telegram_access import ACCESS_LOST_ERRORS
@@ -145,6 +148,16 @@ class DialogReconciliationWorker:
         del dialog_id
         raise exc
 
+    def _identity_scope_valid(self, conn: sqlite3.Connection, token: ScopeToken | None) -> bool:
+        capture = getattr(self._client, "capture_image_scope", None)
+        if not callable(capture):
+            return token is None
+        claim = getattr(self._client, "claim_image_scope", None)
+        if token is None or not callable(claim) or not claim(token):
+            return False
+        owner = self._profile_owner_account_id
+        return owner is None or (token.scope.account_id == owner and bound_profile_account(conn) == owner)
+
     def _persist_light_dialog(  # noqa: PLR0913, PLR0917
         self,
         conn: sqlite3.Connection,
@@ -153,20 +166,32 @@ class DialogReconciliationWorker:
         dialog_revision: int,
         identity_revision: int | None,
         observation_order: int | None = None,
+        identity_scope: ScopeToken | None = None,
+        observed_at: int | None = None,
     ) -> tuple[bool, str | None]:
         fields = _extract_entity_fields(entity)
-        snapshot_at = int(time.time())
+        snapshot_at = int(time.time()) if observed_at is None else observed_at
         observation = observe_dialog_identity(entity, dialog_id=dialog_id, source="profile", observed_at=snapshot_at)
         with write_transaction(conn):
+            if not self._identity_scope_valid(conn, identity_scope):
+                return False, None
             cursor = conn.execute(
                 _UPDATE_DIALOG_ENTITY_SQL,
                 (fields["members"], fields["created"], snapshot_at, dialog_id, dialog_revision),
             )
             if cursor.rowcount != 1:
                 return False, None
+            owner = self._profile_owner_account_id
             identity_published = _publish_light_identity(
-                conn, dialog_id, observation, identity_revision, observation_order
+                conn,
+                dialog_id,
+                observation,
+                identity_revision,
+                observation_order,
+                owner_account_id=owner if identity_scope is not None else None,
             )
+            if not self._identity_scope_valid(conn, identity_scope):
+                raise RuntimeError("dialog identity scope changed")
             current = cast(
                 tuple[int, int] | None,
                 conn.execute(
@@ -201,21 +226,26 @@ class DialogReconciliationWorker:
             return False, None
         owner = self._profile_owner_account_id
         observation_order = await self._writer.run(allocate_observation_order)
+        capture = getattr(self._client, "capture_image_scope", None)
+        captured = capture() if callable(capture) else None
+        identity_scope = captured if isinstance(captured, ScopeToken) else None
         try:
             entity = await self._client.get_entity(dialog_id)
+            observed_at = int(time.time())
             accepted, successor = await self._writer.run(
                 lambda db: self._persist_light_dialog(
-                    db, dialog_id, entity, dialog_revision, identity_revision, observation_order
+                    db,
+                    dialog_id,
+                    entity,
+                    dialog_revision,
+                    identity_revision,
+                    observation_order,
+                    identity_scope,
+                    observed_at,
                 )
             )
-            if refresh_topics and self._topic_refresher is not None and is_topic_capable(entity):
-                observation_order = await self._writer.run(allocate_observation_order)
-                topic_count = await self._refresh_forum_topics(dialog_id, entity)
-                logger.debug(
-                    "recon_light_pass_forum_topics dialog_id=%d count=%d",
-                    dialog_id,
-                    topic_count,
-                )
+            if accepted and refresh_topics:
+                await self._refresh_light_topics(dialog_id, entity)
             return accepted, successor
         except (
             TelegramRpcThrottled,
@@ -228,6 +258,11 @@ class DialogReconciliationWorker:
             if await self._handle_light_error(exc, dialog_id, observation_order, owner):
                 return None, None
         return False, None
+
+    async def _refresh_light_topics(self, dialog_id: int, entity: _EntityLike) -> None:
+        if self._topic_refresher is not None and is_topic_capable(entity):
+            count = await self._refresh_forum_topics(dialog_id, entity)
+            logger.debug("recon_light_pass_forum_topics dialog_id=%d count=%d", dialog_id, count)
 
     async def _handle_light_error(
         self, exc: Exception, dialog_id: int, observation_order: int, owner: int | None
@@ -304,29 +339,42 @@ class DialogReconciliationWorker:
         return count
 
 
-def _publish_light_identity(
+def _ordered_light_identity(
+    conn: sqlite3.Connection, dialog_id: int, observation: DialogIdentityObservation, observation_order: int
+) -> DialogIdentityObservation:
+    name = observation.name
+    username = observation.username
+    if name is not IDENTITY_OMITTED and not claim_dialog_fact(conn, dialog_id, "name", observation_order):
+        name = IDENTITY_OMITTED
+    if username is not IDENTITY_OMITTED and not claim_dialog_fact(conn, dialog_id, "username", observation_order):
+        username = IDENTITY_OMITTED
+    return replace(
+        observation,
+        name=name,
+        username=username,
+        complete=observation.complete and name is not IDENTITY_OMITTED and username is not IDENTITY_OMITTED,
+    )
+
+
+def _publish_light_identity(  # noqa: PLR0913
     conn: sqlite3.Connection,
     dialog_id: int,
     observation: DialogIdentityObservation | None,
     identity_revision: int | None,
     observation_order: int | None,
+    *,
+    owner_account_id: int | None = None,
 ) -> bool:
     if observation is None or capture_identity_baseline(conn, dialog_id) != identity_revision:
         return False
     if observation_order is not None:
-        name = observation.name
-        username = observation.username
-        if name is not IDENTITY_OMITTED and not claim_dialog_fact(conn, dialog_id, "name", observation_order):
-            name = IDENTITY_OMITTED
-        if username is not IDENTITY_OMITTED and not claim_dialog_fact(conn, dialog_id, "username", observation_order):
-            username = IDENTITY_OMITTED
-        observation = replace(
-            observation,
-            name=name,
-            username=username,
-            complete=observation.complete and name is not IDENTITY_OMITTED and username is not IDENTITY_OMITTED,
-        )
-    return publish_dialog_identity(conn, dialog_id, observation, identity_revision)
+        observation = _ordered_light_identity(conn, dialog_id, observation, observation_order)
+    published = publish_dialog_identity(conn, dialog_id, observation, identity_revision)
+    if published and owner_account_id is not None:
+        retain_observed_identity(conn, owner_account_id, observation, observation_order)
+        if observation_order is not None:
+            observe_identity_deletions(conn, owner_account_id, (observation,), observation_order)
+    return published
 
 
 class DialogLightReconciliationDemandAdapter:

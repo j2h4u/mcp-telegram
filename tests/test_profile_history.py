@@ -88,6 +88,18 @@ def test_known_legacy_composite_compares_without_splitting_names(db: sqlite3.Con
     }
 
 
+def test_deleted_transition_is_observed_but_first_deleted_is_not_a_transition(db: sqlite3.Connection) -> None:
+    with write_transaction(db):
+        first = merge("user.deleted", None, True)
+        assert append_profile_history(db, replace(first, comparable_paths=frozenset())) == 0
+        assert append_profile_history(db, merge("user.deleted", False, True)) == 1
+    row = rows(db)[0]
+    assert row[3] == "user.deleted"
+    assert json.loads(cast(str, row[5])) is False
+    assert json.loads(cast(str, row[6])) is True
+    assert row[10:12] == (30, "rpc")
+
+
 def test_exact_note_entities_and_private_role_are_preserved(db: sqlite3.Connection) -> None:
     before = {"text": " \tA😀e\u0301\n", "entities": [{"offset": 2, "length": 3, "constructor": "MessageEntityBold"}]}
     after = {"text": " \tA😀e\u0301\n\n", "entities": [{"offset": 2, "length": 3, "constructor": "MessageEntityBold"}]}

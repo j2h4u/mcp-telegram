@@ -4,9 +4,10 @@ import sqlite3
 from typing import Protocol
 
 from ..dialog_identity import publish_dialog_identity, publish_supplied_identities
-from ..entity_profile.repository import bound_profile_account
+from ..entity_profile.repository import bound_profile_account, observe_identity_deletions
 from ..image_authorization import ScopeToken
 from ..messages.sqlite_bundle import ReceivedMessageScopeChangedError
+from ..retained_peer_identity import retain_observed_identity
 from ..sync_transactions import write_transaction
 from .contracts import ForwardGapPage, FullHistoryPage
 
@@ -29,9 +30,16 @@ def publish_page_identities(  # noqa: PLR0913 - transaction observation context
     try:
         with write_transaction(conn):
             _require_scope(conn, port, scope)
-            if page.identity is not None:
-                publish_dialog_identity(conn, dialog_id, page.identity, identity_revision)
-            publish_supplied_identities(conn, page.referenced_identities, observation_order=observation_order)
+            if page.identity is not None and publish_dialog_identity(conn, dialog_id, page.identity, identity_revision):
+                retain_observed_identity(conn, scope.scope.account_id, page.identity, observation_order)
+            publish_supplied_identities(
+                conn,
+                page.referenced_identities,
+                observation_order=observation_order,
+                owner_account_id=scope.scope.account_id,
+            )
+            identities = page.referenced_identities + ((page.identity,) if page.identity is not None else ())
+            observe_identity_deletions(conn, scope.scope.account_id, identities, observation_order)
             _require_scope(conn, port, scope)
     except ReceivedMessageScopeChangedError:
         return False

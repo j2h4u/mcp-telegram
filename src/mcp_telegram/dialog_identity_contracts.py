@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .models import DialogType
 
@@ -44,3 +44,6 @@ class DialogIdentityObservation:
     complete: bool = False
     source: str = "realtime"
     observed_at: int | None = None
+    retain_public_name: bool = field(default=False, compare=False)
+    retain_username: bool = field(default=False, compare=False)
+    observed_deleted: bool | None = field(default=None, compare=False)

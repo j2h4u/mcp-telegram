@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -70,6 +70,107 @@ def _seed_dialog(conn: sqlite3.Connection, dialog_id: int, *, needs_refresh: int
 
 def _user(dialog_id: int, name: str = "Alice") -> object:
     return SimpleNamespace(id=dialog_id, access_hash=1, first_name=name, forum=False)
+
+
+@pytest.mark.asyncio
+async def test_recon_rejects_revoked_scope_even_without_profile_owner(
+    sync_db: sqlite3.Connection, shutdown_event: asyncio.Event
+) -> None:
+    _seed_dialog(sync_db, 100, needs_refresh=1)
+    scope = topic_scope()
+
+    class Client:
+        capture_image_scope = scope.capture
+        claim_image_scope = scope.claim
+
+        async def get_entity(self, peer: object) -> types.User:
+            scope.begin_change()
+            return types.User(id=100, first_name="New", username="new")
+
+    count = await DialogReconciliationWorker(
+        Client(), sync_db, shutdown_event, writer=inline_writer(sync_db)
+    ).run_light_pass()
+    assert count == 0
+    assert sync_db.execute("SELECT name,username,needs_refresh FROM dialogs WHERE dialog_id=100").fetchone() == (
+        "Old",
+        None,
+        1,
+    )
+
+
+@pytest.mark.asyncio
+async def test_recon_rolls_back_if_scope_changes_during_publication(
+    sync_db: sqlite3.Connection, shutdown_event: asyncio.Event
+) -> None:
+    _seed_dialog(sync_db, 100, needs_refresh=1)
+    seed_topic_account(sync_db, 100)
+    scope = topic_scope()
+
+    class Client:
+        capture_image_scope = scope.capture
+        claims = 0
+
+        def claim_image_scope(self, token: object) -> bool:
+            self.claims += 1
+            return self.claims == 1
+
+        async def get_entity(self, peer: object) -> types.User:
+            return types.User(id=100, first_name="Alice", username="alice")
+
+    with pytest.raises(RuntimeError, match="scope changed"):
+        await DialogReconciliationWorker(
+            Client(), sync_db, shutdown_event, writer=inline_writer(sync_db), profile_owner_account_id=1
+        ).run_light_pass()
+    assert sync_db.execute("SELECT name,needs_refresh FROM dialogs WHERE dialog_id=100").fetchone() == ("Old", 1)
+    assert sync_db.execute("SELECT COUNT(*) FROM retained_peer_identity").fetchone() == (0,)
+    assert sync_db.execute("SELECT COUNT(*) FROM entity_profile_semantic_snapshots").fetchone() == (0,)
+
+
+@pytest.mark.asyncio
+async def test_recon_retains_original_observation_time_and_records_deletion(
+    sync_db: sqlite3.Connection, shutdown_event: asyncio.Event, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed_dialog(sync_db, 100, needs_refresh=1)
+    seed_topic_account(sync_db, 100)
+    scope = topic_scope()
+    now = 100
+    monkeypatch.setattr("mcp_telegram.dialog_sync.time.time", lambda: now)
+
+    class Client:
+        capture_image_scope = scope.capture
+        claim_image_scope = scope.claim
+        deleted = False
+
+        async def get_entity(self, peer: object) -> types.User:
+            nonlocal now
+            now = 200 if self.deleted else 100
+            return types.User(id=100, first_name="Alice", username="alice", deleted=self.deleted)
+
+    client = Client()
+    writer = inline_writer(sync_db)
+    original_run = writer.run
+
+    async def delayed_write[T](operation: Callable[[sqlite3.Connection], T]) -> T:
+        nonlocal now
+        now += 10
+        return await original_run(operation)
+
+    writer.run = delayed_write  # type: ignore[method-assign]
+    worker = DialogReconciliationWorker(client, sync_db, shutdown_event, writer=writer, profile_owner_account_id=1)
+    assert await worker.run_light_pass() == 1
+    assert sync_db.execute(
+        "SELECT field,value,observed_at FROM retained_peer_identity WHERE owner_account_id=1 ORDER BY field"
+    ).fetchall() == [("name", "Alice", 100), ("username", "alice", 100)]
+    sync_db.execute("UPDATE dialogs SET needs_refresh=1 WHERE dialog_id=100")
+    sync_db.commit()
+    client.deleted = True
+    assert await worker.run_light_pass() == 1
+    assert sync_db.execute(
+        "SELECT field,value,observed_at FROM retained_peer_identity WHERE owner_account_id=1 ORDER BY field"
+    ).fetchall() == [("name", "Alice", 100), ("username", "alice", 100)]
+    assert sync_db.execute(
+        "SELECT after_json,observed_at FROM entity_profile_change_events WHERE entity_id=100 AND change_key='user.deleted'"
+    ).fetchall() == [("true", 200)]
 
 
 @pytest.mark.asyncio
