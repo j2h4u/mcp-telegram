@@ -3394,3 +3394,47 @@ async def test_mutation_deadline_does_not_advise_blind_retry(monkeypatch: pytest
     error = cast(dict[str, object], cast(dict[str, object], result.structured_content)["error"])
     assert error["code"] == "tool_call_timeout"
     assert "mutations may have completed" in cast(str, error["action"])
+
+
+async def test_registered_recent_activity_context_uses_sqlite_and_matches_schema(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path = tmp_path / "sync.db"
+    ensure_sync_schema(db_path)
+    conn = sqlite3.connect(db_path)
+    now = int(time.time())
+    conn.executemany(
+        "INSERT INTO messages (dialog_id,message_id,sent_at,text,sender_id,out,reply_to_msg_id) VALUES (?,?,?,?,?,?,?)",
+        [(42, 1, now - 20, "own", None, 1, None), (42, 2, now - 10, "reply", 42, 0, 1)],
+    )
+    conn.commit()
+    api = make_server(conn=conn)
+    api._runtime_observation_sink = None
+    socket_path = tmp_path / "activity.sock"
+
+    @asynccontextmanager
+    async def connection(*_args: object, **_kwargs: object) -> AsyncIterator[DaemonConnection]:
+        reader, writer = await asyncio.open_unix_connection(str(socket_path))
+        try:
+            yield DaemonConnection(reader, writer)
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    monkeypatch.setattr("mcp_telegram.tools.activity.daemon_connection", connection)
+    monkeypatch.setattr(server, "daemon_connection", connection)
+    monkeypatch.setattr(server, "_schedule_telemetry", lambda _event: None)
+    async with await asyncio.start_unix_server(api.handle_client, path=socket_path):
+        result = _call_tool_result(
+            await server.call_tool("get_my_recent_activity", {"dialog_kinds": ["all"], "context": 0})
+        )
+    assert result.is_error is not True
+    payload = cast(dict[str, object], result.structured_content)
+    validate(payload, _tool_output_schema(server.tool_by_name["get_my_recent_activity"]))
+    comments = cast(list[dict[str, object]], payload["comments"])
+    context = cast(list[dict[str, object]], comments[0]["context"])
+    assert context[0]["text"] == "reply"
+    assert context[0]["relations"] == ["reply"]
+    assert context[0]["is_telegram_content"] is True
+    await api.shutdown_clients()
+    conn.close()

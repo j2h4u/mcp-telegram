@@ -1,7 +1,7 @@
 """GetMyRecentActivity MCP tool — Phase 999.1."""
 
 from collections.abc import Mapping
-from typing import cast
+from typing import TypedDict, cast
 
 from mcp.types import ToolAnnotations
 from pydantic import Field, field_validator
@@ -49,6 +49,38 @@ GET_MY_RECENT_ACTIVITY_OUTPUT_SCHEMA = {
                     "history_sync_state": {"type": "string"},
                     "reply_count": {"type": "integer"},
                     "reactions": {"type": "array", "items": {"type": "object"}},
+                    "context": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "dialog_id": {"type": "integer"},
+                                "message_id": {"type": "integer"},
+                                "sent_at": {"type": ["integer", "null"]},
+                                "text": {"type": ["string", "null"]},
+                                "sender_id": {"type": ["integer", "null"]},
+                                "sender_name": {"type": ["string", "null"]},
+                                "out": {"type": ["boolean", "null"]},
+                                "available": {"type": "boolean"},
+                                "is_telegram_content": {"type": "boolean"},
+                                "relations": {"type": "array", "items": {"type": "string"}},
+                            },
+                            "required": [
+                                "dialog_id",
+                                "message_id",
+                                "sent_at",
+                                "text",
+                                "sender_id",
+                                "sender_name",
+                                "out",
+                                "available",
+                                "relations",
+                                "is_telegram_content",
+                            ],
+                            "additionalProperties": False,
+                        },
+                    },
+                    "context_truncated": {"type": "boolean"},
                     "navigation": {
                         "type": "object",
                         "properties": {
@@ -106,6 +138,11 @@ GET_MY_RECENT_ACTIVITY_OUTPUT_SCHEMA = {
 }
 
 
+class _ContextOptions(TypedDict, total=False):
+    context: int
+    include_replies_outside_window: bool
+
+
 class GetMyRecentActivity(ToolArgs):
     """Show messages the connected account sent in recent non-DM chats by default.
 
@@ -148,6 +185,16 @@ class GetMyRecentActivity(ToolArgs):
     text_query: str | None = Field(
         default=None,
         description="Optional case-insensitive substring filter applied to message text.",
+    )
+    context: int | None = Field(
+        default=None,
+        ge=0,
+        le=20,
+        description="Local chronological neighbors per side; 0 includes direct relations only. Up to 500 supplemental messages per response and 500 candidate neighbors per side; context_truncated marks incomplete or uninspected context.",
+    )
+    include_replies_outside_window: bool = Field(
+        default=False,
+        description="Include direct parent and incoming replies outside the time window; enables direct relations even without context.",
     )
 
     _normalize_dialog_kinds = field_validator("dialog_kinds", mode="before")(normalize_activity_dialog_kinds)
@@ -225,6 +272,11 @@ def _structured_comment(comment: Mapping[str, object]) -> dict[str, object]:
         },
     }
     _add_media_if_present(result, serialized["media"])
+    if "context" in comment:
+        result["context"] = [
+            {**item, "is_telegram_content": True} for item in cast(list[dict[str, object]], comment["context"])
+        ]
+        result["context_truncated"] = comment["context_truncated"]
     return result
 
 
@@ -253,6 +305,11 @@ def _chronological_comments(comments: list[Mapping[str, object]]) -> list[Mappin
 async def get_my_recent_activity(args: GetMyRecentActivity) -> ToolResult:
     try:
         async with daemon_connection() as conn:
+            context_options: _ContextOptions = {}
+            if args.context is not None:
+                context_options["context"] = args.context
+            if args.include_replies_outside_window:
+                context_options["include_replies_outside_window"] = True
             response = await conn.get_my_recent_activity(
                 since_hours=args.since_hours,
                 limit=args.limit,
@@ -260,6 +317,7 @@ async def get_my_recent_activity(args: GetMyRecentActivity) -> ToolResult:
                 sent_after=args.sent_after,
                 sent_before=args.sent_before,
                 text_query=args.text_query,
+                **context_options,
             )
     except DaemonNotRunningError as exc:
         return error_result(_daemon_not_running_text(exc), error_code=f"daemon_{exc.kind}")
