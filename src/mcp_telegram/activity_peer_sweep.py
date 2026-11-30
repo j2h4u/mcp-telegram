@@ -37,7 +37,7 @@ from .activity_substrate import ActivityClient, call_with_timeout
 from .dialog_identity import ensure_dialog_identity_baseline, publish_dialog_identity, publish_supplied_identities
 from .dialog_identity_contracts import DialogIdentityObservation
 from .entity_profile.membership import MembershipSignalCounts
-from .entity_profile.repository import bound_profile_account
+from .entity_profile.repository import bound_profile_account, observe_identity_deletions
 from .flood import TelegramRpcThrottled, _raise_if_latched
 from .hydration_queue import HydrationPriority
 from .image_authorization import ScopeToken
@@ -47,6 +47,7 @@ from .messages.sqlite_bundle import ReceivedMessageScopeChangedError, insert_mes
 from .messages.telegram_adapter import extract_dialog_id, extract_message_row
 from .observation_order import allocate_observation_order
 from .own_only import enroll_own_only_sync_dialog
+from .retained_peer_identity import retain_observed_identity
 from .sqlite_writer import SQLiteWriter
 from .sync_transactions import require_write_transaction, write_transaction
 from .telegram_access import ACCESS_LOST_ERRORS
@@ -235,6 +236,18 @@ def _require_sweep_scope(conn: sqlite3.Connection, request: PeerSweepRequest, sc
         raise ReceivedMessageScopeChangedError
 
 
+def _publish_sweep_primary_identity(
+    conn: sqlite3.Connection,
+    identity: DialogIdentityObservation | None,
+    revision: int,
+    scope: ScopeToken,
+    *,
+    order: int,
+) -> None:
+    if identity is not None and publish_dialog_identity(conn, identity.dialog_id, identity, revision):
+        retain_observed_identity(conn, scope.scope.account_id, identity, order)
+
+
 def _extract_and_persist_sweep_messages(  # noqa: PLR0913, PLR0917 - atomic page and observation context
     conn: sqlite3.Connection,
     request: PeerSweepRequest,
@@ -250,10 +263,14 @@ def _extract_and_persist_sweep_messages(  # noqa: PLR0913, PLR0917 - atomic page
     try:
         with write_transaction(conn):
             _require_sweep_scope(conn, request, scope)
-            publish_supplied_identities(conn, referenced, observation_order=observation_order)
+            publish_supplied_identities(
+                conn, referenced, observation_order=observation_order, owner_account_id=scope.scope.account_id
+            )
             if request.accept_page is not None and not request.accept_page(conn):
                 _require_sweep_scope(conn, request, scope)
                 return SweepResult(0, None, None, completed=False, accepted=False)
+            identities = referenced + ((identity,) if identity is not None else ())
+            observe_identity_deletions(conn, scope.scope.account_id, identities, observation_order)
             try:
                 extracted, genuinely_new_keys = _extract_sweep_messages(conn, request, batch)
             except Exception:
@@ -268,8 +285,7 @@ def _extract_and_persist_sweep_messages(  # noqa: PLR0913, PLR0917 - atomic page
                     profile_owner_account_id=request.profile_owner_account_id,
                 )
                 membership_counts.append(result.membership_counts)
-            if identity is not None:
-                publish_dialog_identity(conn, request.dialog_id, identity, identity_revision)
+            _publish_sweep_primary_identity(conn, identity, identity_revision, scope, order=observation_order)
             _require_sweep_scope(conn, request, scope)
     except ReceivedMessageScopeChangedError:
         return SweepResult(0, None, None, completed=False, accepted=False)

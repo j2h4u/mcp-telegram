@@ -1015,6 +1015,107 @@ def _stage_min_user_directory_generation(db_path: Path) -> None:
         conn.close()
 
 
+def test_directory_retains_observed_identity_before_later_clear(tmp_path: Path) -> None:
+    from mcp_telegram.daemon_api import DaemonAPIServer, _ResolverEntityCache
+    from mcp_telegram.dialog_identity import publish_supplied_identities
+    from mcp_telegram.resolver import NotFound, Resolved
+    from mcp_telegram.telethon_dialog import observe_referenced_dialog_identities
+
+    path = tmp_path / "identity-evidence.db"
+    ensure_sync_schema(path)
+    conn = _open_sync_db(path)
+    directory = CanonicalDialogDirectory(_FakeClient([]), path, asyncio.Event(), writer=_writer(path))
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    try:
+        directory._bind_account(conn, 99)
+        with write_transaction(conn):
+            conn.execute(
+                "INSERT INTO entities(id,type,name,username,updated_at) VALUES(55,'user','Previous','previous_user',1)"
+            )
+            conn.execute(
+                "INSERT INTO dialogs(dialog_id,name,username,type) VALUES(55,'Previous','previous_user','user')"
+            )
+            server = object.__new__(DaemonAPIServer)
+            server._conn = conn
+            assert server._resolve_local_dialog_username("previous_user", "@previous_user") == Resolved(55, "Previous")
+            directory._start_generation(conn, 1)
+            directory._stage_facts(
+                conn,
+                1,
+                (
+                    RawDialogFact(
+                        55, types.User(55, first_name="Previous", username="previous_user"), _dialog(55, 8), now
+                    ),
+                ),
+                folder_id=None,
+                account_id=99,
+                observation_order=10,
+                field_observed_at=101,
+            )
+            directory._stage_facts(
+                conn,
+                1,
+                (RawDialogFact(55, types.User(55, deleted=True), _dialog(55, 8), now),),
+                folder_id=None,
+                account_id=99,
+                observation_order=11,
+                field_observed_at=202,
+            )
+            statements: list[str] = []
+            conn.set_trace_callback(statements.append)
+            directory._stage_facts(
+                conn,
+                1,
+                (RawDialogFact(55, types.User(55, deleted=True), _dialog(55, 8), now),),
+                folder_id=None,
+                account_id=99,
+                observation_order=12,
+                field_observed_at=203,
+            )
+            conn.set_trace_callback(None)
+            assert not any("INSERT INTO entity_profile_semantic_snapshots" in sql for sql in statements)
+            directory._stage_facts(
+                conn,
+                1,
+                (RawDialogFact(56, types.User(56, deleted=True), _dialog(56, 8), now),),
+                folder_id=None,
+                account_id=99,
+                observation_order=13,
+                field_observed_at=204,
+            )
+            conn.execute(
+                "UPDATE dialog_directory_state SET ordinary_status='complete',pinned_main_status='complete',pinned_archive_status='complete'"
+            )
+            assert directory._publish_if_complete(conn, 1, 99)
+            assert _ResolverEntityCache(conn).get_by_username("previous_user") is None
+            assert server._resolve_local_dialog_username("previous_user", "@previous_user") == NotFound(
+                "@previous_user"
+            )
+            conn.execute("INSERT INTO dialogs(dialog_id) VALUES (57)")
+            replacement = observe_referenced_dialog_identities(
+                [types.User(57, first_name="New owner", username="previous_user")],
+                {57},
+                source="profile",
+                observed_at=205,
+            )
+            publish_supplied_identities(conn, replacement, observation_order=14, owner_account_id=99)
+            assert _ResolverEntityCache(conn).get_by_username("previous_user") == (57, "New owner")
+            assert server._resolve_local_dialog_username("previous_user", "@previous_user") == Resolved(57, "New owner")
+        rows = conn.execute(
+            "SELECT field,value,observed_at,source,observation_order FROM retained_peer_identity "
+            "WHERE owner_account_id=99 AND entity_id=55 ORDER BY field"
+        ).fetchall()
+        assert rows == [("name", "Previous", 101, "directory", 10), ("username", "previous_user", 101, "directory", 10)]
+        assert conn.execute(
+            "SELECT before_json,after_json FROM entity_profile_change_events "
+            "WHERE owner_account_id=99 AND entity_id=55 AND change_key='user.deleted'"
+        ).fetchall() == [("false", "true")]
+        assert conn.execute("SELECT COUNT(*) FROM entity_profile_change_events WHERE entity_id=56").fetchone() == (0,)
+        assert conn.execute("SELECT username FROM entities WHERE id=55").fetchone() == (None,)
+    finally:
+        conn.close()
+
+
 def _stage_repeated_peer_directory_facts(db_path: Path) -> None:
     ensure_sync_schema(db_path)
     conn = _open_sync_db(db_path)

@@ -132,6 +132,58 @@ def _table_info(conn: sqlite3.Connection, table: str) -> list[TableInfoRow]:
     return cast(list[TableInfoRow], _fetchall_rows(conn, f"PRAGMA table_info({table})"))
 
 
+def test_v107_upgrade_preserves_v106_catalogue_without_inventing_history(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with monkeypatch.context() as old:
+        old.setattr(sync_db_module, "_CURRENT_SCHEMA_VERSION", 106)
+        ensure_sync_schema(db_path)
+
+    tables = ("dialogs", "entities", "entity_profile_field_observations")
+    with _sqlite_connection(db_path) as conn:
+        assert _fetchone_int(conn, "SELECT MAX(version) FROM schema_version") == 106
+        assert (
+            _fetchone_int(
+                conn, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='retained_peer_identity'"
+            )
+            == 0
+        )
+        conn.execute(
+            "INSERT INTO dialogs(dialog_id,name,type,username,identity_observed_at,identity_complete,identity_source) "
+            "VALUES (42,'Catalogue name','user','catalogue_name',123,1,'directory')"
+        )
+        conn.execute(
+            "INSERT INTO entities(id,type,name,username,updated_at) VALUES (42,'user','Profile name','profile_name',124)"
+        )
+        conn.execute("INSERT INTO entity_profile_field_observations VALUES (42,'name',7,5,124,'rpc')")
+        conn.commit()
+        before = {table: _fetchall_rows(conn, f"SELECT * FROM {table}") for table in tables}
+
+    ensure_sync_schema(db_path)
+    with _sqlite_connection(db_path) as conn:
+        assert _fetchone_int(conn, "SELECT MAX(version) FROM schema_version") == 107
+        assert {table: _fetchall_rows(conn, f"SELECT * FROM {table}") for table in tables} == before
+        assert _fetchall_rows(conn, "SELECT * FROM retained_peer_identity") == []
+        assert [(row[1], row[5]) for row in _table_info(conn, "retained_peer_identity") if row[5]] == [
+            ("owner_account_id", 1),
+            ("entity_id", 2),
+            ("field", 3),
+        ]
+        conn.execute("INSERT INTO retained_peer_identity VALUES (7,42,'name','first',125,'update',6)")
+        conn.execute("INSERT INTO retained_peer_identity VALUES (8,42,'name','second',126,'update',7)")
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("INSERT INTO retained_peer_identity VALUES (7,42,'name','duplicate',127,'update',8)")
+        conn.commit()
+
+    ensure_sync_schema(db_path)
+    with _sqlite_connection(db_path) as conn:
+        assert {table: _fetchall_rows(conn, f"SELECT * FROM {table}") for table in tables} == before
+        assert _fetchall_rows(conn, "SELECT owner_account_id,entity_id,field,value FROM retained_peer_identity") == [
+            (7, 42, "name", "first"),
+            (8, 42, "name", "second"),
+        ]
+
+
 def _downgrade_media_tables_to_v43(conn: sqlite3.Connection) -> None:
     """Recreate current media tables with the pre-v44 kind CHECK for upgrade tests."""
     index_rows = _fetchall_rows(

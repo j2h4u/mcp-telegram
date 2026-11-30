@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import cast
 
@@ -43,6 +43,7 @@ from ..own_only_contracts import CHANNEL_PEER_ID_OFFSET
 from ..reactions.contracts import ReactionObservationBoundary
 from ..reading.sqlite_projection import last_retained_message_key, read_retained_message_action_page
 from ..resolver import latinize
+from ..retained_peer_identity import retain_observed_identity
 from ..sync_transactions import read_snapshot, require_write_transaction, write_savepoint
 from ..telegram_demand_progress import WorkKey, WorkRevision
 from ..telegram_rpc_consumers import DemandKind
@@ -72,7 +73,10 @@ from .contracts import (
     ProfileAcquisitionEvidence,
     ProfileCollectionItem,
     ProfileCollectionPage,
+    ProfileFieldClass,
+    ProfileFieldCoverage,
     ProfileFieldObservation,
+    ProfileFieldState,
     ProfileSemanticSnapshot,
     SuppliedDialogFacts,
     SuppliedProfileUser,
@@ -219,6 +223,140 @@ class _ValidatedReceipt:
     observation_completed_at: int
 
 
+class _DeletionObserver:
+    """Apply account-scoped deletion observations without profile refresh policy."""
+
+    def __init__(self, conn: sqlite3.Connection, *, allow_catalog_creation: bool = False) -> None:
+        self._conn = conn
+        self._allow_catalog_creation = allow_catalog_creation
+
+    def observe_user_deletion(self, identity: DialogIdentityObservation, observation: ProfileFieldObservation) -> None:
+        """Apply one full User's deletion flag through the canonical semantic history owner."""
+        if not self._eligible_deletion_observation(identity, observation):
+            return
+        if not claim_dialog_fact(self._conn, identity.dialog_id, "user.deleted", observation.order):
+            return
+        row = self._conn.execute(
+            "SELECT json_extract(fields_json, '$.\"user.deleted\"'), "
+            "json_extract(coverage_json, '$.\"user.deleted\".authoritative'), "
+            "json_extract(provenance_json, '$.fields.\"user.deleted\".order'), fields_json "
+            "FROM entity_profile_semantic_snapshots WHERE owner_account_id=? AND entity_id=?",
+            (observation.owner_account_id, identity.dialog_id),
+        ).fetchone()
+        if row is not None and isinstance(row[2], int) and row[2] > observation.order:
+            return
+        cleared = (
+            self._retire_deleted_identity(identity.dialog_id, observation)
+            if identity.observed_deleted
+            else (False, False)
+        )
+        fields = self._fields_to_apply(row, identity.observed_deleted, cleared)
+        if not fields:
+            return
+        ensure_entity_stub(
+            self._conn, EntitySnapshot(identity.dialog_id, "user", None, None, None, observation.observed_at)
+        )
+        coverage = ProfileFieldCoverage(ProfileFieldClass.PROFILE, ProfileFieldState.PRESENT, authoritative=True)
+        cleared_coverage = ProfileFieldCoverage(
+            ProfileFieldClass.PROFILE, ProfileFieldState.CLEARED, authoritative=True
+        )
+        incoming = ProfileSemanticSnapshot(
+            identity.dialog_id,
+            observation.owner_account_id,
+            fields,
+            {key: cleared_coverage if value is None else coverage for key, value in fields.items()},
+            ObservationBoundary(),
+            endpoint="supplied.User",
+        )
+        merged = store_semantic_patch(self._conn, incoming, observation)
+        append_effective_history(self._conn, merged, observation, {}, {})
+
+    def _fields_to_apply(
+        self, row: tuple[object, ...] | None, deleted: bool | None, cleared: tuple[bool, bool]
+    ) -> dict[str, object]:
+        fields = self._deletion_fields(deleted, cleared)
+        if not self._same_deletion_status(row, deleted):
+            return fields
+        assert row is not None
+        current = cast(dict[str, object], json.loads(cast(str, row[3])))
+        return {
+            key: value
+            for key, value in fields.items()
+            if key != "user.deleted" and key in current and current[key] != value
+        }
+
+    @staticmethod
+    def _deletion_fields(deleted: bool | None, cleared: tuple[bool, bool]) -> dict[str, object]:
+        fields: dict[str, object] = {"user.deleted": deleted}
+        if cleared[0]:
+            fields.update({"user.first_name": None, "user.last_name": None})
+        if cleared[1]:
+            fields.update({"user.username": None, "user.usernames": []})
+        return fields
+
+    @staticmethod
+    def _same_deletion_status(row: tuple[object, ...] | None, deleted: bool | None) -> bool:
+        return bool(row is not None and row[1] == 1 and row[0] is not None and bool(row[0]) == deleted)
+
+    def _eligible_deletion_observation(
+        self, identity: DialogIdentityObservation, observation: ProfileFieldObservation
+    ) -> bool:
+        if identity.observed_deleted is None or observation.source == "min":
+            return False
+        return (
+            identity.dialog_id > 0
+            and identity.dialog_id != observation.owner_account_id
+            and bound_profile_account(self._conn) == observation.owner_account_id
+            and (
+                self._allow_catalog_creation
+                or self._conn.execute("SELECT 1 FROM entities WHERE id=?", (identity.dialog_id,)).fetchone() is not None
+            )
+        )
+
+    def _retire_deleted_identity(self, entity_id: int, observation: ProfileFieldObservation) -> tuple[bool, bool]:
+        name = self._claim_identity_clear(entity_id, "name", observation.order)
+        username = self._claim_identity_clear(entity_id, "username", observation.order)
+        current = self._conn.execute("SELECT name,username FROM entities WHERE id=?", (entity_id,)).fetchone()
+        clear_name = name and current is not None and current[0] is not None
+        clear_username = username and current is not None and current[1] is not None
+        if clear_name or clear_username:
+            apply_partial_entity_identity(
+                self._conn,
+                entity_id,
+                PartialEntityIdentity(
+                    observed_at=observation.observed_at, name_observed=clear_name, username_observed=clear_username
+                ),
+            )
+        self._retire_dialog_identity(entity_id, observation, name=name, username=username)
+        return name, username
+
+    def _claim_identity_clear(self, entity_id: int, field: str, order: int) -> bool:
+        if claim_dialog_fact(self._conn, entity_id, field, order):
+            return True
+        row = self._conn.execute(
+            "SELECT observation_order FROM dialog_fact_observations WHERE dialog_id=? AND field=?", (entity_id, field)
+        ).fetchone()
+        return row is not None and row[0] == order
+
+    def _retire_dialog_identity(
+        self, entity_id: int, observation: ProfileFieldObservation, *, name: bool, username: bool
+    ) -> None:
+        if not name and not username:
+            return
+        publish_dialog_identity(
+            self._conn,
+            entity_id,
+            DialogIdentityObservation(
+                entity_id,
+                name=None if name else IDENTITY_OMITTED,
+                username=None if username else IDENTITY_OMITTED,
+                source="realtime",
+                observed_at=observation.observed_at,
+            ),
+            capture_identity_baseline(self._conn, entity_id),
+        )
+
+
 class EntityProfileRepository:
     """Read and write entity profiles without making Telegram calls."""
 
@@ -245,6 +383,9 @@ class EntityProfileRepository:
                 columns = set()
             self._column_cache[table] = columns
         return columns
+
+    def observe_user_deletion(self, identity: DialogIdentityObservation, observation: ProfileFieldObservation) -> None:
+        _DeletionObserver(self._conn).observe_user_deletion(identity, observation)
 
     def _profile_sections(self, entity_id: int) -> tuple[str, ...]:
         if entity_id == bound_profile_account(self._conn):
@@ -2221,6 +2362,7 @@ class EntityProfileRepository:
         ):
             return False
         self._finish_observed_commit(cursor.entity_id, accepted, reset_owner, commit.field_observation)
+        self._retain_profile_identity(commit, accepted)
         self._store_semantic_commit(commit, history_base, history_evidence)
         if cursor.next_section == "full_profile":
             self._finish_native_verification_attempt(cursor.entity_id, commit)
@@ -2244,6 +2386,22 @@ class EntityProfileRepository:
             raise sqlite3.OperationalError("entity profile cursor advance was rejected")
         self.persist_group_created(cursor.entity_id, commit.dialog_created)
         return True
+
+    def _retain_profile_identity(self, commit: EntitySectionCommit, accepted: frozenset[str] | None) -> None:
+        identity = commit.dialog_identity_observation
+        observation = commit.field_observation
+        if identity is None or observation is None or accepted is None or observation.source == "min":
+            return
+        retain_observed_identity(
+            self._conn,
+            observation.owner_account_id,
+            replace(
+                identity,
+                retain_public_name=identity.retain_public_name and "name" in accepted,
+                retain_username=identity.retain_username and "username" in accepted,
+            ),
+            observation.order,
+        )
 
     def _owned_history_base(
         self, entity_id: int, observation: ProfileFieldObservation | None
@@ -2470,6 +2628,7 @@ class EntityProfileRepository:
     ) -> None:
         if not self._read_entity_stub(identity.dialog_id):
             return
+        self.observe_user_deletion(identity, observation)
         name = identity.name
         username = identity.username
         if name is not IDENTITY_OMITTED and not claim_dialog_fact(
@@ -2486,6 +2645,8 @@ class EntityProfileRepository:
             username=username,
             complete=name is not IDENTITY_OMITTED and username is not IDENTITY_OMITTED,
         )
+        if observation.source != "min":
+            retain_observed_identity(self._conn, observation.owner_account_id, identity, observation.order)
         baseline = capture_identity_baseline(self._conn, identity.dialog_id)
         patch = {
             name: value
@@ -3085,6 +3246,7 @@ class EntityProfileRepository:
         if not self._write_pair_detail(cursor, detail, full_profile, personal_channel, now=now, accepted=accepted):
             return None
         self._finish_observed_commit(cursor.entity_id, accepted, reset_owner, observation)
+        self._retain_profile_identity(full_profile, accepted)
         self._store_semantic_commit(full_profile, history_base, history_evidence)
         self._finish_native_verification_attempt(cursor.entity_id, full_profile)
         self._write_pair_section(cursor.entity_id, "full_profile", full_profile, detail, now=now)
@@ -4554,6 +4716,25 @@ def bound_profile_account(conn: sqlite3.Connection) -> int | None:
         conn.execute("SELECT account_id FROM dialog_directory_state WHERE singleton=1").fetchone(),
     )
     return int(cast(int, row[0])) if row and row[0] is not None else None
+
+
+def observe_identity_deletions(
+    conn: sqlite3.Connection,
+    owner: int,
+    identities: Sequence[DialogIdentityObservation],
+    order: int,
+    *,
+    allow_catalog_creation: bool = False,
+) -> None:
+    """Project explicitly supplied full User deletion flags using their original scope."""
+    profiles = _DeletionObserver(conn, allow_catalog_creation=allow_catalog_creation)
+    for identity in identities:
+        if identity.observed_deleted is None or identity.observed_at is None:
+            continue
+        observation = ProfileFieldObservation(
+            owner, order, identity.observed_at, "update" if identity.source == "realtime" else "rpc"
+        )
+        profiles.observe_user_deletion(identity, observation)
 
 
 _STORY_COVERAGE_REPAIR_VERSION = 2

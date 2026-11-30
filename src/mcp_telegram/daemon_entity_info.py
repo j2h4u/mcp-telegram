@@ -728,7 +728,17 @@ class DaemonEntityInfoService:
                 SQLiteFolderSnapshotRepository(conn).reproject_current_rules_in_transaction(now=observation.observed_at)
         for identity in facts.sidecar_identities:
             profiles.publish_supplied_identity(identity, observation)
-        publish_supplied_identities(conn, facts.referenced_identities, observation_order=observation.order)
+        publish_supplied_identities(
+            conn,
+            facts.referenced_identities,
+            observation_order=observation.order,
+            owner_account_id=observation.owner_account_id,
+        )
+        for identity in facts.referenced_identities:
+            if identity.observed_at is not None:
+                profiles.observe_user_deletion(
+                    identity, dataclass_replace(observation, observed_at=identity.observed_at)
+                )
 
     def _write_profile_avatar_intake[T](
         self,

@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import math
 import sqlite3
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -69,7 +70,7 @@ def semantic_profile(conn: sqlite3.Connection, owner: int, entity: int, now: int
     paths = cast(dict[str, object], paths) if isinstance(paths, dict) else {}
     coverage = _object(row[1])
     evidence = _field_evidence(coverage, paths, now, profile_value_paths(_object(row[0])))
-    return {
+    result: dict[str, object] = {
         "fields": project_profile_fields(_object(row[0])),
         "field_evidence": evidence,
         "availability": "retained" if _object(row[0]) else "not_observed",
@@ -77,6 +78,117 @@ def semantic_profile(conn: sqlite3.Connection, owner: int, entity: int, now: int
         "normalization_version": row[3],
         "acquisition": _acquisition_evidence(provenance, row[5:7], now),
     }
+    deleted = _mapping(coverage.get("user.deleted"))
+    if (
+        _object(row[0]).get("user.deleted") is True
+        and deleted.get("state") == "present"
+        and deleted.get("authoritative") is True
+    ):
+        result["last_known"] = _last_known_identity(conn, owner, entity, _mapping(paths.get("user.deleted")))
+    return result
+
+
+def _last_known_identity(
+    conn: sqlite3.Connection, owner: int, entity: int, deletion: dict[str, object]
+) -> dict[str, object]:
+    """Project bounded, account-fenced past identity evidence preceding deletion."""
+    cutoff = deletion.get("order")
+    candidates: dict[str, list[tuple[int, int | float, str, str, bool]]] = {"name": [], "username": []}
+    if type(cutoff) is int and cutoff > 0:
+        rows = cast(
+            list[tuple[object, ...]],
+            conn.execute(
+                "SELECT field,value,observed_at,source,observation_order FROM retained_peer_identity "
+                "WHERE owner_account_id=? AND entity_id=? AND observation_order<?",
+                (owner, entity, cutoff),
+            ).fetchall(),
+        )
+        for field, value, observed_at, source, order in rows:
+            if field in candidates:
+                _add_identity_candidate(candidates[cast(str, field)], value, observed_at, source, order)
+        _collect_history_identity(conn, owner, entity, cutoff, candidates)
+    return _project_last_known_candidates(candidates)
+
+
+def _project_last_known_candidates(
+    candidates: dict[str, list[tuple[int, int | float, str, str, bool]]],
+) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for field, values in candidates.items():
+        if values:
+            order, observed_at, source, value, partial = max(values, key=lambda item: item[0])
+            del order
+            result[field] = {
+                "value": project_history_value("legacy.name" if field == "name" else "user.username", value),
+                "observed_at": observed_at,
+                "source": source,
+                **({"precision": "single_component" if partial else "observed_name"} if field == "name" else {}),
+            }
+    result["gaps"] = [field for field in ("name", "username") if field not in result]
+    return result
+
+
+def _add_identity_candidate(
+    candidates: list[tuple[int, int | float, str, str, bool]],
+    value: object,
+    observed_at: object,
+    source: object,
+    order: object,
+) -> None:
+    if not isinstance(value, str) or not value.strip() or source not in ("rpc", "update", "directory", "profile"):
+        return
+    if type(order) is not int or order <= 0:
+        return
+    if type(observed_at) in (int, float) and math.isfinite(cast(float, observed_at)) and cast(float, observed_at) >= 0:
+        candidates.append((order, cast(int | float, observed_at), cast(str, source), value, False))
+
+
+def _collect_history_identity(
+    conn: sqlite3.Connection,
+    owner: int,
+    entity: int,
+    cutoff: int,
+    candidates: dict[str, list[tuple[int, int | float, str, str, bool]]],
+) -> None:
+    rows = cast(
+        list[tuple[object, ...]],
+        conn.execute(
+            "WITH events AS (SELECT * FROM entity_profile_change_events "
+            "WHERE owner_account_id=? AND entity_id=? AND change_key IN "
+            "('legacy.name','legacy.username','user.username','user.first_name','user.last_name')), "
+            "facts AS (SELECT event_id,change_key,json_extract(after_json,'$') AS value,observed_at,source,"
+            "observation_order AS sequence,observation_started_at AS started,observation_completed_at AS completed "
+            "FROM events WHERE json_type(after_json)='text' UNION ALL "
+            "SELECT event_id,change_key,json_extract(before_json,'$'), "
+            "json_extract(previous_provenance_json,'$.\"'||change_key||'\".observed_at'), "
+            "json_extract(previous_provenance_json,'$.\"'||change_key||'\".source'), "
+            "json_extract(previous_provenance_json,'$.\"'||change_key||'\".order'), "
+            "json_extract(previous_provenance_json,'$.\"'||change_key||'\".observation_started_at'), "
+            "json_extract(previous_provenance_json,'$.\"'||change_key||'\".observation_completed_at') "
+            "FROM events WHERE json_type(before_json)='text'), "
+            "ranked AS (SELECT *,row_number() OVER (PARTITION BY change_key "
+            "ORDER BY sequence DESC,event_id DESC) AS rank FROM facts "
+            "WHERE typeof(sequence)='integer' AND sequence>0 AND sequence<? "
+            "AND typeof(observed_at) IN ('integer','real') AND observed_at>=0 AND observed_at<=1.7976931348623157e308 "
+            "AND source IN ('rpc','update','directory','profile') AND length(trim(value))>0) "
+            "SELECT change_key,value,observed_at,source,sequence,started,completed FROM ranked WHERE rank=1",
+            (owner, entity, cutoff),
+        ).fetchall(),
+    )
+    parts: dict[tuple[int, int | float, str, object, object], dict[str, str]] = {}
+    for key, value, observed_at, source, order, started, completed in rows:
+        key = cast(str, key)
+        target = "username" if key in {"user.username", "legacy.username"} else "name"
+        accepted: list[tuple[int, int | float, str, str, bool]] = []
+        _add_identity_candidate(accepted, value, observed_at, source, order)
+        if accepted and key in {"user.first_name", "user.last_name"}:
+            seq, at, src, text, _ = accepted[0]
+            parts.setdefault((seq, at, src, started, completed), {})[key] = text
+        else:
+            candidates[target].extend(accepted)
+    for (order, at, source, _, _), names in parts.items():
+        value = " ".join(names[key] for key in ("user.first_name", "user.last_name") if key in names)
+        candidates["name"].append((order, at, source, value, len(names) == 1))
 
 
 def _field_evidence(

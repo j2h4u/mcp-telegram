@@ -30,7 +30,8 @@ from .sync_transactions import enable_runtime_writes, write_transaction
 _DIALOG_LISTING_EVIDENCE_MIGRATION = 104
 _RICH_TERMINAL_REPAIR_MIGRATION = 105
 _RICH_ELIGIBILITY_REPAIR_MIGRATION = 106
-_CURRENT_SCHEMA_VERSION = _RICH_ELIGIBILITY_REPAIR_MIGRATION
+_RETAINED_PEER_IDENTITY_MIGRATION = 107
+_CURRENT_SCHEMA_VERSION = _RETAINED_PEER_IDENTITY_MIGRATION
 _TODO_MEDIA_MIGRATION = 103
 _RICH_COMPOSITION_MIGRATION = 102
 _TOPIC_ATTRIBUTION_CORRECTION_MIGRATION = 101
@@ -5136,6 +5137,21 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:  # noqa: PLR0915
         current = _apply_migration_105(conn, current)
     if _CURRENT_SCHEMA_VERSION >= _RICH_ELIGIBILITY_REPAIR_MIGRATION:
         current = _apply_migration_106(conn, current)
+    if _CURRENT_SCHEMA_VERSION >= _RETAINED_PEER_IDENTITY_MIGRATION:
+        current = _apply_migration(
+            conn,
+            current,
+            _RETAINED_PEER_IDENTITY_MIGRATION,
+            [
+                (
+                    "CREATE TABLE retained_peer_identity (owner_account_id INTEGER NOT NULL CHECK(owner_account_id>0), "
+                    "entity_id INTEGER NOT NULL CHECK(entity_id>0), field TEXT NOT NULL CHECK(field IN ('name','username')), "
+                    "value TEXT NOT NULL CHECK(length(value)>0), observed_at INTEGER NOT NULL CHECK(observed_at>=0), "
+                    "source TEXT NOT NULL, observation_order INTEGER NOT NULL CHECK(observation_order>0), "
+                    "PRIMARY KEY(owner_account_id,entity_id,field)) WITHOUT ROWID"
+                ),
+            ],
+        )
     logger.info("sync_db migrations applied through version %d", _CURRENT_SCHEMA_VERSION)
 
 

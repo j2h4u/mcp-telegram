@@ -83,6 +83,183 @@ def conn(make_synced_db: Callable[[], sqlite3.Connection]) -> sqlite3.Connection
     return conn
 
 
+@pytest.mark.parametrize("known", [False, True])
+async def test_deleted_profile_last_known_at_registered_mcp_boundary(
+    conn: sqlite3.Connection,
+    monkeypatch: pytest.MonkeyPatch,
+    registered_validator: Draft202012Validator,
+    known: bool,
+) -> None:
+    full = types.UserFull(
+        id=42, settings=types.PeerSettings(), notify_settings=types.PeerNotifySettings(), common_chats_count=0
+    )
+    snapshot = normalize_semantic_profile(
+        types.User(id=42, deleted=True),
+        full,
+        target_id=42,
+        owner_account_id=77,
+        observation=ObservationBoundary(200, 201),
+    )
+    with write_savepoint(conn):
+        store_semantic_snapshot(conn, snapshot, 100)
+        if known:
+            conn.execute(
+                "INSERT INTO retained_peer_identity(owner_account_id,entity_id,field,value,observed_at,source,observation_order) VALUES (77,42,'name','Retained Name',120,'directory',4)"
+            )
+            conn.execute(
+                "INSERT INTO retained_peer_identity(owner_account_id,entity_id,field,value,observed_at,source,observation_order) VALUES (77,42,'username','old_user',130,'update',5)"
+            )
+            conn.execute(
+                "INSERT INTO entity_profile_change_events(owner_account_id,entity_id,observation_order,change_key,category,"
+                "before_json,after_json,previous_provenance_json,observed_at,source) VALUES (77,42,9,'user.username','profile',?,?,?,?, 'update')",
+                (
+                    json.dumps("old_user"),
+                    "null",
+                    json.dumps({"user.username": {"order": 6, "observed_at": 140.5, "source": "rpc"}}),
+                    150,
+                ),
+            )
+        conn.execute(
+            "INSERT INTO retained_peer_identity(owner_account_id,entity_id,field,value,observed_at,source,observation_order) VALUES (88,42,'username','other_account',140,'update',6)"
+        )
+    service = _test_service(conn, limits=RefreshLimits(), account_id=77)
+    monkeypatch.setattr(service, "_write_profiles", AsyncMock(side_effect=AssertionError("read queued writer")))
+
+    @asynccontextmanager
+    async def connection():
+        async def get_entity_info(**kwargs: object):
+            return await service.get_entity_info(kwargs)
+
+        yield SimpleNamespace(get_entity_info=get_entity_info)
+
+    monkeypatch.setattr(entity_info, "_bounded_daemon_connection", connection)
+    before = conn.total_changes
+    tool = await entity_info.get_entity_info(entity_info.GetEntityInfo(exact_entity_id=42))
+    assert not tool.is_error
+    result = cast(
+        dict, server._project_tool_result("get_entity_info", tool, server._CallTelemetry()).structured_content
+    )
+    registered_validator.validate(result)
+    assert result["semantic"]["fields"]["user.deleted"] is True
+    past = result["semantic"]["last_known"]
+    if known:
+        assert past["name"]["value"]["text"] == "Retained Name"
+        assert past["username"]["value"]["text"] == "old_user"
+        assert past["name"]["source"] == "directory" and past["username"]["source"] == "rpc"
+        assert past["username"]["observed_at"] == "1970-01-01T00:02:20+00:00"
+        assert past["gaps"] == []
+    else:
+        assert past["gaps"] == ["name", "username"]
+    assert "other_account" not in json.dumps(result)
+    assert conn.total_changes == before
+    await service.shutdown()
+
+
+def test_last_known_history_requires_original_provenance_and_same_observation(conn: sqlite3.Connection) -> None:
+    from mcp_telegram.entity_profile.reader import _last_known_identity
+
+    def event(key: str, before: object, after: object, order: int, previous: dict[str, object]) -> None:
+        conn.execute(
+            "INSERT INTO entity_profile_change_events(owner_account_id,entity_id,observation_order,change_key,category,"
+            "before_json,after_json,previous_provenance_json,observed_at,source) VALUES (77,42,?,?, 'profile',?,?,?,?, 'update')",
+            (order, key, json.dumps(before), json.dumps(after), json.dumps(previous), order * 10),
+        )
+
+    with write_savepoint(conn):
+        event("user.first_name", None, "Ada", 10, {})
+        event("user.last_name", None, "Lovelace", 10, {})
+        event("user.username", "older", None, 20, {"user.username": {"order": 8, "observed_at": 80.5, "source": "rpc"}})
+        event(
+            "user.first_name",
+            "Ada",
+            "Augusta",
+            30,
+            {"user.first_name": {"order": 10, "observed_at": 100, "source": "update"}},
+        )
+        event("legacy.username", "unsupported", None, 40, {})
+        for order in range(50, 300):
+            event("user.username", None, None, order, {})
+    result = _last_known_identity(conn, 77, 42, {"order": 500})
+    assert cast(dict, result["name"])["value"]["text"] == "Augusta"
+    assert cast(dict, result["name"])["observed_at"] == 300
+    assert cast(dict, result["name"])["precision"] == "single_component"
+    assert cast(dict, result["username"])["value"]["text"] == "older"
+    assert cast(dict, result["username"])["observed_at"] == 80.5
+    assert cast(dict, result["username"])["source"] == "rpc"
+    earlier = _last_known_identity(conn, 77, 42, {"order": 20})
+    assert cast(dict, earlier["name"])["value"]["text"] == "Ada Lovelace"
+    assert cast(dict, earlier["name"])["precision"] == "observed_name"
+    with write_savepoint(conn):
+        conn.execute(
+            "UPDATE entity_profile_change_events SET observation_started_at=101 "
+            "WHERE owner_account_id=77 AND entity_id=42 AND change_key='user.last_name' AND observation_order=10"
+        )
+    different_boundary = _last_known_identity(conn, 77, 42, {"order": 20})
+    assert cast(dict, different_boundary["name"])["value"]["text"] in {"Ada", "Lovelace"}
+    assert _last_known_identity(conn, 88, 42, {"order": 50})["gaps"] == ["name", "username"]
+
+
+async def test_full_profile_then_directory_deletion_projects_last_identity(
+    conn: sqlite3.Connection,
+    monkeypatch: pytest.MonkeyPatch,
+    registered_validator: Draft202012Validator,
+) -> None:
+    from mcp_telegram.dialog_identity import publish_supplied_identities
+    from mcp_telegram.entity_profile.repository import observe_identity_deletions
+    from mcp_telegram.telethon_dialog import observe_referenced_dialog_identities
+
+    full_user = types.User(id=42, first_name="Alice", last_name="Example", username="alice_old")
+    full = types.UserFull(
+        id=42, settings=types.PeerSettings(), notify_settings=types.PeerNotifySettings(), common_chats_count=0
+    )
+    snapshot = normalize_semantic_profile(
+        full_user, full, target_id=42, owner_account_id=77, observation=ObservationBoundary(100, 101)
+    )
+    with write_savepoint(conn):
+        conn.execute("UPDATE dialog_directory_state SET account_id=77 WHERE singleton=1")
+        identities = observe_referenced_dialog_identities([full_user], {42}, source="profile", observed_at=100)
+        publish_supplied_identities(conn, identities, observation_order=10, owner_account_id=77)
+        store_semantic_snapshot(conn, snapshot, 10)
+        observe_identity_deletions(conn, 77, identities, 10)
+        deleted = observe_referenced_dialog_identities(
+            [types.User(id=42, deleted=True)], {42}, source="directory", observed_at=200
+        )
+        publish_supplied_identities(conn, deleted, observation_order=20, owner_account_id=77)
+        observe_identity_deletions(conn, 77, deleted, 20)
+
+    service = _test_service(conn, limits=RefreshLimits(), account_id=77)
+    monkeypatch.setattr(service, "_write_profiles", AsyncMock(side_effect=AssertionError("read queued writer")))
+
+    @asynccontextmanager
+    async def connection():
+        async def get_entity_info(**kwargs: object):
+            return await service.get_entity_info(kwargs)
+
+        yield SimpleNamespace(get_entity_info=get_entity_info)
+
+    monkeypatch.setattr(entity_info, "_bounded_daemon_connection", connection)
+    before = conn.total_changes
+    tool = await entity_info.get_entity_info(entity_info.GetEntityInfo(exact_entity_id=42))
+    assert not tool.is_error
+    result = cast(
+        dict, server._project_tool_result("get_entity_info", tool, server._CallTelemetry()).structured_content
+    )
+    registered_validator.validate(result)
+    semantic = result["semantic"]
+    assert semantic["fields"]["user.deleted"] is True
+    for path in ("user.first_name", "user.last_name", "user.username"):
+        assert semantic["fields"].get(path) is None
+        evidence = next(item["value"] for item in semantic["field_evidence"] if item["path"] == path)
+        assert evidence["state"] == "cleared" and evidence["authoritative"] is True
+    assert semantic["last_known"]["name"]["value"]["text"] == "Alice Example"
+    assert semantic["last_known"]["username"]["value"]["text"] == "alice_old"
+    assert conn.execute(
+        "SELECT before_json,after_json FROM entity_profile_change_events WHERE owner_account_id=77 AND entity_id=42 AND change_key='user.deleted'"
+    ).fetchall() == [("false", "true")]
+    assert conn.total_changes == before
+    await service.shutdown()
+
+
 def _publish(  # noqa: PLR0913
     conn: sqlite3.Connection,
     section: str,

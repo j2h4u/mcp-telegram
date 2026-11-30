@@ -1,6 +1,7 @@
 """Telethon entity classification adapter."""
 
 from collections.abc import Collection, Sequence
+from dataclasses import replace
 from typing import cast
 
 from telethon.tl.types import (  # type: ignore[import-untyped]
@@ -120,12 +121,21 @@ def _observe_user_identity(
         return _partial_identity(dialog_id, source, observed_at, name, username)
     name = _positive_name(" ".join(part for part in (entity.first_name, entity.last_name) if part))
     username = _canonical_username(entity)
-    return _complete_identity(
+    identity = _complete_identity(
         entity,
         dialog_id=dialog_id,
         source=source,
         observed_at=observed_at,
         identity_fields=(name, username),
+    )
+    if identity is None:
+        return identity
+    deleted = bool(getattr(entity, "deleted", False))
+    return replace(
+        identity,
+        observed_deleted=deleted,
+        retain_public_name=not deleted and not bool(getattr(entity, "contact", False)),
+        retain_username=not deleted,
     )
 
 

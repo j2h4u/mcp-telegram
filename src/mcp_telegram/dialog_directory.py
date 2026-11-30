@@ -36,7 +36,7 @@ from .dialog_fact_observations import claim_dialog_fact
 from .dialog_identity import capture_identity_baseline, publish_dialog_identity
 from .dialog_identity_contracts import IDENTITY_OMITTED, DialogIdentityObservation
 from .dialog_pin_observations import claim_pin_snapshot, ordered_pin_overlay
-from .entity_profile.repository import bound_profile_account, request_profile_directory_pass
+from .entity_profile.repository import bound_profile_account, observe_identity_deletions, request_profile_directory_pass
 from .flood import TelegramRpcThrottled
 from .folders.sqlite_repository import SQLiteFolderSnapshotRepository
 from .image_authorization import ScopeToken
@@ -47,6 +47,7 @@ from .observation_order import allocate_observation_order
 from .reactions.contracts import ReactionAggregateSource, ReactionObservationBoundary
 from .reactions.persistence import allocate_observation_boundary
 from .read_state import apply_read_cursor
+from .retained_peer_identity import retain_observed_identity
 from .scheduled_state import apply_scheduled_permission
 from .sqlite_writer import SQLiteWriter
 from .sync_db import open_sync_db_reader
@@ -512,11 +513,12 @@ class CanonicalDialogDirectory:
             self._set_detail(f"canonical dialog directory: retry ({reason})")
             return None
         page = normalize_pinned_dialogs_response(response)
+        observed_at = int(time.time())
         try:
             await self._publish_received_response(response, scope, account_id, observation_order, reaction_boundary)
             detail, successor = await self._writer.run(
                 lambda db: self._commit_pinned_response(
-                    db, state, folder_id, account_id, page, scope, observation_order
+                    db, state, folder_id, account_id, page, scope, observation_order, observed_at
                 )
             )
         except ReceivedMessageScopeChangedError:
@@ -534,6 +536,7 @@ class CanonicalDialogDirectory:
         page: RawDialogPage,
         scope: ScopeToken,
         observation_order: int | None = None,
+        field_observed_at: int | None = None,
     ) -> tuple[str | None, str | None]:
         if page.kind == "invalid":
             self._latch_semantic_invalid(
@@ -560,6 +563,7 @@ class CanonicalDialogDirectory:
                 folder_id=folder_id,
                 account_id=account_id,
                 observation_order=observation_order,
+                field_observed_at=field_observed_at,
                 expected_revision=_directory_work_revision(state),
             )
             if not staged:
@@ -600,10 +604,13 @@ class CanonicalDialogDirectory:
             self._set_detail(f"canonical dialog directory: retry ({reason})")
             return None
         page = normalize_dialogs_response(response, state.cursor)
+        observed_at = int(time.time())
         try:
             await self._publish_received_response(response, scope, account_id, observation_order, reaction_boundary)
             detail, successor = await self._writer.run(
-                lambda db: self._commit_ordinary_response(db, state, account_id, page, scope, observation_order)
+                lambda db: self._commit_ordinary_response(
+                    db, state, account_id, page, scope, observation_order, observed_at
+                )
             )
         except ReceivedMessageScopeChangedError:
             return None
@@ -663,10 +670,13 @@ class CanonicalDialogDirectory:
         page: RawDialogPage,
         scope: ScopeToken,
         observation_order: int | None = None,
+        field_observed_at: int | None = None,
     ) -> tuple[str | None, str | None]:
         if self._handle_ordinary_non_authoritative(conn, state, account_id, page, scope, observation_order):
             return self._ordinary_non_authoritative_result(page)
-        return self._commit_ordinary_authoritative(conn, state, account_id, page, scope, observation_order)
+        return self._commit_ordinary_authoritative(
+            conn, state, account_id, page, scope, observation_order, field_observed_at
+        )
 
     @staticmethod
     def _ordinary_non_authoritative_result(page: RawDialogPage) -> tuple[str | None, str | None]:
@@ -684,6 +694,7 @@ class CanonicalDialogDirectory:
         page: RawDialogPage,
         scope: ScopeToken,
         observation_order: int | None,
+        field_observed_at: int | None,
     ) -> tuple[str | None, str | None]:
         published = False
         with write_transaction(conn), self._source_scope(scope, account_id):
@@ -697,6 +708,7 @@ class CanonicalDialogDirectory:
                 folder_id=None,
                 account_id=account_id,
                 observation_order=observation_order,
+                field_observed_at=field_observed_at,
                 expected_revision=_directory_work_revision(state),
             )
             if not staged:
@@ -863,6 +875,7 @@ class CanonicalDialogDirectory:
         account_id: int,
         observation_order: int | None = None,
         expected_revision: str | None = None,
+        field_observed_at: int | None = None,
     ) -> bool:
         require_write_transaction(conn)
         state = self._load_state(conn)
@@ -878,6 +891,7 @@ class CanonicalDialogDirectory:
         for fact, row in zip(facts, rows, strict=True):
             self._stage_fact_row(conn, generation, row, observation_order)
             _stage_scheduled_permission(conn, generation, row.dialog_id, fact.entity)
+        _retain_directory_observations(conn, account_id, facts, observation_order, field_observed_at)
         return True
 
     def _stage_fact_row(
@@ -1308,6 +1322,30 @@ def _directory_work_revision(state: _DirectoryState) -> str:
     )
 
 
+def _retain_directory_observations(
+    conn: sqlite3.Connection,
+    account_id: int,
+    facts: tuple[RawDialogFact, ...],
+    order: int | None,
+    observed_at: int | None,
+) -> None:
+    if order is None or observed_at is None:
+        return
+    identities = [
+        identity
+        for fact in facts
+        if (
+            identity := observe_dialog_identity(
+                fact.entity, dialog_id=fact.dialog_id, source="directory", observed_at=observed_at
+            )
+        )
+        is not None
+    ]
+    for identity in identities:
+        retain_observed_identity(conn, account_id, identity, order)
+    observe_identity_deletions(conn, account_id, identities, order, allow_catalog_creation=True)
+
+
 def _stage_fact_orders(
     conn: sqlite3.Connection, generation: int, row: _StagedFact, observation_order: int | None
 ) -> None:
@@ -1381,7 +1419,15 @@ def _ordered_identity_mask(conn: sqlite3.Connection, generation: int, dialog_id:
     assert row is not None
     for field, bit, order in (("name", 1, row[0]), ("username", 2, row[1])):
         if mask & bit and order is not None and not claim_dialog_fact(conn, dialog_id, field, order):
-            mask &= ~bit
+            existing = cast(
+                tuple[int] | None,
+                conn.execute(
+                    "SELECT observation_order FROM dialog_fact_observations WHERE dialog_id=? AND field=?",
+                    (dialog_id, field),
+                ).fetchone(),
+            )
+            if existing is None or existing[0] != order:
+                mask &= ~bit
     return mask
 
 
