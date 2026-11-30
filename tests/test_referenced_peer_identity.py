@@ -1,10 +1,10 @@
 """Referenced response peers publish only authorized canonical identity facts."""
 
-import json
 import sqlite3
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
+from typing import cast
 
 from telethon.tl import types
 
@@ -50,21 +50,30 @@ def test_repeated_deletion_clears_later_identity_without_replacing_deletion_evid
             [types.User(55, deleted=True)], {55}, source="directory", observed_at=200
         )
         observe_identity_deletions(conn, 42, deleted, 20)
-        row = conn.execute(
-            "SELECT fields_json,provenance_json FROM entity_profile_semantic_snapshots WHERE entity_id=55"
-        ).fetchone()
-        assert json.loads(row[0])["user.first_name"] == "Newer"
-        original = json.loads(row[1])["fields"]["user.deleted"]
+        row = cast(
+            tuple[str | None, str] | None,
+            conn.execute(
+                "SELECT json_extract(fields_json, '$.\"user.first_name\"'), "
+                "json_extract(provenance_json, '$.fields.\"user.deleted\"') "
+                "FROM entity_profile_semantic_snapshots WHERE entity_id=55"
+            ).fetchone(),
+        )
+        assert row is not None and row[0] == "Newer"
+        original = row[1]
         repeated = observe_referenced_dialog_identities(
             [types.User(55, deleted=True)], {55}, source="directory", observed_at=400
         )
         observe_identity_deletions(conn, 42, repeated, 40)
-        row = conn.execute(
-            "SELECT fields_json,provenance_json FROM entity_profile_semantic_snapshots WHERE entity_id=55"
-        ).fetchone()
-        fields, provenance = json.loads(row[0]), json.loads(row[1])
-        assert fields["user.first_name"] is None and fields["user.username"] is None
-        assert provenance["fields"]["user.deleted"] == original
+        current = cast(
+            tuple[str | None, str | None, str] | None,
+            conn.execute(
+                "SELECT json_extract(fields_json, '$.\"user.first_name\"'), "
+                "json_extract(fields_json, '$.\"user.username\"'), "
+                "json_extract(provenance_json, '$.fields.\"user.deleted\"') "
+                "FROM entity_profile_semantic_snapshots WHERE entity_id=55"
+            ).fetchone(),
+        )
+        assert current == (None, None, original)
         assert conn.execute(
             "SELECT before_json,after_json,observed_at FROM entity_profile_change_events "
             "WHERE entity_id=55 AND change_key='user.deleted'"
