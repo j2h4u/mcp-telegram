@@ -1343,7 +1343,7 @@ def _retain_directory_observations(
     ]
     for identity in identities:
         retain_observed_identity(conn, account_id, identity, order)
-    observe_identity_deletions(conn, account_id, identities, order)
+    observe_identity_deletions(conn, account_id, identities, order, allow_directory_creation=True)
 
 
 def _stage_fact_orders(

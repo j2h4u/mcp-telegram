@@ -137,6 +137,22 @@ def test_contact_labels_and_first_deleted_observations_are_not_retained(tmp_path
         assert conn.execute("SELECT COUNT(*) FROM entity_profile_change_events WHERE entity_id=56").fetchone() == (0,)
 
 
+def test_rejected_unknown_sidecar_does_not_create_entity(tmp_path: Path) -> None:
+    path = tmp_path / "rejected-sidecar.db"
+    ensure_sync_schema(path)
+    with closing(sqlite3.connect(path)) as conn, write_transaction(conn):
+        conn.execute("UPDATE dialog_directory_state SET account_id=42 WHERE singleton=1")
+        assert claim_dialog_fact(conn, 55, "name", 20)
+        assert claim_dialog_fact(conn, 55, "username", 20)
+        identities = observe_referenced_dialog_identities(
+            [types.User(55, first_name="Older")], {55}, source="profile", observed_at=100
+        )
+        publish_supplied_identities(conn, identities, observation_order=10, owner_account_id=42)
+        observe_identity_deletions(conn, 42, identities, 10)
+        assert conn.execute("SELECT 1 FROM entities WHERE id=55").fetchone() is None
+        assert conn.execute("SELECT 1 FROM entity_profile_semantic_snapshots WHERE entity_id=55").fetchone() is None
+
+
 def test_referenced_identity_fields_order_and_reopened_local_reader(tmp_path: Path) -> None:
     path = tmp_path / "identity.db"
     ensure_sync_schema(path)

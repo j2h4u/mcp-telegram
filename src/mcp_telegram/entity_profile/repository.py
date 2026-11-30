@@ -226,8 +226,9 @@ class _ValidatedReceipt:
 class _DeletionObserver:
     """Apply account-scoped deletion observations without profile refresh policy."""
 
-    def __init__(self, conn: sqlite3.Connection) -> None:
+    def __init__(self, conn: sqlite3.Connection, *, allow_directory_creation: bool = False) -> None:
         self._conn = conn
+        self._allow_directory_creation = allow_directory_creation
 
     def observe_user_deletion(self, identity: DialogIdentityObservation, observation: ProfileFieldObservation) -> None:
         """Apply one full User's deletion flag through the canonical semantic history owner."""
@@ -306,6 +307,10 @@ class _DeletionObserver:
             identity.dialog_id > 0
             and identity.dialog_id != observation.owner_account_id
             and bound_profile_account(self._conn) == observation.owner_account_id
+            and (
+                self._allow_directory_creation
+                or self._conn.execute("SELECT 1 FROM entities WHERE id=?", (identity.dialog_id,)).fetchone() is not None
+            )
         )
 
     def _retire_deleted_identity(self, entity_id: int, observation: ProfileFieldObservation) -> tuple[bool, bool]:
@@ -2621,9 +2626,9 @@ class EntityProfileRepository:
     def publish_supplied_identity(
         self, identity: DialogIdentityObservation, observation: ProfileFieldObservation
     ) -> None:
-        self.observe_user_deletion(identity, observation)
         if not self._read_entity_stub(identity.dialog_id):
             return
+        self.observe_user_deletion(identity, observation)
         name = identity.name
         username = identity.username
         if name is not IDENTITY_OMITTED and not claim_dialog_fact(
@@ -4714,10 +4719,15 @@ def bound_profile_account(conn: sqlite3.Connection) -> int | None:
 
 
 def observe_identity_deletions(
-    conn: sqlite3.Connection, owner: int, identities: Sequence[DialogIdentityObservation], order: int
+    conn: sqlite3.Connection,
+    owner: int,
+    identities: Sequence[DialogIdentityObservation],
+    order: int,
+    *,
+    allow_directory_creation: bool = False,
 ) -> None:
     """Project explicitly supplied full User deletion flags using their original scope."""
-    profiles = _DeletionObserver(conn)
+    profiles = _DeletionObserver(conn, allow_directory_creation=allow_directory_creation)
     for identity in identities:
         if identity.observed_deleted is None or identity.observed_at is None:
             continue
