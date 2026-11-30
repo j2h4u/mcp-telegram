@@ -179,6 +179,60 @@ def test_repair_respects_both_tombstones_and_channel_namespace(tmp_path: Path) -
 
 
 @pytest.mark.asyncio
+async def test_repair_revision_survives_real_writer_row_factory(tmp_path: Path) -> None:
+    import asyncio
+
+    from mcp_telegram.fact_hydration import FactHydrationDemandAdapter, MessageFactHydrationWorker
+    from mcp_telegram.hydration_queue import HydrationPriority
+    from mcp_telegram.media_hydration import RichCompositionHydrationHandler
+    from mcp_telegram.sqlite_writer import SQLiteWriter
+    from mcp_telegram.telegram_demand import RpcAttemptBudget
+
+    path = tmp_path / "sync.db"
+    sync_db.ensure_sync_schema(path)
+    with closing(sqlite3.connect(path)) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute(
+            "INSERT INTO daemon_state(key,value) VALUES('rich_composition_hydration_cursor',?)",
+            ('{"cursor":null,"done":true,"cleanup_done":true}',),
+        )
+        conn.execute("UPDATE dialog_directory_state SET account_id=42 WHERE singleton=1")
+        conn.execute("INSERT INTO synced_dialogs(dialog_id,status) VALUES(42,'synced')")
+        conn.execute("INSERT INTO full_history_enrollment(dialog_id,enabled,updated_at) VALUES(42,1,1)")
+        conn.execute("INSERT INTO messages(dialog_id,message_id,sent_at) VALUES(42,1,1777593600)")
+        conn.commit()
+        writer = await SQLiteWriter.open(path)
+        try:
+            worker = MessageFactHydrationWorker(
+                object(),
+                conn,
+                asyncio.Event(),
+                writer=writer,
+                handlers=(RichCompositionHydrationHandler(batch_size=1),),
+                interval_seconds=60,
+                max_requests_per_cycle=3,
+                max_jobs_per_cycle=1,
+                retry_delay_seconds=1,
+                circuit_retry_seconds=1,
+                max_attempts=3,
+                pause_between_requests_seconds=0,
+                backfill_debt_limit=1,
+                clock=lambda: 100.0,
+                profile_owner_account_id=42,
+            )
+            adapter = FactHydrationDemandAdapter(worker, HydrationPriority.BACKFILL, account_id=42)
+            selected = adapter.status(100)
+            assert selected is not None and selected.selected is not None
+            assert adapter.status(100) == selected
+            outcome = await adapter.run_slice(RpcAttemptBudget(limit=1, selected=selected.selected))
+            assert outcome.kind.value == "progressed"
+            assert conn.execute("SELECT cursor FROM rich_dialog_repairs").fetchone()[0] == -1
+            assert conn.execute("SELECT count(*) FROM hydration_jobs WHERE kind='rich_composition'").fetchone()[0] == 1
+        finally:
+            await writer.aclose()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("race", ["generation", "account"])
 async def test_repair_worker_fences_revision_inside_writer_transaction(tmp_path: Path, race: str) -> None:
     import asyncio

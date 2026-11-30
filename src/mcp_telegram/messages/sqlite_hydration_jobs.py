@@ -308,7 +308,7 @@ def rich_composition_repair_revision(conn: sqlite3.Connection) -> str | None:
 
 
 def _rich_dialog_target(conn: sqlite3.Connection) -> tuple[int, int, int] | None:
-    return cast(
+    row = cast(
         tuple[int, int, int] | None,
         conn.execute(
             "SELECT r.dialog_id,r.cursor,r.generation FROM rich_dialog_repairs r "
@@ -317,6 +317,7 @@ def _rich_dialog_target(conn: sqlite3.Connection) -> tuple[int, int, int] | None
             "WHERE r.cursor>=0 ORDER BY r.dialog_id LIMIT 1"
         ).fetchone(),
     )
+    return None if row is None else (row[0], row[1], row[2])
 
 
 def _repair_rich_dialog(conn: sqlite3.Connection, *, due_at: int, max_jobs: int) -> bool:
