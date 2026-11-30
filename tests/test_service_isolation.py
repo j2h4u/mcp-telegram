@@ -118,11 +118,11 @@ def _exercise_stalled_daemon(
     assert stalled["isError"] is True
     text = _mapping(_sequence(stalled["content"])[0])["text"]
     assert isinstance(text, str)
-    assert "Action:" in text and ("IPC timeout" in text or "TimeoutError" in text)
+    assert "MCP accepted the request" in text and "Action: Retry the read later." in text
     stalled_data = _mapping(stalled["structuredContent"])
     error = _mapping(stalled_data["error"])
-    assert error["code"] == "tool_error"
-    assert error["action"]
+    assert error["code"] == "local_read_unavailable"
+    assert error["action"] == "Retry the read later."
     assert _mapping(stalled_data["account_protection"])["status"] == "unavailable"
     assert http.poll() is None
     print(
