@@ -191,6 +191,16 @@ key = "src/mcp_telegram/daemon_client.py:DaemonConnection.get_my_recent_activity
 rationale = "This daemon-client activity page limit is a request contract."
 
 [[entry]]
+category = "policy_defaults"
+key = "src/mcp_telegram/daemon_client.py:DaemonConnection.get_my_recent_activity:include_replies_outside_window"
+rationale = "The false default is the activity request wire contract, not an operator setting."
+
+[[entry]]
+category = "policy_assignments"
+key = "src/mcp_telegram/daemon_activity_stats.py:<module>:_ACTIVITY_CONTEXT_LIMIT"
+rationale = "This fixed response and neighbor-scan resource bound is not an operator setting."
+
+[[entry]]
 category = "environment_reads"
 key = "src/mcp_telegram/__init__.py:_resolve_http_host:os.environ.get"
 rationale = "The HTTP host environment override predates the typed TTL policy migration."

@@ -673,6 +673,8 @@ class DaemonConnection:
         sent_after: str | None = None,
         sent_before: str | None = None,
         text_query: str | None = None,
+        context: int | None = None,
+        include_replies_outside_window: bool = False,
     ) -> dict:
         """Return recent activity_comments with scan_status from the daemon.
 
@@ -694,6 +696,10 @@ class DaemonConnection:
             payload["sent_before"] = sent_before
         if text_query is not None:
             payload["text_query"] = text_query
+        if context is not None:
+            payload["context"] = context
+        if include_replies_outside_window:
+            payload["include_replies_outside_window"] = True
         return await self.request(payload)
 
     async def submit_feedback(

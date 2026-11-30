@@ -9814,3 +9814,108 @@ async def test_sync_status_uses_unverified_real_gate_snapshot(wire: _WireHarness
     }
     assert "intake_queue_depth" not in delivery
     assert "pending_channels" not in delivery
+
+
+@pytest.mark.asyncio
+async def test_recent_activity_context_respects_window_topic_and_reply_identity(tmp_path: Path) -> None:
+    db_path = tmp_path / "sync.db"
+    ensure_sync_schema(db_path)
+    server = make_server(_register_sqlite_connection(sqlite3.connect(db_path)))
+    now = int(time.time())
+    rows = [
+        (-42, 1, now - 4000, "old parent", 7, 0, None, None, 10),
+        (-42, 2, now - 100, "own", None, 1, 1, None, 10),
+        (-42, 3, now - 90, "reply", 8, 0, 2, None, 10),
+        (-42, 4, now - 80, "other topic", 9, 0, None, None, 11),
+        (-42, 5, now - 70, "foreign reply", 9, 0, 2, 123, 10),
+        (-42, 6, now - 60, "unknown sender", None, 0, 2, None, 11),
+        (-42, 7, now + 30, "late reply", 8, 0, 2, None, 10),
+        (43, 1, now - 100, "different chat", 9, 0, None, None, 10),
+    ]
+    server._conn.executemany(
+        "INSERT INTO messages (dialog_id,message_id,sent_at,text,sender_id,out,reply_to_msg_id,reply_to_peer_id,forum_topic_id) VALUES (?,?,?,?,?,?,?,?,?)",
+        rows,
+    )
+    server._conn.commit()
+    request = {
+        "method": "get_my_recent_activity",
+        "dialog_kinds": ["all"],
+        "since_hours": 1,
+        "sent_before": datetime.fromtimestamp(now, UTC).isoformat(),
+        "context": 1,
+    }
+    compact = await server._dispatch({k: v for k, v in request.items() if k != "context"})
+    assert "context" not in cast(list[dict[str, object]], _activity_data(compact)["comments"])[0]
+    response = await server._dispatch(request)
+    comment = cast(list[dict[str, object]], _activity_data(response)["comments"])[0]
+    assert [(x["message_id"], x["relations"]) for x in cast(list[dict[str, object]], comment["context"])] == [
+        (3, ["reply", "after"])
+    ]
+    assert cast(list[dict[str, object]], comment["context"])[0]["text"] == "reply"
+    response = await server._dispatch({**request, "context": 0, "include_replies_outside_window": True})
+    comment = cast(list[dict[str, object]], _activity_data(response)["comments"])[0]
+    assert [(x["message_id"], x["relations"]) for x in cast(list[dict[str, object]], comment["context"])] == [
+        (1, ["parent"]),
+        (3, ["reply"]),
+        (7, ["reply"]),
+    ]
+    assert cast(list[dict[str, object]], comment["context"])[0]["sender_id"] == 7
+    assert comment["context_truncated"] is False
+
+
+@pytest.mark.asyncio
+async def test_recent_activity_context_limits_and_missing_parent(tmp_path: Path) -> None:
+    db_path = tmp_path / "sync.db"
+    ensure_sync_schema(db_path)
+    server = make_server(_register_sqlite_connection(sqlite3.connect(db_path)))
+    now = int(time.time())
+    server._conn.execute(
+        "INSERT INTO messages (dialog_id,message_id,sent_at,text,out,reply_to_msg_id,forum_topic_id) VALUES (42, 1, ?, ?, 1, 9999, 10)",
+        (now - 1000, "own"),
+    )
+    server._conn.executemany(
+        "INSERT INTO messages (dialog_id,message_id,sent_at,text,out,forum_topic_id) VALUES (42, ?, ?, ?, 0, 11)",
+        [(i, now - 1000 + i, "other topic") for i in range(2, 504)],
+    )
+    server._conn.execute(
+        "INSERT INTO messages (dialog_id,message_id,sent_at,text,out,reply_to_msg_id,forum_topic_id) VALUES (42, 504, ?, ?, 0, 1, 11)",
+        (now - 400, "dm reply"),
+    )
+    server._conn.commit()
+    req = {
+        "method": "get_my_recent_activity",
+        "dialog_kinds": ["all"],
+        "context": 1,
+        "include_replies_outside_window": True,
+    }
+    response = await server._dispatch(req)
+    comment = cast(list[dict[str, object]], _activity_data(response)["comments"])[0]
+    assert comment["context_truncated"] is True
+    assert [(x["message_id"], x["available"]) for x in cast(list[dict[str, object]], comment["context"])] == [
+        (9999, False),
+        (504, True),
+    ]
+    assert cast(list[dict[str, object]], comment["context"])[0]["sent_at"] is None
+    assert cast(list[dict[str, object]], comment["context"])[0]["out"] is None
+    assert cast(list[dict[str, object]], comment["context"])[1]["sender_id"] == 42
+    assert (await server._dispatch({**req, "context": 21}))["error"] == "invalid_context"
+    assert (await server._dispatch({**req, "include_replies_outside_window": 1}))["error"] == "invalid_context"
+
+
+@pytest.mark.asyncio
+async def test_recent_activity_context_cap_marks_uninspected_blocks(tmp_path: Path) -> None:
+    db_path = tmp_path / "sync.db"
+    ensure_sync_schema(db_path)
+    server = make_server(_register_sqlite_connection(sqlite3.connect(db_path)))
+    now = int(time.time())
+    server._conn.executemany(
+        "INSERT INTO messages (dialog_id,message_id,sent_at,text,sender_id,out,reply_to_msg_id) VALUES (?,?,?,?,?,?,?)",
+        [(42, 1, now - 100, "first", None, 1, None), (42, 2, now - 90, "second", None, 1, None)]
+        + [(42, i, now - 80, "reply", 42, 0, 1) for i in range(3, 504)],
+    )
+    server._conn.commit()
+    response = await server._dispatch({"method": "get_my_recent_activity", "dialog_kinds": ["all"], "context": 0})
+    first, second = cast(list[dict[str, object]], _activity_data(response)["comments"])
+    assert len(cast(list[dict[str, object]], first["context"])) == 500
+    assert first["context_truncated"] is True
+    assert second["context"] == [] and second["context_truncated"] is True

@@ -85,6 +85,8 @@ class _RecentActivityRequest:
     query_params: list[object]
     typed_activity_filter_sql: str
     kinded_activity_filter_sql: str
+    context: int | None
+    include_replies_outside_window: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -315,7 +317,40 @@ def _recent_activity_query_parts(request: _RecentActivityQueryParts) -> tuple[st
     return " AND ".join(typed_activity_filters), " AND ".join(kinded_activity_filters), query_params
 
 
+_MAX_ACTIVITY_CONTEXT = 20
+_ACTIVITY_CONTEXT_LIMIT = 500
+_ACTIVITY_CONTEXT_COLUMNS = (
+    "dialog_id, message_id, sent_at, text, "
+    "COALESCE(sender_id, CASE WHEN dialog_id > 0 AND out = 0 THEN dialog_id END), sender_first_name, out"
+)
+
+
+def _parse_activity_context(req: Mapping[str, object]) -> tuple[int | None, bool, dict | None]:
+    context = req.get("context")
+    outside = req.get("include_replies_outside_window", False)
+    if context is not None and (type(context) is not int or not 0 <= context <= _MAX_ACTIVITY_CONTEXT):
+        return (
+            None,
+            False,
+            {"ok": False, "error": "invalid_context", "message": "context must be an integer from 0 to 20"},
+        )
+    if type(outside) is not bool:
+        return (
+            None,
+            False,
+            {
+                "ok": False,
+                "error": "invalid_context",
+                "message": "include_replies_outside_window must be a boolean",
+            },
+        )
+    return cast(int | None, context), cast(bool, outside), None
+
+
 def _build_recent_activity_request(req: Mapping[str, object]) -> tuple[_RecentActivityRequest | None, dict | None]:
+    context, outside, error = _parse_activity_context(req)
+    if error is not None:
+        return None, error
     since_hours, limit, dialog_kinds, error = _parse_recent_activity_limits(req)
     if error is not None:
         return None, error
@@ -354,6 +389,8 @@ def _build_recent_activity_request(req: Mapping[str, object]) -> tuple[_RecentAc
             query_params=query_params,
             typed_activity_filter_sql=typed_activity_filter_sql,
             kinded_activity_filter_sql=kinded_activity_filter_sql,
+            context=cast(int | None, context),
+            include_replies_outside_window=cast(bool, outside),
         ),
         None,
     )
@@ -537,6 +574,152 @@ def _activity_reactions_by_message(
     return reactions_by_msg
 
 
+_ActivityContextRow = tuple[int, int, int | None, str | None, int | None, str | None, int]
+_ActivityNeighborRow = tuple[int, int, int, str | None, int | None, str | None, int, int | None]
+
+
+def _activity_neighbors(  # noqa: PLR0913, PLR0917
+    conn: sqlite3.Connection,
+    dialog_id: int,
+    sent_at: int,
+    message_id: int,
+    topic: int | None,
+    lower: int,
+    upper: int,
+    count: int,
+) -> tuple[list[tuple[_ActivityContextRow, str]], bool]:
+    candidates: list[tuple[_ActivityContextRow, str]] = []
+    truncated = False
+    columns = _ACTIVITY_CONTEXT_COLUMNS
+    for relation, operator, order in (("before", "<", "DESC"), ("after", ">", "ASC")):
+        neighbors = cast(
+            list[_ActivityNeighborRow],
+            conn.execute(
+                f"SELECT {columns}, forum_topic_id FROM messages WHERE dialog_id = ? AND is_deleted = 0 "
+                f"AND is_service = 0 AND sent_at >= ? AND sent_at <= ? AND (sent_at, message_id) {operator} (?, ?) "
+                f"ORDER BY sent_at {order}, message_id {order} LIMIT {_ACTIVITY_CONTEXT_LIMIT + 1}",
+                (dialog_id, lower, upper, sent_at, message_id),
+            ).fetchall(),
+        )
+        matching = [row[:-1] for row in neighbors[:_ACTIVITY_CONTEXT_LIMIT] if row[-1] == topic]
+        candidates.extend((row, relation) for row in matching[:count])
+        if len(neighbors) > _ACTIVITY_CONTEXT_LIMIT and len(matching) < count:
+            truncated = True
+    return candidates, truncated
+
+
+def _activity_direct_context(  # noqa: PLR0913, PLR0917
+    conn: sqlite3.Connection,
+    dialog_id: int,
+    message_id: int,
+    parent: int | None,
+    parent_peer: int | None,
+    request: _RecentActivityRequest,
+    lower: int,
+    upper: int,
+    remaining: int,
+) -> list[tuple[_ActivityContextRow, str]]:
+    common = "dialog_id = ? AND is_deleted = 0 AND is_service = 0"
+    direct_time = "" if request.include_replies_outside_window else " AND sent_at >= ? AND sent_at <= ?"
+    bounds: tuple[object, ...] = () if request.include_replies_outside_window else (lower, upper)
+    columns = _ACTIVITY_CONTEXT_COLUMNS
+    candidates: list[tuple[_ActivityContextRow, str]] = []
+    if parent is not None and parent_peer is None:
+        parent_rows = cast(
+            list[_ActivityContextRow],
+            conn.execute(
+                f"SELECT {columns} FROM messages WHERE {common} AND message_id = ?{direct_time}",
+                (dialog_id, parent, *bounds),
+            ).fetchall(),
+        )
+        candidates.extend((row, "parent") for row in parent_rows)
+        if not parent_rows and request.include_replies_outside_window:
+            candidates.append(((dialog_id, parent, None, None, None, None, 0), "parent"))
+    replies = cast(
+        list[_ActivityContextRow],
+        conn.execute(
+            f"SELECT {columns} FROM messages WHERE {common} AND reply_to_msg_id = ? "
+            f"AND reply_to_peer_id IS NULL AND out = 0 AND (sender_id IS NOT NULL OR dialog_id > 0){direct_time} "
+            "ORDER BY sent_at, message_id LIMIT ?",
+            (dialog_id, message_id, *bounds, remaining + 1),
+        ).fetchall(),
+    )
+    candidates.extend((row, "reply") for row in replies)
+    return candidates
+
+
+def _activity_context_for_comment(
+    conn: sqlite3.Connection,
+    comment: dict[str, object],
+    request: _RecentActivityRequest,
+    remaining: int,
+) -> tuple[list[dict[str, object]], int, bool]:
+    dialog_id, message_id = cast(int, comment["dialog_id"]), cast(int, comment["message_id"])
+    root = cast(
+        tuple[int, int | None, int | None, int | None] | None,
+        conn.execute(
+            "SELECT sent_at, reply_to_msg_id, reply_to_peer_id, forum_topic_id FROM messages "
+            "WHERE dialog_id = ? AND message_id = ?",
+            (dialog_id, message_id),
+        ).fetchone(),
+    )
+    assert root is not None
+    sent_at, parent, parent_peer, topic = root
+    lower = max(request.since_ts, request.sent_after_ts or request.since_ts)
+    upper = request.sent_before_ts if request.sent_before_ts is not None else 2**63 - 1
+    candidates = _activity_direct_context(
+        conn, dialog_id, message_id, parent, parent_peer, request, lower, upper, remaining
+    )
+    truncated = False
+    if request.context:
+        neighbors, truncated = _activity_neighbors(
+            conn, dialog_id, sent_at, message_id, topic, lower, upper, request.context
+        )
+        candidates.extend(neighbors)
+    return _limit_activity_context(candidates, remaining, truncated)
+
+
+def _add_activity_context(
+    conn: sqlite3.Connection, comments: list[dict[str, object]], request: _RecentActivityRequest
+) -> None:
+    remaining = _ACTIVITY_CONTEXT_LIMIT
+    for comment in comments:
+        if remaining:
+            context, remaining, truncated = _activity_context_for_comment(conn, comment, request, remaining)
+        else:
+            context, truncated = [], True
+        comment["context"] = context
+        comment["context_truncated"] = truncated
+
+
+def _limit_activity_context(
+    candidates: list[tuple[_ActivityContextRow, str]], remaining: int, truncated: bool
+) -> tuple[list[dict[str, object]], int, bool]:
+    found: dict[int, dict[str, object]] = {}
+    for row, relation in candidates:
+        key = int(row[1])
+        if key in found:
+            cast(list[str], found[key]["relations"]).append(relation)
+        elif remaining:
+            found[key] = dict(
+                zip(
+                    ("dialog_id", "message_id", "sent_at", "text", "sender_id", "sender_name", "out"),
+                    row,
+                    strict=True,
+                )
+            )
+            found[key]["out"] = bool(found[key]["out"]) if row[2] is not None else None
+            found[key]["available"] = row[2] is not None
+            found[key]["relations"] = [relation]
+            remaining -= 1
+        else:
+            truncated = True
+    context = sorted(
+        found.values(), key=lambda item: (cast(int | None, item["sent_at"]) or 0, cast(int, item["message_id"]))
+    )
+    return context, remaining, truncated
+
+
 def _project_activity_comments(
     rows: Sequence[tuple[object, ...]],
     links_by_msg: dict[tuple[int, int], list[tuple[int, int, str]]],
@@ -709,6 +892,8 @@ class DaemonActivityStatsService:
         reactions_by_msg = _activity_reactions_by_message(conn, rows)
 
         comments = _project_activity_comments(rows, links_by_msg, reactions_by_msg)
+        if parsed.context is not None or parsed.include_replies_outside_window:
+            _add_activity_context(conn, comments, parsed)
 
         return {
             "ok": True,
