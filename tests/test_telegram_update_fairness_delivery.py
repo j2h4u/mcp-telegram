@@ -3,7 +3,7 @@
 import asyncio
 import sqlite3
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,6 +14,7 @@ from telethon import types
 from telethon._updates import ChannelState, SessionState
 
 from mcp_telegram.sqlite_writer import SQLiteWriter
+from mcp_telegram.state import telegram_session_lease
 from mcp_telegram.sync_db import ensure_sync_schema, open_sync_db_reader
 from mcp_telegram.telegram_rpc_scheduler import TelegramRpcAdmissionDeferred
 from mcp_telegram.telegram_update_admission import GateMessageBox, UpdateIntakeQueue
@@ -203,7 +204,16 @@ async def test_full_push_body_reaches_local_read_without_refetch(delivery: _Deli
         await _stop(loop)
 
 
-async def test_claimed_channel_response_then_newer_pts_are_serially_persisted(delivery: _Delivery) -> None:
+@pytest.fixture
+def fairness_lease(delivery: _Delivery, tmp_path: Path) -> Iterator[None]:
+    with telegram_session_lease(tmp_path) as lease:
+        delivery.wire[0].bind_session_lease(lease)
+        yield
+
+
+async def test_claimed_channel_response_then_newer_pts_are_serially_persisted(
+    delivery: _Delivery, fairness_lease: None
+) -> None:
     gate, sender, connection, sink = delivery.wire
     loop = asyncio.create_task(gate._update_loop())
     try:

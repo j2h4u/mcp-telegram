@@ -3876,31 +3876,34 @@ class _GuardedPhotoSession:
             self.gate._photo_session = None
 
 
-def _delivery_session_hashes(session: Session, channel_ids: set[int]) -> dict[int, int]:
-    """Read recoverable channel identities from the owning session."""
+def _delivery_session_peer_hashes(session: Session, peer_ids: set[int]) -> dict[int, int]:
+    """Read address material on the Session's owning connection."""
     if type(session) is SQLiteSession:
-        # Use the owned session connection; do not move it to another thread.
-        marked = {get_peer_id(types.PeerChannel(channel_id)): channel_id for channel_id in channel_ids}
         cursor = session._cursor()
         try:
             rows = cast(
                 list[tuple[int, int]],
                 cursor.execute(
                     "SELECT id, hash FROM entities WHERE id IN (SELECT value FROM json_each(?))",
-                    (json.dumps(list(marked)),),
+                    (json.dumps(list(peer_ids)),),
                 ).fetchall(),
             )
         finally:
             cursor.close()
-        return {marked[row[0]]: row[1] for row in rows}
+        return dict(rows)
     saved = {}
-    for channel_id in channel_ids:
+    for peer_id in peer_ids:
         try:
-            peer = session.get_input_entity(types.PeerChannel(channel_id))
+            peer = session.get_input_entity(types.PeerUser(peer_id) if peer_id > 0 else peer_id)
         except ValueError:
             continue
-        saved[channel_id] = peer.access_hash
+        saved[peer_id] = getattr(peer, "access_hash", 0)
     return saved
+
+
+def _delivery_session_hashes(session: Session, channel_ids: set[int]) -> dict[int, int]:
+    marked = {get_peer_id(types.PeerChannel(channel_id)): channel_id for channel_id in channel_ids}
+    return {marked[peer_id]: value for peer_id, value in _delivery_session_peer_hashes(session, set(marked)).items()}
 
 
 def _repair_delivery_session_hash(session: Session, peer_id: int, access_hash: int) -> bool:
@@ -3924,6 +3927,12 @@ def _delivery_session_missing(session: Session, entity: object) -> bool:
         row = session._entity_to_row(entity) if type(session) is SQLiteSession else None
         return row is None or not _repair_delivery_session_hash(session, peer_id, row[1])
     return False
+
+
+def _attach_delivery_entities(updates: list[object], users: list[object], chats: list[object]) -> None:
+    entities = {get_peer_id(entity): entity for entity in chain(users, chats)}
+    for update in updates:
+        vars(update)["_entities"] = entities
 
 
 class TelegramRpcGate(TelegramClient):
@@ -4278,9 +4287,74 @@ class TelegramRpcGate(TelegramClient):
             [user for user in users if _delivery_session_missing(session, user)],
             [chat for chat in chats if _delivery_session_missing(session, chat)],
         )
-        entities = {get_peer_id(entity): entity for entity in chain(users, chats)}
-        for update in updates:
-            vars(update)["_entities"] = entities
+        _attach_delivery_entities(updates, users, chats)
+
+    def _accept_delivery_peers(
+        self, scope: TelegramAuthScope | None, users: list[object], chats: list[object]
+    ) -> ScopeToken | None:
+        if not users and not chats:
+            return None
+        if self._delivery_failure.is_set() or not self._delivery_ready.is_set():
+            raise RuntimeError("Telegram update admission is closed")
+        try:
+            token = self.capture_image_scope()
+            self._check_peer_scope(scope, True, token)
+            assert self.session is not None
+            self.session.process_entities(
+                types.contacts.ResolvedPeer(
+                    cast(types.TypePeer, None), cast(list[types.TypeChat], chats), cast(list[types.TypeUser], users)
+                )
+            )
+            return token
+        except BaseException:
+            self._delivery_failure.set()
+            raise
+
+    def _check_peer_scope(self, scope: TelegramAuthScope | None, has_peers: bool, token: ScopeToken | None) -> None:
+        if not has_peers:
+            return
+        if (
+            scope is None
+            or scope.account_id != self._delivery_account_id
+            or self._verified_image_scope() != scope
+            or token is None
+            or not self.claim_image_scope(token)
+        ):
+            raise RuntimeError("Telegram update peer authorization changed")
+
+    def _flush_delivery_peers(
+        self,
+        scope: TelegramAuthScope | None,
+        has_peers: bool,
+        token: ScopeToken | None,
+        updates: list[object],
+        users: list[object],
+    ) -> None:
+        if not has_peers:
+            return
+        self._check_delivery_scope(scope, updates, users)
+        self._check_peer_scope(scope, True, token)
+        assert self.session is not None
+        self.session.save()
+
+    def _publish_delivery_cache(self, users: list[object], chats: list[object]) -> None:
+        if not users and not chats:
+            return
+        assert self.session is not None
+        hashes = _delivery_session_peer_hashes(self.session, {get_peer_id(item) for item in chain(users, chats)})
+
+        def accepted(items: list[object]) -> list[object]:
+            result: list[object] = []
+            for item in items:
+                access_hash = hashes.get(get_peer_id(item))
+                if not access_hash or getattr(item, "min", False) or not getattr(item, "access_hash", None):
+                    continue
+                current = copy.copy(item)
+                vars(current)["access_hash"] = access_hash
+                result.append(current)
+            return result
+
+        self._mb_entity_cache.extend(accepted(users), accepted(chats))
 
     def _capture_replayed_update(
         self, envelope: DeliveryEnvelope, updates: list[object], users: list[object], chats: list[object]
@@ -4372,6 +4446,9 @@ class TelegramRpcGate(TelegramClient):
         envelope = DeliveryEnvelope.capture(
             self._capture_delivery_snapshot(chats), time.time(), updates, users, chats, auth_scope=scope
         )
+        has_peers = bool(users or chats)
+        # Peer observations are authorized independently of later envelope admission.
+        peer_token = self._accept_delivery_peers(scope, users, chats)
         capture_folder_intake(updates)
         capture_contact_note_intake(updates)
         capture_contact_intake(updates)
@@ -4382,14 +4459,17 @@ class TelegramRpcGate(TelegramClient):
         if self._delivery_failure.is_set() or not self._delivery_ready.is_set():
             raise RuntimeError("Telegram update admission is closed")
         try:
+            self._flush_delivery_peers(scope, has_peers, peer_token, updates, users)
             tokens = await repository.admit(envelope.model_dump_json().encode("utf-8"), len(updates))
             self._check_delivery_scope(scope, updates, users)
+            self._check_peer_scope(scope, has_peers, peer_token)
             self._observe_delivery_stage(updates, "admitted")
             self._install_delivery(envelope, updates, tokens)
-            result = await super()._preprocess_updates(updates, users, chats)  # type: ignore[misc]
+            self._publish_delivery_cache(users, chats)
+            _attach_delivery_entities(updates, users, chats)
             if not updates:
                 await self._complete_update_delivery()
-            return cast(list[object], result)
+            return updates
         except BaseException:
             self._delivery_failure.set()
             raise
