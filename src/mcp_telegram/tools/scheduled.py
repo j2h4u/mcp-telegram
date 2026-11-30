@@ -261,7 +261,7 @@ async def manage_scheduled_message(args: ManageScheduledMessage) -> ToolResult:
             response = await conn.request(_scheduled_request(args))
     except DaemonNotRunningError as exc:
         if exc.kind in {"not_running", "connect_timeout"}:
-            return error_result(_daemon_not_running_text(exc))
+            return error_result(_daemon_not_running_text(exc), error_code=f"daemon_{exc.kind}")
         return error_result(
             "Scheduled-message completion is unconfirmed.\nAction: inspect the local scheduled queue and replay "
             f"the same command with operation_key={args.operation_key!r} to look up its receipt; do not submit a new key.",

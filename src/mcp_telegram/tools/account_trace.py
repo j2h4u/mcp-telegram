@@ -574,7 +574,12 @@ async def trace_account_messages(args: TraceAccountMessages) -> ToolResult:
                 **selector_kwargs,
             )
     except DaemonNotRunningError as exc:
-        return error_result(_daemon_not_running_text(exc), has_filter=True, has_cursor=args.navigation is not None)
+        return error_result(
+            _daemon_not_running_text(exc),
+            error_code=f"daemon_{exc.kind}",
+            has_filter=True,
+            has_cursor=args.navigation is not None,
+        )
 
     projection = project_dialog_resolution_error(
         response,

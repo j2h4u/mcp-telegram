@@ -1005,7 +1005,7 @@ async def list_dialogs(args: ListDialogs) -> ToolResult:
         async with daemon_connection() as conn:
             response = await _fetch_directory(conn, args)
     except DaemonNotRunningError as exc:
-        return error_result(_daemon_not_running_text(exc))
+        return error_result(_daemon_not_running_text(exc), error_code=f"daemon_{exc.kind}")
 
     if err := _check_daemon_response(response):
         return err
@@ -1245,7 +1245,7 @@ async def list_topics(args: ListTopics) -> ToolResult:
         async with daemon_connection() as conn:
             response = await _fetch_topics_response(conn, dialog_id, dialog_name)
     except DaemonNotRunningError as exc:
-        return error_result(_daemon_not_running_text(exc), has_filter=True)
+        return error_result(_daemon_not_running_text(exc), error_code=f"daemon_{exc.kind}", has_filter=True)
 
     if not response.get("ok"):
         return _list_topics_error_result(args, response)

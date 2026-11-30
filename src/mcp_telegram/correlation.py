@@ -14,6 +14,9 @@ from contextlib import contextmanager
 _CorrelationState = contextvars.ContextVar[list[str] | None]
 _state: _CorrelationState = contextvars.ContextVar("correlation_ids", default=None)
 _operation_id: contextvars.ContextVar[str | None] = contextvars.ContextVar("operation_id", default=None)
+_daemon_response_cancelled: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "daemon_response_cancelled", default=False
+)
 
 
 @contextmanager
@@ -21,11 +24,22 @@ def correlation_context(operation_id: str | None = None) -> Iterator[None]:
     """Install an empty request-correlation context for one logical operation."""
     token = _state.set([])
     operation_token = _operation_id.set(operation_id)
+    response_token = _daemon_response_cancelled.set(False)
     try:
         yield
     finally:
         _state.reset(token)
         _operation_id.reset(operation_token)
+        _daemon_response_cancelled.reset(response_token)
+
+
+def record_daemon_response_cancellation() -> None:
+    """Record that cancellation interrupted an outstanding daemon response."""
+    _daemon_response_cancelled.set(True)
+
+
+def daemon_response_was_cancelled() -> bool:
+    return _daemon_response_cancelled.get()
 
 
 def record_correlation_id(request_id: str) -> None:

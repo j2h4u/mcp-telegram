@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import socket
 from pathlib import Path
 from typing import cast
 from unittest.mock import AsyncMock
@@ -10,6 +11,7 @@ import pytest
 from devtools.mcp_client.cli import print_json, redact_script_output
 from devtools.mcp_client.client import (
     DEFAULT_TIMEOUT_SECONDS,
+    HttpMcpClient,
     McpClientError,
     McpTestClient,
     _assert_step_expectations,
@@ -27,6 +29,14 @@ def _repo_root() -> Path:
 
 def test_mcp_test_client_timeout_covers_bounded_long_running_tools() -> None:
     assert DEFAULT_TIMEOUT_SECONDS == 30.0
+
+
+async def test_http_client_reports_refused_connection() -> None:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = cast(int, sock.getsockname()[1])
+        with pytest.raises(McpClientError, match="MCP connection failed"):
+            await HttpMcpClient(f"http://127.0.0.1:{port}/mcp", timeout_seconds=2).start()
 
 
 def test_mcp_test_client_prints_utf8_without_json_ascii_escapes(capsys: pytest.CaptureFixture[str]) -> None:

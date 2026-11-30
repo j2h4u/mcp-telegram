@@ -13,6 +13,7 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Protocol
 
+import httpx2  # deptry: ignore[DEP004] -- this client is a development tool
 from mcp import ClientSession, types
 from mcp.client.streamable_http import streamable_http_client
 
@@ -120,6 +121,17 @@ class HttpMcpClient:
             try:
                 await self._request("cleanup", exit_stack.aclose())
             except McpClientError as cleanup_exc:
+                cause = cleanup_exc.__cause__
+                task = asyncio.current_task()
+                if (
+                    isinstance(exc, asyncio.CancelledError)
+                    and task is not None
+                    and task.cancelling() == 0
+                    and isinstance(cause, BaseExceptionGroup)
+                ):
+                    connection_errors, other_errors = cause.split(httpx2.ConnectError)
+                    if connection_errors is not None and other_errors is None:
+                        raise McpClientError(f"MCP connection failed: {connection_errors.exceptions[0]}") from cause
                 exc.add_note(str(cleanup_exc))
             if isinstance(exc, TimeoutError):
                 raise McpClientError(f"MCP initialization timed out after {self._timeout_seconds:g}s") from exc

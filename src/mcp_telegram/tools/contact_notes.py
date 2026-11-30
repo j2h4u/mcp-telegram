@@ -110,7 +110,7 @@ async def manage_contact_note(args: ManageContactNote) -> ToolResult:
             )
     except DaemonNotRunningError as exc:
         if exc.kind in {"not_running", "connect_timeout"}:
-            return error_result(_daemon_not_running_text(exc))
+            return error_result(_daemon_not_running_text(exc), error_code=f"daemon_{exc.kind}")
         return error_result(
             "Contact note completion is unconfirmed.\nAction: retry the exact operation using the same operation key.",
             error_code="contact_note_completion_unconfirmed",

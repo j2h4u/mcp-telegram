@@ -258,7 +258,7 @@ async def get_draft(args: GetDraft) -> ToolResult:
         async with daemon_connection() as conn:
             response = await conn.request(_draft_request(args, "get_draft"))
     except DaemonNotRunningError as exc:
-        return error_result(_daemon_not_running_text(exc))
+        return error_result(_daemon_not_running_text(exc), error_code=f"daemon_{exc.kind}")
     if err := _draft_error_response(response):
         return err
     response.pop("request_id", None)
@@ -279,7 +279,7 @@ async def manage_draft(args: ManageDraft) -> ToolResult:
             response = await conn.request(_draft_request(args, "manage_draft"))
     except DaemonNotRunningError as exc:
         if exc.kind in {"not_running", "connect_timeout"}:
-            return error_result(_daemon_not_running_text(exc))
+            return error_result(_daemon_not_running_text(exc), error_code=f"daemon_{exc.kind}")
         return error_result(
             "Draft completion is unconfirmed.\nAction: read get_draft and check the operation with "
             f"the same operation_key={args.operation_key!r}; do not blindly submit a new write. "

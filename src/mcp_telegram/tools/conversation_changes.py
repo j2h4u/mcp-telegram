@@ -173,6 +173,7 @@ async def list_conversation_changes(args: ListConversationChanges) -> ToolResult
     except DaemonNotRunningError as exc:
         return error_result(
             _daemon_not_running_text(exc),
+            error_code=f"daemon_{exc.kind}",
             result_count=0,
             has_cursor=has_cursor,
             page_depth=1,
