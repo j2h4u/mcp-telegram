@@ -373,7 +373,9 @@ def _publish_light_identity(  # noqa: PLR0913
     if published and owner_account_id is not None:
         retain_observed_identity(conn, owner_account_id, observation, observation_order)
         if observation_order is not None:
-            observe_identity_deletions(conn, owner_account_id, (observation,), observation_order)
+            observe_identity_deletions(
+                conn, owner_account_id, (observation,), observation_order, allow_catalog_creation=True
+            )
     return published
 
 

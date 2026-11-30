@@ -226,9 +226,9 @@ class _ValidatedReceipt:
 class _DeletionObserver:
     """Apply account-scoped deletion observations without profile refresh policy."""
 
-    def __init__(self, conn: sqlite3.Connection, *, allow_directory_creation: bool = False) -> None:
+    def __init__(self, conn: sqlite3.Connection, *, allow_catalog_creation: bool = False) -> None:
         self._conn = conn
-        self._allow_directory_creation = allow_directory_creation
+        self._allow_catalog_creation = allow_catalog_creation
 
     def observe_user_deletion(self, identity: DialogIdentityObservation, observation: ProfileFieldObservation) -> None:
         """Apply one full User's deletion flag through the canonical semantic history owner."""
@@ -308,7 +308,7 @@ class _DeletionObserver:
             and identity.dialog_id != observation.owner_account_id
             and bound_profile_account(self._conn) == observation.owner_account_id
             and (
-                self._allow_directory_creation
+                self._allow_catalog_creation
                 or self._conn.execute("SELECT 1 FROM entities WHERE id=?", (identity.dialog_id,)).fetchone() is not None
             )
         )
@@ -4724,10 +4724,10 @@ def observe_identity_deletions(
     identities: Sequence[DialogIdentityObservation],
     order: int,
     *,
-    allow_directory_creation: bool = False,
+    allow_catalog_creation: bool = False,
 ) -> None:
     """Project explicitly supplied full User deletion flags using their original scope."""
-    profiles = _DeletionObserver(conn, allow_directory_creation=allow_directory_creation)
+    profiles = _DeletionObserver(conn, allow_catalog_creation=allow_catalog_creation)
     for identity in identities:
         if identity.observed_deleted is None or identity.observed_at is None:
             continue
