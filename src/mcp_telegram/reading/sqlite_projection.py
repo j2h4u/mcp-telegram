@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-import time
 from dataclasses import dataclass
 from typing import Literal, Protocol, cast
 
@@ -40,11 +39,11 @@ class _QueryLogger(Protocol):
 _SNAPSHOT_STALE_THRESHOLD_S = 12 * 3600
 
 
-def _compute_snapshot_age_h(max_snapshot_at: int | None) -> int | None:
+def _compute_snapshot_age_h(max_snapshot_at: int | None, now: int) -> int | None:
     """Return integer hours since the freshest snapshot, or None when fresh/unknown."""
     if max_snapshot_at is None:
         return None
-    age_s = int(time.time()) - int(max_snapshot_at)
+    age_s = now - int(max_snapshot_at)
     if age_s > _SNAPSHOT_STALE_THRESHOLD_S:
         return age_s // 3600
     return None

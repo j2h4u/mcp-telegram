@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Protocol, cast
 
 from .activity_dialog_kinds import normalize_activity_dialog_kinds
-from .daemon_message import fetch_text_links
+from .daemon_message import fetch_reaction_counts_by_message, fetch_text_links_by_message
 from .dialog_directory_coverage import DialogDirectoryCoverage
 from .dialog_identity import read_dialog_identities
 from .dialog_identity_contracts import DialogIdentity
@@ -541,42 +541,19 @@ def _activity_text_links(
     conn: sqlite3.Connection,
     rows: Sequence[tuple[object, ...]],
 ) -> dict[tuple[int, int], list[tuple[int, int, str]]]:
-    links_by_msg: dict[tuple[int, int], list[tuple[int, int, str]]] = {}
-    dialog_message_ids: dict[int, list[int]] = {}
-    for row in rows:
-        dialog_id = int(cast(int | str, row[0]))
-        dialog_message_ids.setdefault(dialog_id, []).append(int(cast(int | str, row[1])))
-    for dialog_id, message_ids in dialog_message_ids.items():
-        for message_id, links in fetch_text_links(conn, dialog_id, message_ids).items():
-            links_by_msg[(dialog_id, message_id)] = links
-    return links_by_msg
+    keys = [(int(cast(int | str, row[0])), int(cast(int | str, row[1]))) for row in rows]
+    return fetch_text_links_by_message(conn, keys)
 
 
 def _activity_reactions_by_message(
     conn: sqlite3.Connection,
     rows: Sequence[tuple[object, ...]],
 ) -> dict[tuple[int, int], list[dict]]:
-    reactions_by_msg: dict[tuple[int, int], list[dict]] = {}
-    if not rows:
-        return reactions_by_msg
-
-    rx_params: list[int] = []
-    for row in rows:
-        rx_params.extend([int(cast(int | str, row[0])), int(cast(int | str, row[1]))])
-    rx_placeholders = ",".join("(?,?)" for _ in rows)
-    reaction_rows = cast(
-        list[tuple[object, object, object, object]],
-        conn.execute(
-            f"SELECT dialog_id, message_id, emoji, count FROM message_reactions "
-            f"WHERE (dialog_id, message_id) IN (VALUES {rx_placeholders}) "
-            "ORDER BY count DESC",
-            rx_params,
-        ).fetchall(),
-    )
-    for reaction in reaction_rows:
-        key = (int(cast(int | str, reaction[0])), int(cast(int | str, reaction[1])))
-        reactions_by_msg.setdefault(key, []).append({"emoji": reaction[2], "count": int(cast(int | str, reaction[3]))})
-    return reactions_by_msg
+    keys = [(int(cast(int | str, row[0])), int(cast(int | str, row[1]))) for row in rows]
+    return {
+        key: [{"emoji": emoji, "count": count} for emoji, count in counts]
+        for key, counts in fetch_reaction_counts_by_message(conn, keys).items()
+    }
 
 
 _ActivityContextRow = tuple[int, int, int | None, str | None, int | None, str | None, int]

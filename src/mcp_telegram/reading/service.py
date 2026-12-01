@@ -1355,7 +1355,7 @@ class ReadingService:
             "ok": True,
             "data": {
                 "dialogs": dialogs,
-                "snapshot_age_h": _compute_snapshot_age_h(max_snapshot),
+                "snapshot_age_h": _compute_snapshot_age_h(max_snapshot, read_model_now),
                 "bootstrap_pending": False,
                 "scope": request.scope,
                 "directory_coverage": directory_coverage,
@@ -3239,9 +3239,7 @@ class ReadingService:
 
     @staticmethod
     def _unread_mention_counts(conn: sqlite3.Connection, rows: Sequence[tuple[object, ...]]) -> dict[int, int]:
-        table_info = cast(list[tuple[object, ...]], conn.execute("PRAGMA table_info(dialogs)").fetchall())
-        dialog_columns = {str(row[1]) for row in table_info}
-        if not rows or "unread_mentions_count" not in dialog_columns:
+        if not rows:
             return {}
         dialog_ids = [int(cast(int | str, row[0])) for row in rows]
         placeholders = ",".join("?" for _ in dialog_ids)
@@ -4029,7 +4027,9 @@ class ReadingService:
             for dialog_id in [_object_to_int(row["dialog_id"])]
         ]
         result = self._project_list_dialog_rows(conn, selected_rows, request, directory_coverage, scheduled_coverage)
-        result["data"]["snapshot_age_h"] = _compute_snapshot_age_h(max(snapshot_times) if snapshot_times else None)
+        result["data"]["snapshot_age_h"] = _compute_snapshot_age_h(
+            max(snapshot_times) if snapshot_times else None, int(time.time())
+        )
         return result
 
     def _select_legacy_folder_page(self, conn: sqlite3.Connection, req: dict, selected: list) -> list:

@@ -903,6 +903,7 @@ def _make_db(*, with_fts: bool = False, with_entities: bool = False, db_path: Pa
             username    TEXT,
             identity_observed_at INTEGER,
             identity_complete INTEGER NOT NULL DEFAULT 0,
+            unread_mentions_count INTEGER NOT NULL DEFAULT 0,
             identity_source TEXT
         )
         """

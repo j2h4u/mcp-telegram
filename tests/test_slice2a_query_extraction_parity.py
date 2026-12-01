@@ -97,7 +97,11 @@ def test_compute_sync_coverage_golden(total: int | None, local: int, expected: i
 
 def test_compute_snapshot_age_h_fresh_is_none() -> None:
     # 1 hour old is under the 12h staleness threshold.
-    assert _compute_snapshot_age_h(None) is None
+    assert _compute_snapshot_age_h(None, 100000) is None
+    assert _compute_snapshot_age_h(100000, 100000) is None
+    assert _compute_snapshot_age_h(100001, 100000) is None
+    assert _compute_snapshot_age_h(100000 - 12 * 3600, 100000) is None
+    assert _compute_snapshot_age_h(100000 - 12 * 3600 - 1, 100000) == 12
 
 
 # ---------------------------------------------------------------------------
