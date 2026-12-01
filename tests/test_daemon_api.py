@@ -8241,6 +8241,34 @@ async def test_get_my_recent_activity_filters_by_time_and_text() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("file_backed", [False, True])
+async def test_get_my_recent_activity_matches_unicode_text_before_limit(tmp_path: Path, file_backed: bool) -> None:
+    conn = _make_db_with_activity()
+    now = int(time.time())
+    conn.executemany(
+        "INSERT INTO messages (dialog_id, message_id, sent_at, text, out, is_service, is_deleted) "
+        "VALUES (42, ?, ?, ?, 1, 0, 0)",
+        [(1, now - 30, "ПРИВЕТ %_ World"), (2, now - 20, None), (3, now - 10, "другое")],
+    )
+    conn.commit()
+    server = make_server(conn)
+    if file_backed:
+        db_path = tmp_path / "sync.db"
+        file_conn = sqlite3.connect(db_path)
+        conn.backup(file_conn)
+        file_conn.close()
+        server._sync_db_path = db_path
+
+    for query in ("привет", "ПриВеТ", "WORLD", "%_"):
+        resp = await server._dispatch(
+            {"method": "get_my_recent_activity", "dialog_kinds": ["all"], "text_query": query, "limit": 1}
+        )
+        comments = cast(list[dict[str, object]], _activity_data(resp)["comments"])
+        assert [comment["message_id"] for comment in comments] == [1]
+        assert _activity_data(resp)["has_more_local_matches"] is False
+
+
+@pytest.mark.asyncio
 async def test_get_my_recent_activity_filters_kinds_time_and_text_together() -> None:
     """dialog_kinds + time bounds + text_query must combine on the same row set."""
     server = make_server(_make_db_with_activity())
