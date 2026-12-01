@@ -1743,7 +1743,9 @@ def test_recent_unknown_rich_persistence_queues_once_and_retains_terminal(conn: 
     ("peer", "name", "expected"),
     [(77, None, "Ada"), (77, "New", "New"), (78, None, None), (None, None, None)],
 )
-def test_forward_name_preserved_only_for_same_peer(conn: sqlite3.Connection, peer, name, expected) -> None:
+def test_forward_name_preserved_only_for_same_peer(
+    conn: sqlite3.Connection, peer: int | None, name: str | None, expected: str | None
+) -> None:
     base = _message(1, text="forward")
     initial = replace(
         base,

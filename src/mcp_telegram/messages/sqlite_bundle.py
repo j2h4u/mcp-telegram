@@ -944,8 +944,8 @@ def _preserve_forward_names(
 
 def _retained_forward_names(
     conn: sqlite3.Connection, extracted: Sequence[_message_contracts.ExtractedMessage]
-) -> dict[tuple[int, int, int], str]:
-    names: dict[tuple[int, int, int], str] = {}
+) -> dict[tuple[int, int, int | None], str]:
+    names: dict[tuple[int, int, int | None], str] = {}
     candidates = [
         item.forward
         for item in extracted
@@ -962,7 +962,8 @@ def _retained_forward_names(
             "WHERE f.fwd_from_name IS NOT NULL",
             params,
         )
-        names.update({(row[0], row[1], row[2]): row[3] for row in rows})
+        typed_rows = cast(Sequence[tuple[int, int, int | None, str]], rows.fetchall())
+        names.update({(dialog_id, message_id, peer_id): name for dialog_id, message_id, peer_id, name in typed_rows})
     return names
 
 

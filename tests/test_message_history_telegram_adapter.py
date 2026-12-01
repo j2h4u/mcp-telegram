@@ -415,8 +415,13 @@ async def test_full_history_empty_page_and_invalid_response() -> None:
 @pytest.mark.asyncio
 async def test_forward_gap_uses_names_from_response_without_lookup() -> None:
     client = _ForwardClient()
-    message = build_mock_message(id=15)
-    message.fwd_from = types.MessageFwdHeader(date=None, from_id=types.PeerUser(user_id=77))
+    message = types.Message(
+        id=15,
+        peer_id=types.PeerUser(7),
+        date=None,
+        message="hello",
+        fwd_from=types.MessageFwdHeader(date=None, from_id=types.PeerUser(user_id=77)),
+    )
     client.forward_response = types.messages.Messages(
         messages=[message], topics=[], chats=[], users=[types.User(id=77, first_name="Ada", last_name="Lovelace")]
     )

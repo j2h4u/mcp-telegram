@@ -279,7 +279,7 @@ def _forward_raw_messages(
     response: object,
 ) -> tuple[_ForwardMessagesResponse, Sequence[object], dict[int, object]]:
     page = _history_response(response)
-    entities = {get_peer_id(entity): entity for entity in (*page.users, *page.chats)}
+    entities: dict[int, object] = {int(get_peer_id(entity)): entity for entity in (*page.users, *page.chats)}
     messages = [message for message in page.messages if not isinstance(message, types.MessageEmpty)]
     for message in messages:
         finish_init = getattr(message, "_finish_init", None)
