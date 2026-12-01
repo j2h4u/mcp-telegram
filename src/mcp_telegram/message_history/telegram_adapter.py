@@ -278,14 +278,14 @@ def _forward_raw_messages(
     input_entity: object,
     response: object,
 ) -> tuple[_ForwardMessagesResponse, Sequence[object], dict[int, object]]:
-    response = _history_response(response)
-    entities = {get_peer_id(entity): entity for entity in (*response.users, *response.chats)}
-    messages = [message for message in response.messages if not isinstance(message, types.MessageEmpty)]
+    page = _history_response(response)
+    entities = {get_peer_id(entity): entity for entity in (*page.users, *page.chats)}
+    messages = [message for message in page.messages if not isinstance(message, types.MessageEmpty)]
     for message in messages:
         finish_init = getattr(message, "_finish_init", None)
         if callable(finish_init):
             finish_init(client, entities, input_entity)
-    return response, messages, entities
+    return page, messages, entities
 
 
 def _select_forward_messages(
