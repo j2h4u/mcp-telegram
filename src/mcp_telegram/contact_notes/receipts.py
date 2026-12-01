@@ -3,25 +3,11 @@
 # pyright: reportAny=false
 import sqlite3
 from collections.abc import Callable
-from typing import Literal
 
+from ..contact_write_availability import has_unresolved_peer_operation
 from .schema import CONTACT_NOTE_RECEIPT_DDL as CONTACT_NOTE_RECEIPT_DDL
 
 _FINGERPRINT_LENGTH = 64
-
-
-def has_unresolved_peer_operation(
-    conn: sqlite3.Connection, account_id: object, entity_id: object, *, domain: Literal["contact", "contact_note"]
-) -> bool:
-    table = "contact_operation_receipts" if domain == "contact" else "contact_note_operation_receipts"
-    return (
-        conn.execute(
-            f"SELECT 1 FROM {table} WHERE account_id=? AND entity_id=? "
-            "AND (outcome='pending' OR (outcome='unknown' AND verification!='observed_after_unknown')) LIMIT 1",
-            (account_id, entity_id),
-        ).fetchone()
-        is not None
-    )
 
 
 _BINDING_WHERE = """account_id=? AND operation_key=? AND dc_id=? AND key_id=?

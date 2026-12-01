@@ -7,7 +7,7 @@ from collections.abc import Callable
 from typing import cast
 
 from ..auth_scope import TelegramAuthScope
-from ..contact_notes.receipts import has_unresolved_peer_operation
+from ..contact_write_availability import has_unresolved_peer_operation
 from ..native_write_fence import NativeWriteReceiptBinding
 from ..observation_order import allocate_observation_order
 from ..sync_transactions import write_transaction

@@ -18,6 +18,7 @@ from telethon.tl.functions.contacts import UpdateContactNoteRequest
 
 from ..auth_scope import TelegramAuthScope
 from ..contacts.guard import ContactPeerGuard
+from ..contact_write_availability import has_unresolved_peer_operation
 from ..entity_profile.contracts import CommandProfileAcquisition
 from ..native_write_fence import NativeWriteCheck, NativeWriteReceiptBinding, NoteWriteRejected, native_write_context
 from ..sqlite_writer import SQLiteWriter
@@ -513,7 +514,7 @@ class ContactNoteCommandOwner:
         return rows[0] if rows else None
 
     def _has_quarantine(self, account: int, entity: int) -> bool:
-        return receipts.has_unresolved_peer_operation(self._reader, account, entity, domain="contact_note")
+        return has_unresolved_peer_operation(self._reader, account, entity, domain="contact_note")
 
     def _timeout_result(self, scope: TelegramAuthScope, command: _Command) -> dict[str, object]:
         row = self._receipt(command.key)
