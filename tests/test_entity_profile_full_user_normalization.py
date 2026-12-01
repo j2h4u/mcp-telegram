@@ -562,6 +562,6 @@ def test_user_fields_keep_source_specific_null_and_minimum_authority() -> None:
     assert full is not None and pushed is not None and minimal is not None
     assert full["name"] == pushed.fields["name"] == minimal.fields["name"] == "Ada"
     assert "phone" not in full and pushed.fields["phone"] is None and "phone" not in minimal.fields
-    assert "contact" not in full and pushed.fields["contact"] is False and "contact" not in minimal.fields
+    assert full["contact"] is None and pushed.fields["contact"] is False and "contact" not in minimal.fields
     assert pushed.fields["status"] is None and "status" not in minimal.fields
     assert pushed.fields["current_photo"] is None and "current_photo" not in minimal.fields
