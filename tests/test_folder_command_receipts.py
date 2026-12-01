@@ -153,8 +153,7 @@ def test_observation_requires_later_order_and_selected_delta() -> None:
 
 def test_verification_attempts_are_bounded_and_not_reset_by_restart() -> None:
     from mcp_telegram.auth_scope import TelegramAuthScope
-    from mcp_telegram.folders.command_receipts import recover_interrupted_operations
-    from mcp_telegram.folders.commands import _reserve_folder_verification
+    from mcp_telegram.folders.command_receipts import recover_interrupted_operations, reserve_folder_verification
 
     conn = sqlite3.connect(":memory:", isolation_level=None)
     conn.execute(FOLDER_COMMAND_SCHEMA)
@@ -162,11 +161,11 @@ def test_verification_attempts_are_bounded_and_not_reset_by_restart() -> None:
     conn.execute(
         "INSERT INTO folder_command_receipts(account_id,operation_key,dc_id,key_id,action,target,semantic_fingerprint,binding_revision,outcome,verification,verification_deadline,next_verification_at,dispatch_order,created_at,updated_at) VALUES (1,'op',2,'3','update',4,'hash',1,'unknown','pending',1000,100,1,1,1)"
     )
-    assert len(_reserve_folder_verification(conn, 1, None, 100, force=False)) == 1
-    assert not _reserve_folder_verification(conn, 1, None, 104, force=False)
-    assert len(_reserve_folder_verification(conn, 1, None, 105, force=False)) == 1
-    assert len(_reserve_folder_verification(conn, 1, None, 135, force=False)) == 1
-    assert not _reserve_folder_verification(conn, 1, None, 165, force=False)
+    assert len(reserve_folder_verification(conn, 1, None, 100, force=False)) == 1
+    assert not reserve_folder_verification(conn, 1, None, 104, force=False)
+    assert len(reserve_folder_verification(conn, 1, None, 105, force=False)) == 1
+    assert len(reserve_folder_verification(conn, 1, None, 135, force=False)) == 1
+    assert not reserve_folder_verification(conn, 1, None, 165, force=False)
     assert conn.execute("SELECT verification,verification_attempts FROM folder_command_receipts").fetchone() == (
         "exhausted",
         3,

@@ -44,7 +44,8 @@ def test_verification_status_selects_first_unexcluded_receipt() -> None:
 
 
 @pytest.mark.asyncio
-async def test_owner_uses_one_attempt_and_duplicate_reads_receipt(tmp_path: Path) -> None:
+@pytest.mark.parametrize("matches", [True, False])
+async def test_owner_uses_one_attempt_and_duplicate_reads_receipt(tmp_path: Path, matches: bool) -> None:
     import sqlite3
 
     path = tmp_path / "sync.db"
@@ -96,7 +97,12 @@ async def test_owner_uses_one_attempt_and_duplicate_reads_receipt(tmp_path: Path
             await receipts.bind_attempt(check.binding, "one")
             native_rule = folder_update_from_native(types.UpdateDialogFilter(request.id, request.filter)).rule  # type: ignore[attr-defined]
             assert native_rule is not None
-            repository.project_observation(FolderRuleObservation((native_rule,), "changed", 101), completed_at=101)
+            repository.project_observation(
+                FolderRuleObservation(
+                    (native_rule if matches else FolderRule(4, "Different", included_ids=(42,)),), "changed", 101
+                ),
+                completed_at=101,
+            )
             await receipts.record_wire_outcome(check.binding, "one", "acknowledged")
             return True
 
@@ -119,8 +125,8 @@ async def test_owner_uses_one_attempt_and_duplicate_reads_receipt(tmp_path: Path
     }
     first = await owner.execute(request)
     assert first["outcome"] == "acknowledged"
-    assert first["verification"] == "matched"
-    assert read_folder_rules(conn)[0].included_ids == (42, 43)
+    assert first["verification"] == ("matched" if matches else "mismatched")
+    assert read_folder_rules(conn)[0].included_ids == ((42, 43) if matches else (42,))
     second = await owner.execute(request)
     assert second["outcome"] == "acknowledged" and client.attempts == 1
     assert (await owner.execute({**request, "add_dialog_ids": [44]}))["error"] == "operation_key_conflict"

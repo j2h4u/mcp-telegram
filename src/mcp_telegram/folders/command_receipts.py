@@ -1,7 +1,10 @@
 """Durable ownership of native folder command attempts."""
 
+import sqlite3
+from collections.abc import Callable
 from typing import cast
 
+from ..native_write_fence import NativeWriteReceiptBinding
 from .command_schema import FOLDER_COMMAND_SCHEMA as FOLDER_COMMAND_SCHEMA
 
 
@@ -256,8 +259,137 @@ def refine_from_observation(  # noqa: PLR0913 - accepted observation evidence is
         if not complete and target != affected_folder_id:
             continue
         actual = definitions.get(target)
-        matched = actual is None if action == "delete" else actual == intended and actual is not None
+        matched = _observation_matches(action, intended, actual)
         conn.execute(
             "UPDATE folder_command_receipts SET verification=? WHERE account_id=? AND operation_key=?",
             ("matched" if matched else "mismatched", account_id, key),
         )
+
+
+def _observation_matches(action: str, intended: str | None, actual: object) -> bool:
+    return actual is None if action == "delete" else actual is not None and actual == intended
+
+
+def mark_not_sent(conn: sqlite3.Connection, binding: object) -> None:
+    from ..sync_transactions import write_transaction
+
+    with write_transaction(conn):
+        result = conn.execute(
+            f"UPDATE folder_command_receipts SET outcome=CASE WHEN outcome='pending' THEN 'not_sent' ELSE outcome END, verification='not_required',preclaim_rejected=1 WHERE {_BINDING_WHERE} AND outcome IN ('pending','rejected')",
+            _binding_values(binding),
+        )
+        if result.rowcount != 1:
+            raise ValueError("folder receipt changed")
+
+
+def reserve_folder_verification(
+    conn: sqlite3.Connection, account_id: int, operation_key: str | None, now: int, *, force: bool
+) -> list[tuple[str, int, int, str, str | None, int]]:
+    from ..sync_transactions import write_transaction
+
+    with write_transaction(conn):
+        conn.execute(
+            "UPDATE folder_command_receipts SET verification='exhausted' WHERE account_id=? AND verification='pending' AND (verification_attempts>=3 OR verification_deadline<=?)",
+            (account_id, now),
+        )
+        rows = cast(
+            list[tuple[str, int, int, str, str | None, int]],
+            conn.execute(
+                "SELECT operation_key,target,dispatch_order,action,intended_definition,verification_attempts FROM folder_command_receipts WHERE account_id=? AND verification='pending' AND outcome IN ('acknowledged','rejected','unknown') AND verification_attempts<3 AND verification_deadline>? AND (? IS NULL OR operation_key=?) AND (? OR next_verification_at<=?) ORDER BY next_verification_at,operation_key",
+                (account_id, now, operation_key, operation_key, force, now),
+            ).fetchall(),
+        )
+        for key, *_rest in rows:
+            conn.execute(
+                "UPDATE folder_command_receipts SET verification_attempts=verification_attempts+1,next_verification_at=?+CASE WHEN verification_attempts=0 THEN 5 ELSE 30 END WHERE account_id=? AND operation_key=?",
+                (now, account_id, key),
+            )
+        return rows
+
+
+def release_folder_verification(
+    conn: sqlite3.Connection,
+    account_id: int,
+    receipts: list[tuple[str, int, int, str, str | None, int]],
+    now: int,
+) -> None:
+    from ..sync_transactions import write_transaction
+
+    with write_transaction(conn):
+        for key, _, _, _, _, previous_attempts in receipts:
+            conn.execute(
+                "UPDATE folder_command_receipts SET verification_attempts=verification_attempts-1,next_verification_at=? WHERE account_id=? AND operation_key=? AND verification='pending' AND verification_attempts=?",
+                (now + 5, account_id, key, previous_attempts + 1),
+            )
+
+
+def mark_unbound_not_sent(conn: sqlite3.Connection, binding: NativeWriteReceiptBinding) -> None:
+    from ..sync_transactions import write_transaction
+
+    with write_transaction(conn):
+        conn.execute(
+            f"UPDATE folder_command_receipts SET outcome='not_sent',verification='not_required',preclaim_rejected=1 WHERE {_BINDING_WHERE} AND outcome='pending' AND attempt_id IS NULL",
+            _binding_values(binding),
+        )
+
+
+def pending_verifications(
+    conn: sqlite3.Connection, account_id: int
+) -> list[tuple[str, str, int, float | None, float | None]]:
+    return cast(
+        list[tuple[str, str, int, float | None, float | None]],
+        conn.execute(
+            "SELECT operation_key,operation_fingerprint,verification_attempts,next_verification_at,verification_deadline "
+            "FROM folder_command_receipts WHERE account_id=? AND verification='pending' "
+            "AND outcome IN ('acknowledged','rejected','unknown') ORDER BY next_verification_at,operation_key",
+            (account_id,),
+        ).fetchall(),
+    )
+
+
+def mark_unchanged(conn: sqlite3.Connection, binding: NativeWriteReceiptBinding, *, unchanged: bool) -> None:
+    result = conn.execute(
+        f"UPDATE folder_command_receipts SET outcome=?,verification='not_required' WHERE {_BINDING_WHERE} AND outcome='pending' AND attempt_id IS NULL",
+        ("unchanged" if unchanged else "not_sent", *_binding_values(binding)),
+    )
+    if result.rowcount != 1:
+        raise ValueError("folder receipt changed")
+
+
+def preclaim_matches(conn: sqlite3.Connection, binding: NativeWriteReceiptBinding, version: str) -> bool:
+    row = cast(
+        tuple[object, ...] | None,
+        conn.execute(
+            f"SELECT 1 FROM folder_command_receipts WHERE {_BINDING_WHERE} AND outcome='pending' AND expected_version=? AND permit_issued=1",
+            (*_binding_values(binding), version),
+        ).fetchone(),
+    )
+    return row is not None
+
+
+def issue_folder_permit(conn: sqlite3.Connection, binding: NativeWriteReceiptBinding, version: str) -> bool:
+    result = conn.execute(
+        f"UPDATE folder_command_receipts SET permit_issued=1 WHERE {_BINDING_WHERE} AND expected_version=? AND outcome='pending' AND permit_issued=0",
+        (*_binding_values(binding), version),
+    )
+    return result.rowcount == 1
+
+
+def finish_folder_verification(
+    conn: sqlite3.Connection,
+    account_id: int,
+    receipts: list[tuple[str, int, int, str, str | None, int]],
+    observation_order: int,
+    current_definition: Callable[[int], str | None],
+) -> bool:
+    changed = False
+    for operation_key, target, dispatch_order, action, intended, _ in receipts:
+        if observation_order <= dispatch_order:
+            continue
+        matched = _observation_matches(action, intended, current_definition(target))
+        result = conn.execute(
+            "UPDATE folder_command_receipts SET verification=? WHERE account_id=? AND operation_key=? AND verification='pending'",
+            ("matched" if matched else "mismatched", account_id, operation_key),
+        )
+        changed = changed or result.rowcount == 1
+    return changed
