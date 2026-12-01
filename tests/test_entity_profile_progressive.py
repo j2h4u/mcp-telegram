@@ -370,45 +370,38 @@ def test_durable_section_failure_preserves_completed_sections_and_cursor() -> No
 @pytest.mark.asyncio
 async def test_flood_wait_refresh_failure_signals_terminal_waiter_and_persists_retry() -> None:
     conn = sqlite3.connect(":memory:")
+    _apply_migrations(conn)
+    conn.commit()
     with write_savepoint(conn):
-        conn.execute(
-            "CREATE TABLE entities (id INTEGER PRIMARY KEY, type TEXT NOT NULL, name TEXT, username TEXT, "
-            "name_normalized TEXT, updated_at INTEGER NOT NULL)"
-        )
-    with write_savepoint(conn):
-        conn.execute(
-            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL, profile_revision INTEGER NOT NULL DEFAULT 0)"
-        )
-    _sections_schema(conn)
-    with write_savepoint(conn):
-        conn.execute("INSERT INTO entities VALUES (42, 'user', 'Good', 'good', NULL, 100)")
-        conn.execute("CREATE TABLE dialog_directory_state(singleton INTEGER PRIMARY KEY, account_id INTEGER)")
-        conn.execute("INSERT INTO dialog_directory_state VALUES(1,42)")
+        conn.execute("INSERT INTO entities(id,type,name,username,updated_at) VALUES (42,'user','Good','good',100)")
+        conn.execute("UPDATE dialog_directory_state SET account_id=42 WHERE singleton=1")
     repo = EntityProfileRepository(conn, section_ttl_seconds=300)
     repo.mark_pending(42, now=100)
     service = _test_service(conn, limits=RefreshLimits())
-    service._deps = replace(
-        service._deps,
-        client=cast(object, _FloodClient()),
-        user_profile_port=_UserProfilePort(_FloodClient()),
-    )
-    coordinator = service.refresh_coordinator
-    assert coordinator is not None
-    with pytest.raises(TelegramRpcThrottled):
-        await EntityProfileDemandAdapter(coordinator).run_slice(
-            _select_profile_budget(service, RpcAttemptBudget(limit=1))
+    try:
+        service._deps = replace(
+            service._deps,
+            client=cast(object, _FloodClient()),
+            user_profile_port=_UserProfilePort(_FloodClient()),
         )
+        coordinator = service.refresh_coordinator
+        assert coordinator is not None
+        with pytest.raises(TelegramRpcThrottled):
+            await EntityProfileDemandAdapter(coordinator).run_slice(
+                _select_profile_budget(service, RpcAttemptBudget(limit=1))
+            )
 
-    retry_at = cast(
-        tuple[int | None] | None,
-        conn.execute("SELECT retry_at FROM entity_profile_refresh_state WHERE entity_id = 42").fetchone(),
-    )
-    assert retry_at == (100,)
-    stored = repo.read(42, now=100)
-    assert stored is not None
-    assert stored.detail["name"] == "Good"
-    await service.shutdown()
-    conn.close()
+        retry_at = cast(
+            tuple[int | None] | None,
+            conn.execute("SELECT retry_at FROM entity_profile_refresh_state WHERE entity_id = 42").fetchone(),
+        )
+        assert retry_at == (100,)
+        stored = repo.read(42, now=100)
+        assert stored is not None
+        assert stored.detail["name"] == "Good"
+    finally:
+        await service.shutdown()
+        conn.close()
 
 
 def _test_service(
@@ -1206,34 +1199,27 @@ async def test_durable_profile_budget_exhaustion_leaves_core_cursor_ready() -> N
             raise RpcAttemptBudgetExhaustedError("slice complete")
 
     conn = sqlite3.connect(":memory:")
+    _apply_migrations(conn)
+    conn.commit()
     with write_savepoint(conn):
-        conn.execute(
-            "CREATE TABLE entities (id INTEGER PRIMARY KEY, type TEXT NOT NULL, name TEXT, username TEXT, "
-            "name_normalized TEXT, updated_at INTEGER NOT NULL)"
-        )
-    with write_savepoint(conn):
-        conn.execute(
-            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL, profile_revision INTEGER NOT NULL DEFAULT 0)"
-        )
-    _sections_schema(conn)
-    with write_savepoint(conn):
-        conn.execute(
-            "INSERT INTO entity_profile_refresh_state("
-            "entity_id,status,retry_at,reason,updated_at,next_section,acquisition_cursor) "
-            "VALUES (42,'pending',NULL,'refresh_queued',100,'full_profile',0)"
-        )
+        conn.execute("INSERT INTO entities(id,type,updated_at) VALUES (42,'unknown',100)")
+    EntityProfileRepository(conn, section_ttl_seconds=300).mark_pending(42, now=100)
     service = _test_service(conn, limits=RefreshLimits())
-    service._deps = replace(service._deps, client=ExhaustedClient())
-    coordinator = service.refresh_coordinator
-    assert coordinator is not None
-    await EntityProfileDemandAdapter(coordinator).run_slice(_select_profile_budget(service, RpcAttemptBudget(limit=1)))
+    try:
+        service._deps = replace(service._deps, client=ExhaustedClient())
+        coordinator = service.refresh_coordinator
+        assert coordinator is not None
+        await EntityProfileDemandAdapter(coordinator).run_slice(
+            _select_profile_budget(service, RpcAttemptBudget(limit=1))
+        )
 
-    assert conn.execute(
-        "SELECT status, retry_at, next_section, acquisition_cursor FROM entity_profile_refresh_state WHERE entity_id=42"
-    ).fetchone() == ("pending", None, "full_profile", 0)
-    assert conn.execute("SELECT COUNT(*) FROM entities").fetchone() == (0,)
-    await service.shutdown()
-    conn.close()
+        assert conn.execute(
+            "SELECT status, retry_at, next_section, acquisition_cursor FROM entity_profile_refresh_state WHERE entity_id=42"
+        ).fetchone() == ("pending", None, "full_profile", 0)
+        assert conn.execute("SELECT type FROM entities WHERE id=42").fetchone() == ("unknown",)
+    finally:
+        await service.shutdown()
+        conn.close()
 
 
 @pytest.mark.asyncio
@@ -1313,47 +1299,43 @@ async def test_entity_profile_adapter_sets_bounded_rpc_scope() -> None:
 @pytest.mark.asyncio
 async def test_refresh_resolution_preserves_success_and_failure_semantics() -> None:
     conn = sqlite3.connect(":memory:")
+    _apply_migrations(conn)
+    conn.commit()
     with write_savepoint(conn):
-        conn.execute(
-            "CREATE TABLE entities (id INTEGER PRIMARY KEY, type TEXT NOT NULL, name TEXT, username TEXT, "
-            "name_normalized TEXT, updated_at INTEGER NOT NULL)"
-        )
-    _sections_schema(conn)
-    with write_savepoint(conn):
-        conn.execute(
-            "INSERT INTO entity_profile_refresh_state(entity_id,status,retry_at,reason,updated_at) "
-            "VALUES (42,'pending',NULL,'refresh_queued',100)"
-        )
+        conn.execute("INSERT INTO entities(id,type,updated_at) VALUES (42,'unknown',100)")
+    EntityProfileRepository(conn, section_ttl_seconds=300).mark_pending(42, now=100)
     service = _test_service(conn, limits=RefreshLimits())
-    entity = SimpleNamespace(id=42)
+    try:
+        entity = SimpleNamespace(id=42)
 
-    async def resolved(_entity_id: int) -> tuple[object, None]:
-        return entity, None
+        async def resolved(_entity_id: int) -> tuple[object, None]:
+            return entity, None
 
-    service._resolve_entity = resolved  # type: ignore[method-assign]
-    cursor = service._profiles.next_due_refresh(now=100)
-    assert cursor is not None
-    assert await service._acquire_durable_refresh_core(cursor, now=100) is None
-    assert conn.execute(
-        "SELECT acquisition_cursor FROM entity_profile_refresh_state WHERE entity_id=42"
-    ).fetchone() == (1,)
+        service._resolve_entity = resolved  # type: ignore[method-assign]
+        cursor = service._profiles.next_due_refresh(now=100)
+        assert cursor is not None
+        assert await service._acquire_durable_refresh_core(cursor, now=100) is None
+        assert conn.execute(
+            "SELECT acquisition_cursor FROM entity_profile_refresh_state WHERE entity_id=42"
+        ).fetchone() == (1,)
 
-    async def throttled(_entity_id: int) -> tuple[None, dict[str, object]]:
-        return None, {"_retry_after_seconds": 7}
+        async def throttled(_entity_id: int) -> tuple[None, dict[str, object]]:
+            return None, {"_retry_after_seconds": 7}
 
-    service._resolve_entity = throttled  # type: ignore[method-assign]
-    cursor = service._profiles.next_due_refresh(now=100)
-    assert cursor is not None
-    assert await service._acquire_durable_refresh_core(cursor, now=100) is DurableRefreshTerminal.FAILURE
-    assert conn.execute(
-        "SELECT status, retry_at, reason FROM entity_profile_refresh_state WHERE entity_id=42"
-    ).fetchone() == (
-        "failed",
-        100,
-        "flood_wait",
-    )
-    await service.shutdown()
-    conn.close()
+        service._resolve_entity = throttled  # type: ignore[method-assign]
+        cursor = service._profiles.next_due_refresh(now=100)
+        assert cursor is not None
+        assert await service._acquire_durable_refresh_core(cursor, now=100) is DurableRefreshTerminal.FAILURE
+        assert conn.execute(
+            "SELECT status, retry_at, reason FROM entity_profile_refresh_state WHERE entity_id=42"
+        ).fetchone() == (
+            "failed",
+            100,
+            "flood_wait",
+        )
+    finally:
+        await service.shutdown()
+        conn.close()
 
 
 @pytest.mark.asyncio
@@ -1911,20 +1893,22 @@ async def test_entity_info_rejects_ids_outside_telethon_peer_domain_before_rpc(
         )
     client = CountingClient()
     service = _test_service(conn, limits=RefreshLimits())
-    demand_sink = MagicMock()
-    service.bind_demand_sink(demand_sink)
-    service._deps = replace(service._deps, client=client)
-    changes_before = conn.total_changes
+    try:
+        demand_sink = MagicMock()
+        service.bind_demand_sink(demand_sink)
+        service._deps = replace(service._deps, client=client)
+        changes_before = conn.total_changes
 
-    result = await service.get_entity_info({"entity_id": entity_id})
+        result = await service.get_entity_info({"entity_id": entity_id})
 
-    assert result["ok"] is False
-    assert result["error"] == ("entity_not_observed" if should_reach_client else "invalid_entity_id")
-    assert client.entity_ids == []
-    assert demand_sink.call_count == 0
-    assert conn.total_changes == changes_before
-    await service.shutdown()
-    conn.close()
+        assert result["ok"] is False
+        assert result["error"] == ("entity_not_observed" if should_reach_client else "invalid_entity_id")
+        assert client.entity_ids == []
+        assert demand_sink.call_count == 0
+        assert conn.total_changes == changes_before
+    finally:
+        await service.shutdown()
+        conn.close()
 
 
 @pytest.mark.asyncio
