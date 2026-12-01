@@ -46,7 +46,10 @@ def test_v105_reopens_only_current_unclassified_recent_backfill(
         "INSERT INTO message_observations(dialog_id,message_id,observation_order,is_deleted) VALUES (1,11,3,1)"
     )
     conn.execute("UPDATE hydration_jobs SET terminal=0 WHERE dialog_id=1 AND message_id=12")
-    conn.execute("INSERT INTO daemon_state(key,value) VALUES ('rich_composition_hydration_cursor','unchanged')")
+    conn.execute(
+        "INSERT INTO daemon_state(key,value) VALUES ('rich_composition_hydration_cursor',?)",
+        ('{"cursor":null,"done":true,"cleanup_done":true}',),
+    )
     conn.commit()
     conn.close()
     before = int(time.time())
@@ -67,7 +70,7 @@ def test_v105_reopens_only_current_unclassified_recent_backfill(
             assert before <= row[2] <= after
             assert row[3:] == (4, 0, "terminal_error")
     assert conn.execute("SELECT value FROM daemon_state WHERE key='rich_composition_hydration_cursor'").fetchone() == (
-        "unchanged",
+        '{"cursor":null,"done":true,"cleanup_done":true}',
     )
     conn.execute(
         "UPDATE hydration_jobs SET terminal=1,last_error_code='missing_response' WHERE dialog_id=1 AND message_id=1"

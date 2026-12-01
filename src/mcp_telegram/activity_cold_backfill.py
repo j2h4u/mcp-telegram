@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Protocol, cast
 
+from .access_predicates import not_access_lost_sql
 from .activity_peer_sweep import (
     SkipReason,
     SweepResult,
@@ -183,7 +184,7 @@ class ColdPeerPageDemandAdapter(DurableDemandAdapter):
                 f"SELECT dialog_id,COALESCE(cold_offset_id,0),CASE WHEN cold_status='pending' AND {_LOCAL_COVERAGE} "
                 "THEN 0 ELSE cold_next_retry_at END FROM activity_dialog_state "
                 "WHERE cold_status NOT IN ('complete','covered') "
-                "AND COALESCE((SELECT status FROM synced_dialogs WHERE dialog_id=activity_dialog_state.dialog_id),'')!='access_lost' "
+                f"AND {not_access_lost_sql('activity_dialog_state.dialog_id')} "
                 "ORDER BY updated_at,dialog_id",
                 (self.account_id,),
             ).fetchall(),
@@ -382,7 +383,7 @@ def _complete_locally_covered_peer(
                     SELECT dialog_id FROM activity_dialog_state
                     WHERE (cold_status='pending' OR (cold_status='running' AND cold_next_retry_at<=?))
                       AND {_LOCAL_COVERAGE}
-                      AND COALESCE((SELECT status FROM synced_dialogs WHERE dialog_id=activity_dialog_state.dialog_id),'')!='access_lost'
+                      AND {not_access_lost_sql("activity_dialog_state.dialog_id")}
                       AND (? IS NULL OR (dialog_id=? AND COALESCE(cold_offset_id,0)=?))
                     ORDER BY updated_at,dialog_id LIMIT 1
                 ) RETURNING dialog_id,cold_offset_id""",
@@ -472,8 +473,7 @@ def _cold_claim_matches(conn: sqlite3.Connection, dialog_id: int, offset_id: int
         tuple[int, str | None, int | None] | None,
         conn.execute(
             "SELECT COALESCE(cold_offset_id,0),cold_status,cold_next_retry_at FROM activity_dialog_state WHERE dialog_id=? "
-            "AND NOT EXISTS (SELECT 1 FROM synced_dialogs WHERE synced_dialogs.dialog_id=activity_dialog_state.dialog_id "
-            "AND synced_dialogs.status='access_lost')",
+            f"AND {not_access_lost_sql('activity_dialog_state.dialog_id')}",
             (dialog_id,),
         ).fetchone(),
     )
