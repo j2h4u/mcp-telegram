@@ -565,13 +565,7 @@ def _project_tool_result(name: str, tool_result: object, telemetry: _CallTelemet
         raise ValueError("Successful tool result uses the reserved top-level error property")
     telemetry.outcome = "tool_error" if tool_result.is_error else "success"
     telemetry.error_code = tool_result.error_code
-    structured_content = (
-        t.cast(dict[str, object], tools.omit_none_mapping_values(tool_result.structured_content))
-        if tool_result.structured_content is not None
-        else None
-    )
-    if not tool_result.is_error and structured_content is not None and tool_result.structured_content is not None:
-        tools.preserve_meaningful_nulls(name, tool_result.structured_content, structured_content)
+    structured_content = _project_structured_content(name, tool_result)
     content: list[ContentBlock] = []
     if tool_result.is_error:
         structured_content = _canonical_tool_error(tool_result.error_code, tool_result.content, structured_content)
@@ -583,6 +577,16 @@ def _project_tool_result(name: str, tool_result: object, telemetry: _CallTelemet
         structured_content=structured_content,
         is_error=tool_result.is_error,
     )
+
+
+def _project_structured_content(name: str, tool_result: tools.ToolResult) -> dict[str, object] | None:
+    original = tool_result.structured_content
+    if original is None:
+        return None
+    projected = t.cast(dict[str, object], tools.omit_none_mapping_values(original))
+    if not tool_result.is_error:
+        tools.preserve_meaningful_nulls(name, original, projected)
+    return projected
 
 
 def _image_content(tool_result: tools.ToolResult, metadata: dict[str, object] | None) -> list[ContentBlock]:
