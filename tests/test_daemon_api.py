@@ -9951,3 +9951,72 @@ async def test_recent_activity_context_cap_marks_uninspected_blocks(tmp_path: Pa
     assert len(cast(list[dict[str, object]], first["context"])) == 500
     assert first["context_truncated"] is True
     assert second["context"] == [] and second["context_truncated"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "method,foreground",
+    [
+        ("manage_draft", False),
+        ("manage_scheduled_message", False),
+        ("manage_folder", False),
+        ("manage_contact_note", False),
+        ("manage_contact", False),
+        ("get_me", True),
+    ],
+)
+async def test_native_routes_unix_disconnect(tmp_path: Path, method: str, foreground: bool) -> None:
+    from mcp_telegram.telegram_demand import MissingTelegramDemandContextError
+
+    server = make_server()
+    started, release, finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    completed: list[str] = []
+
+    async def handler(req: dict) -> dict:
+        assert req["method"] == method
+        if foreground:
+            assert current_rpc_scope().source == TelegramRpcSource.MCP_INTERACTIVE
+        else:
+            with pytest.raises(MissingTelegramDemandContextError):
+                current_rpc_scope()
+        started.set()
+        try:
+            await release.wait()
+            completed.append(method)
+            return {"ok": True}
+        finally:
+            finished.set()
+
+    setattr(server, f"_{method}", handler)
+    socket_path = tmp_path / "daemon.sock"
+    async with await asyncio.start_unix_server(server.handle_client, path=socket_path):
+        _, writer = await asyncio.open_unix_connection(str(socket_path))
+        writer.write(json.dumps({"method": method}).encode() + b"\n")
+        await writer.drain()
+        await asyncio.wait_for(started.wait(), 1)
+        writer.close()
+        await writer.wait_closed()
+        if foreground:
+            await asyncio.wait_for(finished.wait(), 1)
+            assert completed == []
+        else:
+            assert not finished.is_set()
+            release.set()
+            await asyncio.wait_for(finished.wait(), 1)
+            assert completed == [method]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "method,source",
+    [("export_chat", TelegramRpcSource.CHAT_EXPORT), ("logout_account", TelegramRpcSource.OPERATOR_LOGOUT)],
+)
+async def test_native_routes_special_dispatch_rpc_source(method: str, source: TelegramRpcSource) -> None:
+    server = make_server()
+
+    async def handler(req: dict) -> dict:
+        assert current_rpc_scope().source == source
+        return {"ok": True}
+
+    setattr(server, f"_{method}", handler)
+    assert await server._dispatch({"method": method}) == {"ok": True}

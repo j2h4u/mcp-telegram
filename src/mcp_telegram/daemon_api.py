@@ -146,6 +146,14 @@ from .telegram_rpc_scheduler import (
 )
 from .topics.catalog import TopicCatalogRepository
 
+_NATIVE_WRITE_HANDLERS = {
+    "manage_draft": "_manage_draft",
+    "manage_scheduled_message": "_manage_scheduled_message",
+    "manage_folder": "_manage_folder",
+    "manage_contact_note": "_manage_contact_note",
+    "manage_contact": "_manage_contact",
+}
+
 _CHANNEL_MARK_OFFSET = 1_000_000_000_000
 _MAX_DELETION_TARGETS = 99
 
@@ -1376,22 +1384,22 @@ class DaemonAPIServer:
         except ValueError:
             request = {}
         # Durable mutations outlive their caller; only foreground work is owned here.
-        foreground = isinstance(request, dict) and request.get("method") not in {
-            "recover_account",
-            "logout_account",
-            "mark_dialog_for_sync",
-            "repair_message",
-            "recover_dialog_directory",
-            "record_telemetry",
-            "upsert_entities",
-            "submit_feedback",
-            "update_feedback_status",
-            "manage_draft",
-            "manage_scheduled_message",
-            "manage_folder",
-            "manage_contact_note",
-            "manage_contact",
-        }
+        foreground = (
+            isinstance(request, dict)
+            and request.get("method")
+            not in {
+                "recover_account",
+                "logout_account",
+                "mark_dialog_for_sync",
+                "repair_message",
+                "recover_dialog_directory",
+                "record_telemetry",
+                "upsert_entities",
+                "submit_feedback",
+                "update_feedback_status",
+            }
+            and request.get("method") not in _NATIVE_WRITE_HANDLERS
+        )
         if foreground:
             request_task.cancel()
             await asyncio.gather(request_task, return_exceptions=True)
@@ -1488,18 +1496,14 @@ class DaemonAPIServer:
 
     def _dispatch_handlers(self) -> dict[str, _DispatchHandler]:
         return {
+            **{method: getattr(self, handler) for method, handler in _NATIVE_WRITE_HANDLERS.items()},
             "export_chat": self._export_chat,
             "verify_channel_deletions": self._verify_channel_deletions,
             "list_messages": self._list_messages,
             "get_draft": self._get_draft,
             "get_message_image": self._get_message_image,
             "prepare_message_image": self._prepare_message_image,
-            "manage_draft": self._manage_draft,
-            "manage_scheduled_message": self._manage_scheduled_message,
             "get_folder": self._get_folder,
-            "manage_folder": self._manage_folder,
-            "manage_contact_note": self._manage_contact_note,
-            "manage_contact": self._manage_contact,
             "list_contacts": self._list_contacts,
             "search_messages": self._search_messages,
             "trace_account_messages": self._trace_account_messages,
@@ -1552,13 +1556,7 @@ class DaemonAPIServer:
                 with _preserve_or_rpc_scope(TelegramRpcSource.OPERATOR_LOGOUT):
                     return await self._logout_account(req)
 
-        mutation = method in {
-            "manage_draft",
-            "manage_scheduled_message",
-            "manage_folder",
-            "manage_contact_note",
-            "manage_contact",
-        }
+        mutation = method in _NATIVE_WRITE_HANDLERS
         scope = nullcontext() if mutation else _preserve_or_rpc_scope(TelegramRpcSource.MCP_INTERACTIVE)
         with scope:
             result = handler(req)
