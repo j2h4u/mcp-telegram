@@ -17,8 +17,8 @@ from telethon.tl import types
 from telethon.tl.functions.contacts import UpdateContactNoteRequest
 
 from ..auth_scope import TelegramAuthScope
-from ..contacts.guard import ContactPeerGuard
 from ..contact_write_availability import has_unresolved_peer_operation
+from ..contacts.guard import ContactPeerGuard
 from ..entity_profile.contracts import CommandProfileAcquisition
 from ..native_write_fence import NativeWriteCheck, NativeWriteReceiptBinding, NoteWriteRejected, native_write_context
 from ..sqlite_writer import SQLiteWriter

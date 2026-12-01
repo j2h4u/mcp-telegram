@@ -19,7 +19,13 @@ from telethon.tl.tlobject import TLRequest
 
 from ..auth_scope import TelegramAuthScope
 from ..flood import TelegramRpcThrottled
-from ..native_write_fence import ContactWriteRejected, NativeWriteCheck, NativeWriteReceiptBinding, native_write_context, settle_native_write
+from ..native_write_fence import (
+    ContactWriteRejected,
+    NativeWriteCheck,
+    NativeWriteReceiptBinding,
+    native_write_context,
+    settle_native_write,
+)
 from ..sqlite_writer import SQLiteWriter
 from ..sync_transactions import write_transaction
 from ..telegram_demand import (

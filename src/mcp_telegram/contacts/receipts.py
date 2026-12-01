@@ -98,9 +98,9 @@ def pending_expected_version(conn: sqlite3.Connection, binding: NativeWriteRecei
 
 
 def peer_quarantined(conn: sqlite3.Connection, account_id: int, entity_id: int) -> bool:
-    return has_unresolved_peer_operation(conn, account_id, entity_id, domain="contact") or has_unresolved_peer_operation(
-        conn, account_id, entity_id, domain="contact_note"
-    )
+    return has_unresolved_peer_operation(
+        conn, account_id, entity_id, domain="contact"
+    ) or has_unresolved_peer_operation(conn, account_id, entity_id, domain="contact_note")
 
 
 def reserve_operation(  # noqa: PLR0913 - immutable receipt fields and no-op witness

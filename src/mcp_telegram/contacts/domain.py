@@ -123,7 +123,9 @@ class ContactWriteAuthority:
     async def record_wire_outcome(
         self, binding: NativeWriteReceiptBinding, attempt: str, outcome: NativeWireOutcome
     ) -> None:
-        await settle_native_write(self._writer.run(lambda db: receipts.record_wire_outcome(db, binding, attempt, outcome)))
+        await settle_native_write(
+            self._writer.run(lambda db: receipts.record_wire_outcome(db, binding, attempt, outcome))
+        )
 
     async def validate_binding(self, binding: NativeWriteReceiptBinding, attempt: str) -> bool:
         return await settle_native_write(self._writer.run(lambda db: receipts.validate_binding(db, binding, attempt)))

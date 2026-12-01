@@ -112,13 +112,19 @@ class NoteWriteAuthority:
     async def record_wire_outcome(
         self, binding: NativeWriteReceiptBinding, attempt: str, outcome: NativeWireOutcome
     ) -> None:
-        await settle_native_write(self._writer.run(lambda conn: receipts.record_wire_outcome(conn, binding, attempt, outcome)))
+        await settle_native_write(
+            self._writer.run(lambda conn: receipts.record_wire_outcome(conn, binding, attempt, outcome))
+        )
 
     async def validate_binding(self, binding: NativeWriteReceiptBinding, attempt: str) -> bool:
-        return await settle_native_write(self._writer.run(lambda conn: receipts.validate_binding(conn, binding, attempt)))
+        return await settle_native_write(
+            self._writer.run(lambda conn: receipts.validate_binding(conn, binding, attempt))
+        )
 
     async def recover_binding(self, binding: NativeWriteReceiptBinding, attempt: str) -> bool:
-        return await settle_native_write(self._writer.run(lambda conn: receipts.recover_binding(conn, binding, attempt)))
+        return await settle_native_write(
+            self._writer.run(lambda conn: receipts.recover_binding(conn, binding, attempt))
+        )
 
     async def preclaim(self, binding: NativeWriteReceiptBinding) -> Callable[[], bool]:
         permit = self._permits.get(binding)
