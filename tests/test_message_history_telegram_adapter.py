@@ -73,6 +73,8 @@ class _Client:
 class _ForwardClient(_Client):
     def __init__(self) -> None:
         super().__init__()
+        self._self_id = 999
+        self._mb_entity_cache: dict[int, object] = {}
         self.forward_response: object | None = None
         self.remote_peer_lookups = 0
 
