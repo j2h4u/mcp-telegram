@@ -145,6 +145,12 @@ projection atomically. Actual search SQL failures report index unavailability
 with `list_messages` as the retained-data fallback; scheduled-only search remains
 independent. Reads never start repair or Telegram acquisition.
 
+Migration 108 completes the former one-time rich composition queue cleanup before
+runtime starts. Completed cleanups skip the queue scan; unfinished cleanups remove
+only obsolete automatic jobs under the fixed historical cutoff, retaining message
+facts, explicit requests and current repair cursors. The migration ledger owns
+completion; startup and hydration scheduling need no separate cleanup receipt.
+
 Accepted scope limits and delivery evidence:
 
 | Scope | Current boundary | Evidence |

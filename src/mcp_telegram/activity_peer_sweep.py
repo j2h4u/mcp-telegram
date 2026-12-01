@@ -95,7 +95,7 @@ _INSERT_THIN_DIALOG_SQL = (
 
 
 # ---------------------------------------------------------------------------
-# SkipReason: load-bearing enum — ONLY HISTORY_FLOOR authorises cold complete
+# SkipReason: only HISTORY_FLOOR confirms the remote history floor.
 # ---------------------------------------------------------------------------
 
 
@@ -108,7 +108,7 @@ class SkipReason(StrEnum):
     # resolve failure can NEVER permanently end ColdBackfill.
     HISTORY_FLOOR = "history_floor"
     # A genuinely empty batch was returned by a REACHABLE peer. Tier B may
-    # set cold_status='complete' ONLY for this reason.
+    # set cold_status='complete' for this reason; local coverage is separate.
     FLOOD_WAIT = "flood_wait"
     # TelegramRpcThrottled surfaced. The caller owns the durable backoff write.
     INCONCLUSIVE = "inconclusive"

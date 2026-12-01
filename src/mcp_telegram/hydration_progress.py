@@ -30,7 +30,7 @@ def queue_snapshots(conn: sqlite3.Connection, now: int, *, paused: bool) -> list
             "WHERE r.cursor>=0 LIMIT 1"
         ).fetchone(),
     )
-    scan_complete = state.get("done") is True and state.get("cleanup_done") is True and pending_dialog is None
+    scan_complete = state.get("done") is True and pending_dialog is None
     result: list[dict[str, object]] = []
     for kind in KINDS:
         group = groups.get(kind)

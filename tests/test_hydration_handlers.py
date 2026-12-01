@@ -37,7 +37,6 @@ from mcp_telegram.media_hydration import MediaFactHydrationHandler, RichComposit
 from mcp_telegram.messages.sqlite_bundle import mark_message_deleted, persist_received_messages
 from mcp_telegram.messages.sqlite_hydration import apply_message_transcription
 from mcp_telegram.messages.sqlite_hydration_jobs import (
-    cleanup_rich_composition_hydration_jobs,
     repair_rich_composition_hydration_jobs,
 )
 from mcp_telegram.messages.telegram_adapter import extract_received_messages
@@ -157,7 +156,7 @@ def test_rich_repair_resumes_bounded_scan_and_skips_ineligible(db: sqlite3.Conne
     db.execute("UPDATE messages SET is_deleted=1 WHERE message_id=2")
     db.execute(
         "INSERT INTO daemon_state(key,value) VALUES('rich_composition_hydration_cursor',?)",
-        ('{"cursor":null,"done":false,"cleanup_done":true}',),
+        ('{"cursor":null,"done":false}',),
     )
     db.commit()
     with write_transaction(db):
@@ -180,7 +179,7 @@ def test_rich_repair_resumes_bounded_scan_and_skips_ineligible(db: sqlite3.Conne
 def test_rich_repair_rejects_invalid_saved_cursor(db: sqlite3.Connection) -> None:
     db.execute(
         "INSERT INTO daemon_state(key,value) VALUES('rich_composition_hydration_cursor',?)",
-        ('{"cursor":false,"done":false,"cleanup_done":true}',),
+        ('{"cursor":false,"done":false}',),
     )
     db.commit()
     with pytest.raises(ValueError, match="invalid rich composition repair cursor"), write_transaction(db):
@@ -300,7 +299,7 @@ async def test_batch_keeps_partial_jobs_for_individual_expansion(db: sqlite3.Con
     db.execute("UPDATE messages SET sent_at=1777593600")
     db.execute(
         "INSERT INTO daemon_state(key,value) VALUES('rich_composition_hydration_cursor',?)",
-        ('{"cursor":null,"done":true,"cleanup_done":true}',),
+        ('{"cursor":null,"done":true}',),
     )
     db.commit()
     with write_transaction(db):
@@ -377,7 +376,7 @@ async def test_lost_selected_lease_does_not_inherit_batch_result(db: sqlite3.Con
     db.execute("UPDATE messages SET sent_at=1777593600")
     db.execute(
         "INSERT INTO daemon_state(key,value) VALUES('rich_composition_hydration_cursor',?)",
-        ('{"cursor":null,"done":true,"cleanup_done":true}',),
+        ('{"cursor":null,"done":true}',),
     )
     db.commit()
     with write_transaction(db):
@@ -437,7 +436,7 @@ async def test_batch_failure_preserves_all_queued_facts(db: sqlite3.Connection, 
     db.execute("UPDATE messages SET sent_at=1777593600")
     db.execute(
         "INSERT INTO daemon_state(key,value) VALUES('rich_composition_hydration_cursor',?)",
-        ('{"cursor":null,"done":true,"cleanup_done":true}',),
+        ('{"cursor":null,"done":true}',),
     )
     db.commit()
     with write_transaction(db):
@@ -502,7 +501,7 @@ async def test_empty_queue_repair_demand_seeds_and_finishes_without_idle_writes(
     db.execute("UPDATE messages SET sent_at=1777593600 WHERE message_id=1")
     db.execute(
         "INSERT INTO daemon_state(key,value) VALUES('rich_composition_hydration_cursor',?)",
-        ('{"cursor":null,"done":false,"cleanup_done":true}',),
+        ('{"cursor":null,"done":false}',),
     )
     db.commit()
     handler = RichCompositionHydrationHandler(batch_size=1)
@@ -1333,47 +1332,6 @@ def test_invalid_transcription_result_persists_safe_reason(db: sqlite3.Connectio
     assert db.execute("SELECT COUNT(*) FROM messages WHERE is_deleted=0").fetchone() == (1,)
 
 
-def test_rich_history_cutoff_and_bounded_obsolete_cleanup(db: sqlite3.Connection) -> None:
-    from mcp_telegram.messages.sqlite_hydration_jobs import rich_composition_repair_revision
-
-    _seed_dialog(db)
-    db.execute("UPDATE rich_dialog_repairs SET cursor=-1 WHERE dialog_id=1")
-    for message_id in range(1, 7):
-        _seed_message(db, message_id)
-    db.execute("UPDATE messages SET sent_at=1777593600 WHERE message_id=3")
-    db.execute("UPDATE messages SET edit_date=1777593600 WHERE message_id=4")
-    db.execute("UPDATE messages SET rich_message='{\"part\":true}' WHERE message_id=5")
-    db.execute(
-        "INSERT INTO daemon_state(key,value) VALUES('rich_composition_hydration_cursor',?)",
-        ('{"cursor":null,"done":true}',),
-    )
-    db.commit()
-    with write_transaction(db):
-        queue = HydrationQueueRepository(db)
-        for message_id in range(1, 7):
-            queue.enqueue(HydrationJob(RICH_COMPOSITION_KIND, 1, message_id, 10, 0, 1, HydrationPriority.BACKFILL))
-        db.execute("UPDATE hydration_jobs SET terminal=1 WHERE message_id IN (2,3)")
-    assert rich_composition_repair_revision(db) is None
-    for _ in range(6):
-        with write_transaction(db):
-            assert cleanup_rich_composition_hydration_jobs(db, max_jobs=1)
-    with write_transaction(db):
-        assert not cleanup_rich_composition_hydration_jobs(db, max_jobs=1)
-    assert db.execute("SELECT message_id,terminal FROM hydration_jobs ORDER BY message_id").fetchall() == [
-        (3, 1),
-        (4, 0),
-        (5, 0),
-    ]
-    assert rich_composition_repair_revision(db) is None
-    assert db.execute("SELECT message_id FROM messages WHERE rich_message IS NULL ORDER BY message_id").fetchall() == [
-        (1,),
-        (2,),
-        (3,),
-        (4,),
-        (6,),
-    ]
-
-
 def test_explicit_old_repair_promotes_existing_retry(db: sqlite3.Connection) -> None:
     from mcp_telegram.messages.sqlite_hydration_jobs import request_rich_composition_repair
 
@@ -1402,7 +1360,7 @@ def test_rich_scan_pages_raw_history_and_only_enqueues_recent_or_recently_edited
     db.execute("UPDATE messages SET edit_date=1777593600 WHERE message_id=2")
     db.execute(
         "INSERT INTO daemon_state(key,value) VALUES('rich_composition_hydration_cursor',?)",
-        ('{"cursor":null,"done":false,"cleanup_done":true}',),
+        ('{"cursor":null,"done":false}',),
     )
     db.commit()
     statements: list[str] = []
@@ -1496,7 +1454,7 @@ async def test_promotion_before_writer_start_routes_only_through_foreground(db: 
     db.execute("UPDATE messages SET sent_at=1777593600")
     db.execute(
         "INSERT INTO daemon_state(key,value) VALUES('rich_composition_hydration_cursor',?)",
-        ('{"cursor":null,"done":true,"cleanup_done":true}',),
+        ('{"cursor":null,"done":true}',),
     )
     db.commit()
     with write_transaction(db):
@@ -1555,7 +1513,7 @@ async def test_promotion_before_writer_start_routes_only_through_foreground(db: 
     assert client.calls == [(TelegramRpcSource.FACT_HYDRATION_LIVE, DemandKind.LIVE_HYDRATION_BATCH)]
 
 
-def test_pending_local_cleanup_holds_only_rich_backfill(db: sqlite3.Connection) -> None:
+def test_rich_backfill_is_immediately_schedulable(db: sqlite3.Connection) -> None:
     _seed_dialog(db)
     for message_id in (1, 2, 3):
         _seed_message(db, message_id)
@@ -1584,6 +1542,6 @@ def test_pending_local_cleanup_holds_only_rich_backfill(db: sqlite3.Connection) 
     backfill = FactHydrationDemandAdapter(worker, HydrationPriority.BACKFILL, account_id=42).status(100)
     foreground = FactHydrationDemandAdapter(worker, HydrationPriority.FOREGROUND, account_id=42).status(100)
     assert backfill is not None and backfill.selected is not None
-    assert backfill.selected.key.target == "media_metadata:1:3"
+    assert backfill.selected.key.target == "rich_composition:1:1"
     assert foreground is not None and foreground.selected is not None
     assert foreground.selected.key.target == "rich_composition:1:2"

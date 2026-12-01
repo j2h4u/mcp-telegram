@@ -24,7 +24,7 @@ def test_eligibility_orders_schedule_one_bounded_repair(tmp_path: Path, enrollme
     with closing(sqlite3.connect(path)) as conn:
         conn.execute(
             "INSERT INTO daemon_state(key,value) VALUES('rich_composition_hydration_cursor',?)",
-            ('{"cursor":null,"done":true,"cleanup_done":true}',),
+            ('{"cursor":null,"done":true}',),
         )
         conn.executemany(
             "INSERT INTO messages(dialog_id,message_id,sent_at,edit_date,rich_message,is_deleted) VALUES(42,?,?,?,?,?)",
@@ -116,7 +116,7 @@ def test_real_eligibility_producers_schedule_once(tmp_path: Path, entry: str) ->
     with closing(sqlite3.connect(path)) as conn:
         conn.execute(
             "INSERT INTO daemon_state(key,value) VALUES('rich_composition_hydration_cursor',?)",
-            ('{"cursor":null,"done":true,"cleanup_done":true}',),
+            ('{"cursor":null,"done":true}',),
         )
         conn.execute("INSERT INTO messages(dialog_id,message_id,sent_at) VALUES(42,1,1777593600)")
         status = "access_lost" if entry == "recovery" else "not_synced"
@@ -153,7 +153,7 @@ def test_repair_respects_both_tombstones_and_channel_namespace(tmp_path: Path) -
     with closing(sqlite3.connect(path)) as conn:
         conn.execute(
             "INSERT INTO daemon_state(key,value) VALUES('rich_composition_hydration_cursor',?)",
-            ('{"cursor":null,"done":true,"cleanup_done":true}',),
+            ('{"cursor":null,"done":true}',),
         )
         conn.executemany("INSERT INTO synced_dialogs(dialog_id,status) VALUES(?,'synced')", [(42,), (-1000000000001,)])
         conn.executemany(
@@ -194,7 +194,7 @@ async def test_repair_revision_survives_real_writer_row_factory(tmp_path: Path) 
         conn.row_factory = sqlite3.Row
         conn.execute(
             "INSERT INTO daemon_state(key,value) VALUES('rich_composition_hydration_cursor',?)",
-            ('{"cursor":null,"done":true,"cleanup_done":true}',),
+            ('{"cursor":null,"done":true}',),
         )
         conn.execute("UPDATE dialog_directory_state SET account_id=42 WHERE singleton=1")
         conn.execute("INSERT INTO synced_dialogs(dialog_id,status) VALUES(42,'synced')")
@@ -250,7 +250,7 @@ async def test_repair_worker_fences_revision_inside_writer_transaction(tmp_path:
     with closing(sqlite3.connect(path)) as conn:
         conn.execute(
             "INSERT INTO daemon_state(key,value) VALUES('rich_composition_hydration_cursor',?)",
-            ('{"cursor":null,"done":true,"cleanup_done":true}',),
+            ('{"cursor":null,"done":true}',),
         )
         conn.execute("UPDATE dialog_directory_state SET account_id=42 WHERE singleton=1")
         conn.execute("INSERT INTO synced_dialogs(dialog_id,status) VALUES(42,'synced')")
@@ -316,7 +316,7 @@ async def test_empty_global_scan_finalizes_before_dialog_partial_repair(tmp_path
     with closing(sqlite3.connect(path)) as conn:
         conn.execute(
             "INSERT INTO daemon_state(key,value) VALUES('rich_composition_hydration_cursor',?)",
-            ('{"cursor":null,"done":false,"cleanup_done":true}',),
+            ('{"cursor":null,"done":false}',),
         )
         conn.execute("UPDATE dialog_directory_state SET account_id=42 WHERE singleton=1")
         conn.execute("INSERT INTO synced_dialogs(dialog_id,status) VALUES(42,'synced')")
