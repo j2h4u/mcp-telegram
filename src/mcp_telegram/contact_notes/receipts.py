@@ -3,10 +3,25 @@
 # pyright: reportAny=false
 import sqlite3
 from collections.abc import Callable
+from typing import Literal
 
 from .schema import CONTACT_NOTE_RECEIPT_DDL as CONTACT_NOTE_RECEIPT_DDL
 
 _FINGERPRINT_LENGTH = 64
+
+
+def has_unresolved_peer_operation(
+    conn: sqlite3.Connection, account_id: object, entity_id: object, *, domain: Literal["contact", "contact_note"]
+) -> bool:
+    table = "contact_operation_receipts" if domain == "contact" else "contact_note_operation_receipts"
+    return (
+        conn.execute(
+            f"SELECT 1 FROM {table} WHERE account_id=? AND entity_id=? "
+            "AND (outcome='pending' OR (outcome='unknown' AND verification!='observed_after_unknown')) LIMIT 1",
+            (account_id, entity_id),
+        ).fetchone()
+        is not None
+    )
 
 
 _BINDING_WHERE = """account_id=? AND operation_key=? AND dc_id=? AND key_id=?
@@ -185,19 +200,9 @@ def _ensure_available(
     unchanged: bool,
     no_op_check: Callable[[sqlite3.Connection], bool] | None,
 ) -> None:
-    pending = conn.execute(
-        "SELECT 1 FROM contact_note_operation_receipts WHERE account_id=? AND entity_id=? "
-        "AND (outcome='pending' OR (outcome='unknown' AND verification!='observed_after_unknown')) LIMIT 1",
-        (account_id, target),
-    ).fetchone()
-    if pending is not None:
+    if has_unresolved_peer_operation(conn, account_id, target, domain="contact_note"):
         raise ValueError("note_outcome_unresolved")
-    pending_contact = conn.execute(
-        "SELECT 1 FROM contact_operation_receipts WHERE account_id=? AND entity_id=? "
-        "AND (outcome='pending' OR (outcome='unknown' AND verification!='observed_after_unknown')) LIMIT 1",
-        (account_id, target),
-    ).fetchone()
-    if pending_contact is not None:
+    if has_unresolved_peer_operation(conn, account_id, target, domain="contact"):
         raise ValueError("contact_outcome_unresolved")
     if unchanged and (no_op_check is None or not no_op_check(conn)):
         raise ValueError("note_state_changed")

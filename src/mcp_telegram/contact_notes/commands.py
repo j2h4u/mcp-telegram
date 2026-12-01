@@ -513,13 +513,7 @@ class ContactNoteCommandOwner:
         return rows[0] if rows else None
 
     def _has_quarantine(self, account: int, entity: int) -> bool:
-        return (
-            self._reader.execute(
-                "SELECT 1 FROM contact_note_operation_receipts WHERE account_id=? AND entity_id=? AND (outcome='pending' OR (outcome='unknown' AND verification!='observed_after_unknown')) LIMIT 1",
-                (account, entity),
-            ).fetchone()
-            is not None
-        )
+        return receipts.has_unresolved_peer_operation(self._reader, account, entity, domain="contact_note")
 
     def _timeout_result(self, scope: TelegramAuthScope, command: _Command) -> dict[str, object]:
         row = self._receipt(command.key)

@@ -7,6 +7,7 @@ from collections.abc import Callable
 from typing import cast
 
 from ..auth_scope import TelegramAuthScope
+from ..contact_notes.receipts import has_unresolved_peer_operation
 from ..native_write_fence import NativeWriteReceiptBinding
 from ..observation_order import allocate_observation_order
 from ..sync_transactions import write_transaction
@@ -97,17 +98,9 @@ def pending_expected_version(conn: sqlite3.Connection, binding: NativeWriteRecei
 
 
 def peer_quarantined(conn: sqlite3.Connection, account_id: int, entity_id: int) -> bool:
-    for table in ("contact_operation_receipts", "contact_note_operation_receipts"):
-        if (
-            conn.execute(
-                f"SELECT 1 FROM {table} WHERE account_id=? AND entity_id=? "
-                "AND (outcome='pending' OR (outcome='unknown' AND verification!='observed_after_unknown')) LIMIT 1",
-                (account_id, entity_id),
-            ).fetchone()
-            is not None
-        ):
-            return True
-    return False
+    return has_unresolved_peer_operation(conn, account_id, entity_id, domain="contact") or has_unresolved_peer_operation(
+        conn, account_id, entity_id, domain="contact_note"
+    )
 
 
 def reserve_operation(  # noqa: PLR0913 - immutable receipt fields and no-op witness

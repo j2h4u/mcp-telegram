@@ -1391,7 +1391,7 @@ depends_on = ["mcp_telegram.contacts.contracts", "mcp_telegram.sync_transactions
 [[modules]]
 path = "mcp_telegram.contacts.receipts"
 layer = "persistence"
-depends_on = ["mcp_telegram.contacts.contracts", "mcp_telegram.contacts.composition", "mcp_telegram.contacts.state", "mcp_telegram.auth_scope", "mcp_telegram.native_write_fence", "mcp_telegram.observation_order", "mcp_telegram.sync_transactions"]
+depends_on = ["mcp_telegram.contacts.contracts", "mcp_telegram.contacts.composition", "mcp_telegram.contacts.state", "mcp_telegram.contact_notes.receipts", "mcp_telegram.auth_scope", "mcp_telegram.native_write_fence", "mcp_telegram.observation_order", "mcp_telegram.sync_transactions"]
 
 [[modules]]
 path = "mcp_telegram.contacts.domain"
