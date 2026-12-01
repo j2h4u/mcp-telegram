@@ -64,7 +64,7 @@ async def test_startup_recovery_pages_unique_current_account_and_stops_on_scope_
         client=SimpleNamespace(claim_image_scope=scope_cell.claim),
         shutdown_event=asyncio.Event(),
         writer=Writer(),
-        api_server=SimpleNamespace(_get_entity_info_service=lambda: SimpleNamespace(request_note_reconciliation=offer)),
+        profile_owner=SimpleNamespace(get=lambda: SimpleNamespace(request_note_reconciliation=offer)),
     )
     await _reconcile_note_receipts(cast(_SyncMainContext, context), token)
     assert called == [1, 2, 3]
@@ -108,7 +108,7 @@ async def test_recovery_finishes_initial_population_without_absorbing_later_rece
         client=SimpleNamespace(claim_image_scope=cell.claim),
         shutdown_event=asyncio.Event(),
         writer=Writer(),
-        api_server=SimpleNamespace(_get_entity_info_service=lambda: SimpleNamespace(request_note_reconciliation=offer)),
+        profile_owner=SimpleNamespace(get=lambda: SimpleNamespace(request_note_reconciliation=offer)),
     )
     await _reconcile_note_receipts(cast(_SyncMainContext, context), token)
     assert called == list(range(1, 71))
@@ -149,7 +149,7 @@ async def test_recovery_rearm_waits_for_cancelled_writer_and_deduplicates_token(
         background_tasks=set(),
         shutdown_event=asyncio.Event(),
         writer=Writer(),
-        api_server=SimpleNamespace(_get_entity_info_service=lambda: object()),
+        profile_owner=SimpleNamespace(get=lambda: object()),
     )
     outcomes = []
     monkeypatch.setattr(
@@ -212,6 +212,7 @@ async def test_recovery_offer_failure_routes_to_critical_shutdown() -> None:
         shutdown_event=asyncio.Event(),
         writer=Writer(),
         api_server=server,
+        profile_owner=SimpleNamespace(get=server._get_entity_info_service),
         shutdown_request=shutdown,
         rpc_observation_sink=None,
     )
@@ -244,7 +245,7 @@ async def test_reconciliation_offer_exception_requests_shutdown_but_false_does_n
         client=SimpleNamespace(retained_auth_scope=lambda: None),
         conn=object(),
         writer=object(),
-        api_server=SimpleNamespace(_get_entity_info_service=lambda: service),
+        profile_owner=SimpleNamespace(get=lambda: service),
         shutdown_request=shutdown,
     )
     daemon._compose_note_command_owner(cast(_SyncMainContext, context))

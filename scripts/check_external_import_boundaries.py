@@ -45,6 +45,7 @@ ALLOWED_IMPORTER_PATHS: Mapping[str, frozenset[str]] = {
             "daemon_activity_stats.py",
             "daemon_api.py",
             "daemon_entity_info.py",
+            "profile_service_owner.py",  # Local profile relationship lookup.
             "daemon_message.py",
             "reading/service.py",
             "reading/sqlite_projection.py",

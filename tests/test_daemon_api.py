@@ -401,11 +401,37 @@ def make_server(
 def test_profile_demand_sink_is_bound_when_service_is_created_lazily() -> None:
     server = make_server()
     sink = MagicMock()
-    assert server._entity_info_service is None
+    assert server._profile_owner._service is None
     server.bind_demand_sink(sink)
-    assert server._entity_info_service is None
+    assert server._profile_owner._service is None
     service = server._get_entity_info_service()
     assert service._demand_sink is sink
+
+
+@pytest.mark.asyncio
+async def test_profile_owner_preserves_first_identity_and_live_authorization() -> None:
+    server = make_server()
+    owner = server._profile_owner
+    await owner.shutdown()
+    assert owner._service is None
+    server.self_id = 42
+    server.self_profile = {"id": 42}
+    first_scope = TelegramAuthScope(AUTH_SCOPE_VERSION, 42, 2, 99)
+    await server._publish_auth_scope(first_scope)
+    service = owner.get()
+    server.self_id = 43
+    server.self_profile = {"id": 43}
+    second_scope = TelegramAuthScope(AUTH_SCOPE_VERSION, 43, 2, 100)
+    await server._publish_auth_scope(second_scope)
+    assert owner.get() is service
+    assert service._deps.self_id == 42
+    assert service._deps.self_profile == {"id": 42}
+    assert service._deps.full_user_auth_scope is not None
+    assert service._deps.full_user_auth_scope() == second_scope
+    sink = MagicMock()
+    server.bind_demand_sink(sink)
+    assert service._demand_sink is sink
+    await owner.shutdown()
 
 
 @pytest.mark.asyncio

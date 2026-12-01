@@ -97,6 +97,7 @@ def _ctx(**overrides: object) -> SimpleNamespace:
         "scheduled_mutation_fence": ScheduledMutationFence(),
         "handler_manager": _HandlerStub(),
         "api_server": _ApiStub(),
+        "profile_owner": SimpleNamespace(shutdown=AsyncMock()),
         "conn": MagicMock(),
         "writer": SimpleNamespace(run=AsyncMock(return_value=0), aclose=AsyncMock()),
         "client": _ClientStub(),
@@ -601,6 +602,7 @@ def test_ensure_demand_runtime_wires_all_demand_sinks_once(  # noqa: PLR0914
     folder_projection = _Bindable("folder")
     ctx = _typed_ctx(
         api_server=api_server,
+        profile_owner=SimpleNamespace(get=api_server._get_entity_info_service),
         handler_manager=handler,
         draft_owner=owner,
         fact_hydration_worker=fact_hydration,
@@ -1961,7 +1963,7 @@ async def test_default_daemon_composes_current_profile_collection_gateway(
                 shutdown_request=shutdown_request,
             )
             assert isinstance(context.user_profile_port, TelethonUserProfileGateway)
-            assert context.api_server._user_profile_port is context.user_profile_port
+            assert context.profile_owner._deps.user_profile_port is context.user_profile_port
             register = cast(MagicMock, client.register_native_write_domain)
             assert len(register.call_args_list) == 3
             assert cast(tuple[object, ...], register.call_args_list[0].args)[0] == "folder"

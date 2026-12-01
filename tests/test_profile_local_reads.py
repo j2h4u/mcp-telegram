@@ -268,7 +268,7 @@ async def test_lifetime_drains_startup_backlog_then_runs_one_local_heartbeat_pas
     ctx = SimpleNamespace(
         shutdown_event=shutdown,
         coordinator=object(),
-        api_server=SimpleNamespace(_get_entity_info_service=lambda: service),
+        profile_owner=SimpleNamespace(get=lambda: service),
         conn=None,
         client=None,
         handler_manager=None,
