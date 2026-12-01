@@ -78,7 +78,6 @@ NON_OPERATOR_POLICY_FINDINGS: frozenset[tuple[str, str]] = frozenset(
             "policy_assignments",
             "src/mcp_telegram/folders/contracts.py:<module>:FOLDER_DIALOG_PAGE_SIZE",
         ),
-        ("policy_assignments", "src/mcp_telegram/delta_sync.py:<module>:_DELTA_SLICE_MESSAGE_LIMIT"),
         # Finite owner-turn batching is a write-ownership invariant, not an operator TTL.
         ("policy_assignments", "src/mcp_telegram/runtime_observations.py:<module>:_FLUSH_BATCH_SIZE"),
         # Existing computed retry timestamps moved into synchronous owner callbacks.
