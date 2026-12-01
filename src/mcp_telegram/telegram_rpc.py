@@ -2026,11 +2026,17 @@ class TelegramRpcSafetyLedger:
             )
         )
 
-    def mark_claimed(self, attempt_id: str, *, auth_only: bool = False) -> None:
+    def validate_claim(self, attempt_id: str, *, auth_only: bool = False) -> None:
         self.require_writable(auth_only=auth_only)
         if attempt_id not in cast(dict[str, object], self._record["intents"]):
             raise RuntimeError("outbound attempt lacks durable intent")
+
+    def record_claim(self, attempt_id: str) -> None:
         self._claimed.add(attempt_id)
+
+    def mark_claimed(self, attempt_id: str, *, auth_only: bool = False) -> None:
+        self.validate_claim(attempt_id, auth_only=auth_only)
+        self.record_claim(attempt_id)
 
     async def complete(  # noqa: PLR0913 - one atomic terminal receipt owns account and method restrictions.
         self,
@@ -6028,7 +6034,7 @@ class TelegramRpcGate(TelegramClient):
         else:
             budget.debit()
         if not owner.scope.transport_control:
-            ledger._claimed.add(owner.attempt_id)
+            ledger.record_claim(owner.attempt_id)
         if self.automatic_trial_active() and owner.self_lookup and not owner.scope.transport_bootstrap:
             self._auto_resume_self_claimed = True
 
@@ -6052,9 +6058,7 @@ class TelegramRpcGate(TelegramClient):
     def _validate_claim_intent(owner: _WireAttempt, ledger: TelegramRpcSafetyLedger) -> None:
         if owner.scope.transport_control:
             return
-        ledger.require_writable(auth_only=owner.scope.transport_auth)
-        if owner.attempt_id not in cast(dict[str, object], ledger._record["intents"]):
-            raise RuntimeError("outbound attempt lacks durable intent")
+        ledger.validate_claim(owner.attempt_id, auth_only=owner.scope.transport_auth)
 
     def _record_wire_dispatch(self, owner: _WireAttempt, permit: _WirePermit) -> None:
         if not owner.claimed and self._is_update_difference_owner(owner):
