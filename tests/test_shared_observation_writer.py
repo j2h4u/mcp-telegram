@@ -271,3 +271,46 @@ async def test_http_telemetry_admission_precedes_task_creation(monkeypatch: pyte
     assert server._telemetry_delivery_drops == 10
     waiting.set()
     await server.flush_telemetry()
+
+
+@pytest.mark.asyncio
+async def test_direct_and_queued_observations_store_same_snapshot(tmp_path: Path) -> None:
+    path = tmp_path / "sync.db"
+    ensure_sync_schema(path)
+    writer = await SQLiteWriter.open(path)
+    sink = RuntimeObservationSink(path, writer=writer, retention_ttl_seconds=3600, policy=RuntimeObservationConfig())
+    nested = [1, 2]
+    payload = {"text": "Привет", "nested": nested}
+    try:
+        with closing(sqlite3.connect(path)) as conn:
+            row_id = record_runtime_observation(
+                conn, kind="mcp.call", tool_name="get_sync_alerts", payload=payload, observed_at_ms=123
+            )
+            assert conn.in_transaction
+            conn.commit()
+        assert sink.record(kind="mcp.call", tool_name="get_sync_alerts", payload=payload, observed_at_ms=123)
+        nested.append(3)
+        await sink.aclose()
+        with closing(sqlite3.connect(path)) as conn:
+            rows = conn.execute(
+                "SELECT observed_at_ms, kind, tool_name, tool_capability, contract_version, payload_json "
+                "FROM runtime_observations ORDER BY id"
+            ).fetchall()
+        assert row_id > 0
+        assert (
+            rows
+            == [
+                (
+                    123,
+                    "mcp.call",
+                    "get_sync_alerts",
+                    "conversation_changes",
+                    0,
+                    '{"nested":[1,2],"text":"\\u041f\\u0440\\u0438\\u0432\\u0435\\u0442"}',
+                )
+            ]
+            * 2
+        )
+    finally:
+        await sink.aclose()
+        await writer.aclose()
