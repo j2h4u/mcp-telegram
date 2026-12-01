@@ -18,10 +18,8 @@ from telethon.tl import functions, types
 from telethon.tl.tlobject import TLRequest
 
 from ..auth_scope import TelegramAuthScope
-from ..contact_notes.commands import _phase
-from ..contact_notes.domain import _drain
 from ..flood import TelegramRpcThrottled
-from ..native_write_fence import ContactWriteRejected, NativeWriteCheck, NativeWriteReceiptBinding, native_write_context
+from ..native_write_fence import ContactWriteRejected, NativeWriteCheck, NativeWriteReceiptBinding, native_write_context, settle_native_write
 from ..sqlite_writer import SQLiteWriter
 from ..sync_transactions import write_transaction
 from ..telegram_demand import (
@@ -166,7 +164,7 @@ class ContactCommandOwner:
             request, order = await self._preflight(scope, command, watch, budget)
             binding = self._binding(scope, command, request)
             try:
-                reserved, outcome = await _drain(
+                reserved, outcome = await settle_native_write(
                     self._writer.run(
                         lambda db: receipts.reserve_operation(
                             db,
@@ -196,7 +194,7 @@ class ContactCommandOwner:
     async def _preflight(
         self, scope: TelegramAuthScope, command: _Command, watch: ContactWriteWatch, budget: RpcAttemptBudget
     ) -> tuple[TLRequest | None, int]:
-        with _phase(budget):
+        with budget.single_attempt_phase():
             acquired = await self._acquire(command.entity)
         state = read_contact_command_state(self._reader, scope.account_id, command.entity)
         order = acquired.observation_order
@@ -352,7 +350,7 @@ class ContactCommandOwner:
                 raise ContactWriteRejected("contact_state_changed")
             return watch.is_current
 
-        with native_write_context(NativeWriteCheck(binding, bytes(request), revalidate)), _phase(budget):
+        with native_write_context(NativeWriteCheck(binding, bytes(request), revalidate)), budget.single_attempt_phase():
             await self._client(request)
         receipt = self._receipt(command, scope)
         if receipt is None or receipt["outcome"] != "acknowledged":
@@ -380,7 +378,7 @@ class ContactCommandOwner:
         budget: RpcAttemptBudget,
     ) -> dict[str, object]:
         try:
-            with _phase(budget):
+            with budget.single_attempt_phase():
                 observed = await self._acquire(command.entity)
         except (
             ConnectionError,
@@ -437,7 +435,7 @@ class ContactCommandOwner:
         order: int,
         candidate: str,
     ) -> str:
-        published = await _drain(
+        published = await settle_native_write(
             self._writer.run(
                 lambda db: receipts.record_verification(
                     db,

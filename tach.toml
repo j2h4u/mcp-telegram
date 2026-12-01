@@ -1401,7 +1401,7 @@ depends_on = ["mcp_telegram.contacts.contracts", "mcp_telegram.contacts.composit
 [[modules]]
 path = "mcp_telegram.contacts.domain"
 layer = "application"
-depends_on = ["mcp_telegram.contacts.composition", "mcp_telegram.auth_scope", "mcp_telegram.contact_notes.domain", "mcp_telegram.contacts.receipts", "mcp_telegram.contacts.intake", "mcp_telegram.contacts.state", "mcp_telegram.native_write_fence", "mcp_telegram.image_authorization", "mcp_telegram.entity_profile.contracts", "mcp_telegram.sqlite_writer"]
+depends_on = ["mcp_telegram.contacts.composition", "mcp_telegram.auth_scope", "mcp_telegram.contacts.receipts", "mcp_telegram.contacts.intake", "mcp_telegram.contacts.state", "mcp_telegram.native_write_fence", "mcp_telegram.image_authorization", "mcp_telegram.entity_profile.contracts", "mcp_telegram.sqlite_writer"]
 
 [[modules]]
 path = "mcp_telegram.contacts.refresh"
@@ -1411,7 +1411,7 @@ depends_on = ["mcp_telegram.contacts.receipts", "mcp_telegram.contacts.contracts
 [[modules]]
 path = "mcp_telegram.contacts.commands"
 layer = "application"
-depends_on = ["mcp_telegram.flood", "mcp_telegram.contacts.arguments", "mcp_telegram.auth_scope", "mcp_telegram.contact_notes.commands", "mcp_telegram.contact_notes.domain", "mcp_telegram.native_write_fence", "mcp_telegram.sqlite_writer", "mcp_telegram.sync_transactions", "mcp_telegram.telegram_demand", "mcp_telegram.telegram_rpc_consumers", "mcp_telegram.telegram_rpc_scheduler", "mcp_telegram.contacts.receipts", "mcp_telegram.contacts.composition", "mcp_telegram.contacts.contracts", "mcp_telegram.contacts.domain", "mcp_telegram.contacts.guard", "mcp_telegram.contacts.state"]
+depends_on = ["mcp_telegram.flood", "mcp_telegram.contacts.arguments", "mcp_telegram.auth_scope", "mcp_telegram.native_write_fence", "mcp_telegram.sqlite_writer", "mcp_telegram.sync_transactions", "mcp_telegram.telegram_demand", "mcp_telegram.telegram_rpc_consumers", "mcp_telegram.telegram_rpc_scheduler", "mcp_telegram.contacts.receipts", "mcp_telegram.contacts.composition", "mcp_telegram.contacts.contracts", "mcp_telegram.contacts.domain", "mcp_telegram.contacts.guard", "mcp_telegram.contacts.state"]
 
 [[modules]]
 path = "mcp_telegram.contacts.demand"

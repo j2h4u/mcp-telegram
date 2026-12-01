@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -18,6 +17,7 @@ from ..native_write_fence import (
     NativeWriteDomainOwner,
     NativeWriteReceiptBinding,
     NoteWriteRejected,
+    settle_native_write,
 )
 from ..sqlite_writer import SQLiteWriter
 from . import receipts
@@ -107,18 +107,18 @@ class NoteWriteAuthority:
         )
 
     async def bind_attempt(self, binding: NativeWriteReceiptBinding, attempt: str) -> None:
-        await _drain(self._writer.run(lambda conn: receipts.bind_attempt(conn, binding, attempt)))
+        await settle_native_write(self._writer.run(lambda conn: receipts.bind_attempt(conn, binding, attempt)))
 
     async def record_wire_outcome(
         self, binding: NativeWriteReceiptBinding, attempt: str, outcome: NativeWireOutcome
     ) -> None:
-        await _drain(self._writer.run(lambda conn: receipts.record_wire_outcome(conn, binding, attempt, outcome)))
+        await settle_native_write(self._writer.run(lambda conn: receipts.record_wire_outcome(conn, binding, attempt, outcome)))
 
     async def validate_binding(self, binding: NativeWriteReceiptBinding, attempt: str) -> bool:
-        return await _drain(self._writer.run(lambda conn: receipts.validate_binding(conn, binding, attempt)))
+        return await settle_native_write(self._writer.run(lambda conn: receipts.validate_binding(conn, binding, attempt)))
 
     async def recover_binding(self, binding: NativeWriteReceiptBinding, attempt: str) -> bool:
-        return await _drain(self._writer.run(lambda conn: receipts.recover_binding(conn, binding, attempt)))
+        return await settle_native_write(self._writer.run(lambda conn: receipts.recover_binding(conn, binding, attempt)))
 
     async def preclaim(self, binding: NativeWriteReceiptBinding) -> Callable[[], bool]:
         permit = self._permits.get(binding)
@@ -199,19 +199,3 @@ class NoteWriteWatch:
             raise NoteWriteRejected("contact_unavailable")
         self.authority._permits[binding] = (marker, reference, self)
         self.binding = binding
-
-
-async def _drain[T](operation: Awaitable[T]) -> T:
-    task = asyncio.ensure_future(operation)
-    cancelled = False
-    while not task.done():
-        try:
-            await asyncio.shield(task)
-        except asyncio.CancelledError:
-            cancelled = True
-        except Exception:  # noqa: BLE001 - inspect the settled writer task below
-            break
-    result = task.result()
-    if cancelled:
-        raise asyncio.CancelledError
-    return result

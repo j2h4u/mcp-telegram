@@ -8,8 +8,8 @@ import json
 import logging
 import sqlite3
 import time
-from collections.abc import Awaitable, Callable, Iterator, Mapping
-from contextlib import AbstractContextManager, contextmanager, nullcontext
+from collections.abc import Awaitable, Callable, Mapping
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from typing import Literal, Protocol, cast
 
@@ -59,17 +59,6 @@ class _Command:
     def fingerprint(self, account_id: int) -> str:
         data = [account_id, self.entity, self.action, self.version, self.text, self.drop]
         return hashlib.sha256(json.dumps(data, ensure_ascii=True, separators=(",", ":")).encode()).hexdigest()
-
-
-@contextmanager
-def _phase(budget: RpcAttemptBudget) -> Iterator[None]:
-    """Limit this phase without replacing or replenishing the shared budget."""
-    original = budget.limit
-    budget.limit = min(original, budget.attempts + 1)
-    try:
-        yield
-    finally:
-        budget.limit = original
 
 
 def _command_deadline() -> float:
@@ -163,7 +152,7 @@ class ContactNoteCommandOwner:
     ) -> dict[str, object]:
         await self._load_config(scope, budget)
         with self._authority.watch(command.entity) as watch:
-            with _phase(budget):
+            with budget.single_attempt_phase():
                 accepted = await self._acquire_profile(command.entity)
             if not accepted.accepted or not accepted.contact_current:
                 raise ValueError("contact_required")
@@ -219,7 +208,7 @@ class ContactNoteCommandOwner:
     async def _load_config(self, scope: TelegramAuthScope, budget: RpcAttemptBudget) -> None:
         if self._config_scope != scope:
             self._config_scope, self._config_hash, self._limit = scope, 0, _DEFAULT_LIMIT
-        with _phase(budget):
+        with budget.single_attempt_phase():
             config_hash, limit = await self._config(self._config_hash)
         if self._identity() != scope:
             raise ValueError("account_mismatch")
@@ -328,7 +317,7 @@ class ContactNoteCommandOwner:
 
         check = NativeWriteCheck(binding, bytes(request), revalidate)
         try:
-            with native_write_context(check), _phase(budget):
+            with native_write_context(check), budget.single_attempt_phase():
                 await self._client(request)
             row = self._receipt(command.key)
             if row is None or row[2] != "acknowledged":
@@ -389,7 +378,7 @@ class ContactNoteCommandOwner:
         with self._authority.watch(command.entity) as watch:
             order: int | None = None
             try:
-                with _phase(budget):
+                with budget.single_attempt_phase():
                     accepted = await self._acquire_profile(command.entity)
             except Exception:  # noqa: BLE001 - preserve the acknowledged receipt if readback fails
                 verification = "unavailable"
