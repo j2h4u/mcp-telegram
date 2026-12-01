@@ -39,8 +39,10 @@ from mcp_telegram.activity_peer_sweep import (
     _save_dialog_state,
     enroll_activity_dialog,
 )
+from mcp_telegram.daemon_activity_stats import DaemonActivityStatsService, _parse_recent_activity_request
 from mcp_telegram.sync_db import _apply_migrations
 from mcp_telegram.telegram_demand import AcquisitionKind, RpcAttemptBudget
+from mcp_telegram.telegram_demand_progress import SliceOutcomeKind
 from mcp_telegram.telegram_rpc_consumers import DemandKind
 from mcp_telegram.telegram_rpc_scheduler import current_rpc_scope
 from sqlite_writer_helpers import inline_writer
@@ -369,6 +371,133 @@ async def test_cold_adapter_runs_one_peer_page(monkeypatch: pytest.MonkeyPatch) 
 
         assert calls[dialog_id] == [(0, 0)]
         assert _get_state(conn, dialog_id)["cold_offset_id"] == 50
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("retry", [None, 4_000_000_000])
+@pytest.mark.parametrize("has_send_as", [False, True])
+async def test_covered_history_finishes_pending_peer_without_search(
+    monkeypatch: pytest.MonkeyPatch, retry: int | None, has_send_as: bool
+) -> None:
+    with _make_db() as conn:
+        dialog_id = -100100000025
+        _enroll(conn, dialog_id, cold_next_retry_at=retry)
+        conn.execute(
+            "UPDATE synced_dialogs SET status='synced', history_depth_complete=1, last_synced_at=100 WHERE dialog_id=?",
+            (dialog_id,),
+        )
+        if has_send_as:
+            conn.execute(
+                "INSERT INTO messages(dialog_id,message_id,sent_at,text,sender_id,out) VALUES (?,?,?,?,?,1)",
+                (dialog_id, 1, int(time.time()), "sent as group", dialog_id),
+            )
+        conn.commit()
+        conn.row_factory = sqlite3.Row
+        calls = _patch_sweep(monkeypatch, {})
+        adapter = ColdPeerPageDemandAdapter(
+            _FakeClient(), conn, asyncio.Event(), _PACING, _TEST_TIMEOUT_S, writer=inline_writer(conn), account_id=123
+        )
+        status = adapter.status(time.time())
+        assert status is not None and status.selected is not None
+        assert status.selected.key.target == f"peer:{dialog_id}"
+        assert status.release_at == 0
+        receipt = await adapter.run_slice(RpcAttemptBudget(limit=1, selected=status.selected))
+        assert receipt.kind is SliceOutcomeKind.TERMINAL
+        assert receipt.committed_revision == "covered"
+        state = _get_state(conn, dialog_id)
+        assert state["cold_status"] == "covered"
+        assert state["cold_next_retry_at"] is None
+        assert state["cold_last_error"] is None
+        assert calls == {}
+        parsed, error = _parse_recent_activity_request({"dialog_kinds": ["all"]})
+        assert error is None and parsed is not None
+        result = DaemonActivityStatsService._recent_activity_sync(conn, parsed)
+        comments = cast(list[dict[str, object]], cast(dict[str, object], result["data"])["comments"])
+        assert [comment["text"] for comment in comments] == (["sent as group"] if has_send_as else [])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("account_id, depth", [(999, 1), (123, 0)])
+async def test_partial_or_other_account_history_still_searches(
+    monkeypatch: pytest.MonkeyPatch, account_id: int, depth: int
+) -> None:
+    with _make_db() as conn:
+        dialog_id = -100100000026
+        _enroll(conn, dialog_id)
+        conn.execute(
+            "UPDATE synced_dialogs SET status='synced', history_depth_complete=?, last_synced_at=100 WHERE dialog_id=?",
+            (depth, dialog_id),
+        )
+        conn.commit()
+        calls = _patch_sweep(monkeypatch, {dialog_id: [_normal_result([50])]})
+        await run_cold_backfill_pass(
+            _FakeClient(),
+            conn,
+            asyncio.Event(),
+            pacing=_PACING,
+            timeout_s=_TEST_TIMEOUT_S,
+            writer=inline_writer(conn),
+            profile_owner_account_id=account_id,
+        )
+        assert calls[dialog_id] == [(0, 0)]
+        assert _get_state(conn, dialog_id)["cold_status"] == "pending"
+
+
+@pytest.mark.asyncio
+async def test_known_recovery_gap_remains_owned_and_cold_search_continues(monkeypatch: pytest.MonkeyPatch) -> None:
+    with _make_db() as conn:
+        dialog_id = -100100000027
+        _enroll(conn, dialog_id)
+        conn.execute(
+            "UPDATE synced_dialogs SET status='synced', history_depth_complete=1, last_synced_at=100 WHERE dialog_id=?",
+            (dialog_id,),
+        )
+        conn.execute(
+            "INSERT INTO delta_access_recovery_state(dialog_id,stage,probe_succeeded_at,updated_at) "
+            "VALUES (?, 'gap_fill', 100, 100)",
+            (dialog_id,),
+        )
+        conn.commit()
+        calls = _patch_sweep(monkeypatch, {dialog_id: [_normal_result([50])]})
+        await run_cold_backfill_pass(
+            _FakeClient(),
+            conn,
+            asyncio.Event(),
+            pacing=_PACING,
+            timeout_s=_TEST_TIMEOUT_S,
+            writer=inline_writer(conn),
+            profile_owner_account_id=123,
+        )
+        assert calls[dialog_id] == [(0, 0)]
+        assert _get_state(conn, dialog_id)["cold_status"] == "pending"
+        assert conn.execute(
+            "SELECT stage FROM delta_access_recovery_state WHERE dialog_id=?", (dialog_id,)
+        ).fetchone() == ("gap_fill",)
+
+
+@pytest.mark.asyncio
+async def test_covered_history_does_not_steal_live_cold_lease(monkeypatch: pytest.MonkeyPatch) -> None:
+    with _make_db() as conn:
+        dialog_id = -100100000028
+        _enroll(conn, dialog_id, cold_status="running", cold_next_retry_at=int(time.time()) + 300)
+        conn.execute(
+            "UPDATE synced_dialogs SET status='synced', history_depth_complete=1, last_synced_at=100 WHERE dialog_id=?",
+            (dialog_id,),
+        )
+        conn.commit()
+        calls = _patch_sweep(monkeypatch, {})
+        result = await run_cold_backfill_pass(
+            _FakeClient(),
+            conn,
+            asyncio.Event(),
+            pacing=_PACING,
+            timeout_s=_TEST_TIMEOUT_S,
+            writer=inline_writer(conn),
+            profile_owner_account_id=123,
+        )
+        assert result.outcome is ColdPassOutcome.NO_DUE_PEER
+        assert _get_state(conn, dialog_id)["cold_status"] == "running"
+        assert calls == {}
 
 
 @pytest.mark.asyncio

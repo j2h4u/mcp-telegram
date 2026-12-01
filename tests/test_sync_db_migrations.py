@@ -161,7 +161,7 @@ def test_v107_upgrade_preserves_v106_catalogue_without_inventing_history(
 
     ensure_sync_schema(db_path)
     with _sqlite_connection(db_path) as conn:
-        assert _fetchone_int(conn, "SELECT MAX(version) FROM schema_version") == 107
+        assert _fetchone_int(conn, "SELECT MAX(version) FROM schema_version") == sync_db_module._CURRENT_SCHEMA_VERSION
         assert {table: _fetchall_rows(conn, f"SELECT * FROM {table}") for table in tables} == before
         assert _fetchall_rows(conn, "SELECT * FROM retained_peer_identity") == []
         assert [(row[1], row[5]) for row in _table_info(conn, "retained_peer_identity") if row[5]] == [

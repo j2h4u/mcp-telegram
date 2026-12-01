@@ -1,12 +1,10 @@
 """Tier B — ColdBackfill — full-history low-priority per-peer self-search scheduler.
 
 Walks each enrolled peer's complete authored history BACKWARD (no time ceiling),
-advancing cold_offset_id toward the oldest message and marking cold_status='complete'
-only when a genuine HISTORY_FLOOR is reached.
+until a genuine HISTORY_FLOOR or confirmed local history coverage.
 
 Key design constraints (from plan reviews):
-- cold_status='complete' is set ONLY on SkipReason.HISTORY_FLOOR — a genuine empty
-  batch from a reachable peer (concern 3).
+- A local coverage completion uses cold_status='covered'.
 - SkipReason.ACCESS_SKIP sets cold_next_retry_at + cold_status='pending' and leaves
   cold_offset_id unchanged — a transient cache/session miss can NEVER permanently
   mark cold backfill complete.
@@ -32,6 +30,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Protocol, cast
 
+from .access_predicates import not_access_lost_sql
 from .activity_peer_sweep import (
     SkipReason,
     SweepResult,
@@ -59,6 +58,13 @@ from .telegram_rpc_consumers import DemandKind
 from .telegram_rpc_scheduler import TelegramRpcSource, rpc_attempt_budget, rpc_scope
 
 logger = logging.getLogger(__name__)
+
+_LOCAL_COVERAGE = """EXISTS (
+    SELECT 1 FROM synced_dialogs sd JOIN dialog_directory_state ds ON ds.singleton=1
+    WHERE sd.dialog_id=activity_dialog_state.dialog_id AND ds.account_id=?
+      AND sd.history_depth_complete=1 AND sd.last_synced_at IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM delta_access_recovery_state recovery WHERE recovery.dialog_id=sd.dialog_id)
+)"""
 
 
 @contextmanager
@@ -124,7 +130,7 @@ class ColdPeerPageDemandAdapter(DurableDemandAdapter):
 
     def status(self, now: float, *, excluded: frozenset[WorkRevision] = frozenset()) -> DemandStatus | None:
         """Return the earliest release among enrollment and peer pages."""
-        page_release = _next_cold_release_at(self.conn, now=now)
+        page_release = _next_cold_release_at(self.conn, now=now, account_id=self.account_id)
         enrollment_release = working_set_enrollment_release_at(
             self.conn, now=now, cadence_s=self.pacing.history.enroll_s
         )
@@ -175,10 +181,12 @@ class ColdPeerPageDemandAdapter(DurableDemandAdapter):
         return cast(
             list[tuple[int, int | None, int | None]],
             self.conn.execute(
-                "SELECT dialog_id,COALESCE(cold_offset_id,0),cold_next_retry_at FROM activity_dialog_state "
-                "WHERE cold_status!='complete' "
-                "AND COALESCE((SELECT status FROM synced_dialogs WHERE dialog_id=activity_dialog_state.dialog_id),'')!='access_lost' "
-                "ORDER BY updated_at,dialog_id"
+                f"SELECT dialog_id,COALESCE(cold_offset_id,0),CASE WHEN cold_status='pending' AND {_LOCAL_COVERAGE} "
+                "THEN 0 ELSE cold_next_retry_at END FROM activity_dialog_state "
+                "WHERE cold_status NOT IN ('complete','covered') "
+                f"AND {not_access_lost_sql('activity_dialog_state.dialog_id')} "
+                "ORDER BY updated_at,dialog_id",
+                (self.account_id,),
             ).fetchall(),
         )
 
@@ -230,11 +238,13 @@ class ColdPeerPageDemandAdapter(DurableDemandAdapter):
         if (
             row is None
             or int(row[0]) != int(selected.revision)
-            or row[1] == "complete"
+            or row[1] in ("complete", "covered")
             or row[3] == SyncStatus.ACCESS_LOST.value
         ):
             return SliceOutcome(selected, SliceOutcomeKind.STALE)
-        if float(row[2] or 0) > now:
+        if float(row[2] or 0) > now and not (
+            row[1] == "pending" and _has_local_coverage(self.conn, dialog_id, self.account_id)
+        ):
             return SliceOutcome(selected, SliceOutcomeKind.DEFERRED)
         return None
 
@@ -326,21 +336,32 @@ class _ColdPeerFinishContext:
     result: SweepResult
 
 
-def _next_cold_release_at(conn: sqlite3.Connection, *, now: float) -> float | None:
+def _has_local_coverage(conn: sqlite3.Connection, dialog_id: int, account_id: int | None) -> bool:
+    row = cast(
+        tuple[int] | None,
+        conn.execute(
+            f"SELECT {_LOCAL_COVERAGE} FROM activity_dialog_state WHERE dialog_id=?", (account_id, dialog_id)
+        ).fetchone(),
+    )
+    return row is not None and bool(row[0])
+
+
+def _next_cold_release_at(conn: sqlite3.Connection, *, now: float, account_id: int) -> float | None:
     """Return the earliest authoritative cold-page release boundary."""
     if isinstance(now, bool) or not isinstance(now, (int, float)) or not math.isfinite(now) or now < 0:
         raise ValueError("now must be a finite non-negative timestamp")
     row = cast(
         tuple[int] | None,
         conn.execute(
-            """
-            SELECT MIN(COALESCE(ads.cold_next_retry_at, 0))
-            FROM activity_dialog_state AS ads
-            LEFT JOIN synced_dialogs AS sd ON sd.dialog_id = ads.dialog_id
-            WHERE ads.cold_status != 'complete'
-              AND COALESCE(sd.status, '') != :ineligible_status
+            f"""
+            SELECT MIN(CASE WHEN activity_dialog_state.cold_status='pending' AND {_LOCAL_COVERAGE}
+                       THEN 0 ELSE COALESCE(activity_dialog_state.cold_next_retry_at, 0) END)
+            FROM activity_dialog_state
+            LEFT JOIN synced_dialogs AS sd ON sd.dialog_id = activity_dialog_state.dialog_id
+            WHERE activity_dialog_state.cold_status NOT IN ('complete','covered')
+              AND COALESCE(sd.status, '') != ?
             """,
-            {"ineligible_status": SyncStatus.ACCESS_LOST.value},
+            (account_id, SyncStatus.ACCESS_LOST.value),
         ).fetchone(),
     )
     if row is None or row[0] is None:
@@ -348,27 +369,57 @@ def _next_cold_release_at(conn: sqlite3.Connection, *, now: float) -> float | No
     return float(row[0])
 
 
-def _claim_cold_backfill_peer(
+def _complete_locally_covered_peer(
+    conn: sqlite3.Connection,
+    *,
+    now: int,
+    account_id: int | None,
+    expected_dialog: int | None,
+    expected_offset: int | None,
+) -> tuple[int, int | None] | None:
+    cursor = conn.execute(
+        f"""UPDATE activity_dialog_state SET cold_status='covered', cold_next_retry_at=NULL,
+                cold_last_error=NULL, updated_at=? WHERE dialog_id=(
+                    SELECT dialog_id FROM activity_dialog_state
+                    WHERE (cold_status='pending' OR (cold_status='running' AND cold_next_retry_at<=?))
+                      AND {_LOCAL_COVERAGE}
+                      AND {not_access_lost_sql("activity_dialog_state.dialog_id")}
+                      AND (? IS NULL OR (dialog_id=? AND COALESCE(cold_offset_id,0)=?))
+                    ORDER BY updated_at,dialog_id LIMIT 1
+                ) RETURNING dialog_id,cold_offset_id""",
+        (now, now, account_id, expected_dialog, expected_dialog, expected_offset or 0),
+    )
+    return cast(tuple[int, int | None] | None, cursor.fetchone())
+
+
+def _claim_cold_backfill_peer(  # noqa: PLR0913 - explicit claim and selection inputs
     conn: sqlite3.Connection,
     *,
     now: int,
     claim_until: int,
     expected_dialog: int | None = None,
     expected_offset: int | None = None,
-) -> tuple[int, int | None] | None:
+    account_id: int | None = None,
+) -> tuple[int, int | None, bool] | None:
     """Atomically claim the oldest due peer using the existing retry field as a lease."""
     with write_transaction(conn):
+        covered = _complete_locally_covered_peer(
+            conn, now=now, account_id=account_id, expected_dialog=expected_dialog, expected_offset=expected_offset
+        )
+        if covered is not None:
+            return (*covered, True)
         if expected_dialog is not None:
             cursor = conn.execute(
                 "UPDATE activity_dialog_state SET cold_status='running',cold_next_retry_at=?,updated_at=? "
-                "WHERE dialog_id=? AND COALESCE(cold_offset_id,0)=? AND cold_status!='complete' "
+                "WHERE dialog_id=? AND COALESCE(cold_offset_id,0)=? AND cold_status NOT IN ('complete','covered') "
                 "AND (cold_next_retry_at IS NULL OR cold_next_retry_at<=?) "
                 "AND COALESCE((SELECT status FROM synced_dialogs WHERE dialog_id=activity_dialog_state.dialog_id),'')!=? "
                 "RETURNING dialog_id,cold_offset_id",
                 (claim_until, now, expected_dialog, expected_offset or 0, now, SyncStatus.ACCESS_LOST.value),
             )
-            return cast(tuple[int, int | None] | None, cursor.fetchone())
-        return cast(
+            row = cast(tuple[int, int | None] | None, cursor.fetchone())
+            return (*row, False) if row is not None else None
+        row = cast(
             tuple[int, int | None] | None,
             conn.execute(
                 """
@@ -380,13 +431,13 @@ def _claim_cold_backfill_peer(
                     SELECT ads.dialog_id
                     FROM activity_dialog_state AS ads
                     LEFT JOIN synced_dialogs AS sd ON sd.dialog_id = ads.dialog_id
-                    WHERE ads.cold_status != 'complete'
+                    WHERE ads.cold_status NOT IN ('complete','covered')
                       AND (ads.cold_next_retry_at IS NULL OR ads.cold_next_retry_at <= :now)
                       AND COALESCE(sd.status, '') != :ineligible_status
                     ORDER BY ads.updated_at ASC, ads.dialog_id ASC
                     LIMIT 1
                 )
-                  AND cold_status != 'complete'
+                  AND cold_status NOT IN ('complete','covered')
                   AND (cold_next_retry_at IS NULL OR cold_next_retry_at <= :now)
                 RETURNING dialog_id, cold_offset_id
                 """,
@@ -397,6 +448,7 @@ def _claim_cold_backfill_peer(
                 },
             ).fetchone(),
         )
+        return (*row, False) if row is not None else None
 
 
 def _save_claimed_cold_state(ctx: _ColdPeerFinishContext, **fields: object) -> bool:
@@ -421,8 +473,7 @@ def _cold_claim_matches(conn: sqlite3.Connection, dialog_id: int, offset_id: int
         tuple[int, str | None, int | None] | None,
         conn.execute(
             "SELECT COALESCE(cold_offset_id,0),cold_status,cold_next_retry_at FROM activity_dialog_state WHERE dialog_id=? "
-            "AND NOT EXISTS (SELECT 1 FROM synced_dialogs WHERE synced_dialogs.dialog_id=activity_dialog_state.dialog_id "
-            "AND synced_dialogs.status='access_lost')",
+            f"AND {not_access_lost_sql('activity_dialog_state.dialog_id')}",
             (dialog_id,),
         ).fetchone(),
     )
@@ -585,7 +636,12 @@ async def _run_cold_backfill_pass(  # noqa: PLR0913 - explicit worker dependenci
     claim_until = now + max(1, math.ceil(timeout_s + pacing.history.batch_s))
     row = await writer.run(
         lambda db: _claim_cold_backfill_peer(
-            db, now=now, claim_until=claim_until, expected_dialog=expected_dialog, expected_offset=expected_offset
+            db,
+            now=now,
+            claim_until=claim_until,
+            expected_dialog=expected_dialog,
+            expected_offset=expected_offset,
+            account_id=profile_owner_account_id,
         )
     )
 
@@ -593,7 +649,9 @@ async def _run_cold_backfill_pass(  # noqa: PLR0913 - explicit worker dependenci
         logger.debug("activity_cold_backfill_pass_no_due_peer")
         return ColdPassResult(outcome=ColdPassOutcome.NO_DUE_PEER, persisted=0)
 
-    dialog_id, cold_offset_id = row
+    dialog_id, cold_offset_id, covered = row
+    if covered:
+        return ColdPassResult(outcome=ColdPassOutcome.ZERO_PERSISTED, persisted=0, committed_revision="covered")
 
     # offset_id=0 means "start from newest and walk down"; thereafter use the
     # stored cold_offset_id which shrinks toward the history floor each pass.

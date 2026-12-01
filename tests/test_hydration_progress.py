@@ -53,7 +53,7 @@ def test_snapshot_to_summary_with_narrow_window(tmp_path: Path) -> None:
         with write_transaction(conn):
             conn.execute(
                 "INSERT OR REPLACE INTO daemon_state(key,value) VALUES ('rich_composition_hydration_cursor', ?)",
-                (json.dumps({"done": True, "cleanup_done": True}),),
+                (json.dumps({"done": True}),),
             )
             conn.execute(
                 "INSERT OR REPLACE INTO daemon_state(key,value) VALUES ('runtime_observations_history_started_at_ms', ?)",
@@ -154,7 +154,7 @@ def test_estimate_waits_for_complete_scope_and_fresh_samples(tmp_path: Path) -> 
     try:
         conn.execute(
             "INSERT INTO daemon_state(key,value) VALUES ('rich_composition_hydration_cursor', ?)",
-            (json.dumps({"done": True, "cleanup_done": False}),),
+            (json.dumps({"done": False}),),
         )
         incomplete = queue_snapshots(conn, 0, paused=False)[0]
         assert incomplete["scan_complete"] is False
@@ -169,7 +169,7 @@ def test_estimate_waits_for_complete_scope_and_fresh_samples(tmp_path: Path) -> 
         assert "incomplete" in clearance_estimate(rows, 1_800_000, None)
         conn.execute(
             "UPDATE daemon_state SET value=? WHERE key='rich_composition_hydration_cursor'",
-            (json.dumps({"done": True, "cleanup_done": True}),),
+            (json.dumps({"done": True}),),
         )
         complete = queue_snapshots(conn, 0, paused=False)[0]
         assert complete["scan_complete"] is True

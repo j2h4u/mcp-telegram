@@ -31,7 +31,8 @@ _DIALOG_LISTING_EVIDENCE_MIGRATION = 104
 _RICH_TERMINAL_REPAIR_MIGRATION = 105
 _RICH_ELIGIBILITY_REPAIR_MIGRATION = 106
 _RETAINED_PEER_IDENTITY_MIGRATION = 107
-_CURRENT_SCHEMA_VERSION = _RETAINED_PEER_IDENTITY_MIGRATION
+_RICH_CLEANUP_MIGRATION = 108
+_CURRENT_SCHEMA_VERSION = _RICH_CLEANUP_MIGRATION
 _TODO_MEDIA_MIGRATION = 103
 _RICH_COMPOSITION_MIGRATION = 102
 _TOPIC_ATTRIBUTION_CORRECTION_MIGRATION = 101
@@ -710,7 +711,7 @@ CREATE TABLE IF NOT EXISTS activity_dialog_state (
                         -- Tier-B backward-walk message_id cursor
                         -- (NULL = start from newest; ColdBackfill advances downward and persists min(batch_ids))
     cold_status         TEXT NOT NULL DEFAULT 'pending',
-                        -- Tier-B state machine: 'pending' | 'running' | 'complete'
+                        -- Tier-B state: 'pending' | 'running' | 'complete' | 'covered'
     cold_next_retry_at  INTEGER,
                         -- Tier-B durable backoff (NULL = due now); set ONLY by ColdBackfill —
                         -- this is the single owner of FloodWait retry for full-history walks (concern 5)
@@ -732,8 +733,7 @@ _ACTIVITY_DIALOG_STATE_COLD_INDEX_DDL = """
 CREATE INDEX IF NOT EXISTS idx_activity_dialog_state_cold
 ON activity_dialog_state(cold_status, cold_next_retry_at)
 """
-# Tier-B selection: pending/running due peers
-# WHERE cold_status IN ('pending', 'running') AND (cold_next_retry_at IS NULL OR cold_next_retry_at <= :now)
+# Tier-B selection excludes complete/covered peers and respects retry deadlines.
 
 
 # ---------------------------------------------------------------------------
@@ -5152,7 +5152,42 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:  # noqa: PLR0915
                 ),
             ],
         )
+    if _CURRENT_SCHEMA_VERSION >= _RICH_CLEANUP_MIGRATION:
+        current = _apply_migration_108(conn, current)
     logger.info("sync_db migrations applied through version %d", _CURRENT_SCHEMA_VERSION)
+
+
+def _apply_migration_108(conn: sqlite3.Connection, current: int) -> int:
+    """Finish the obsolete rich queue cleanup before opening runtime writers."""
+    if current >= _RICH_CLEANUP_MIGRATION:
+        return current
+    try:
+        if not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE")
+        completed = cast(
+            tuple[int] | None,
+            conn.execute(
+                "SELECT 1 FROM daemon_state WHERE key='rich_composition_hydration_cursor' "
+                "AND json_extract(value,'$.cleanup_done') IS 1"
+            ).fetchone(),
+        )
+        statements = []
+        if completed is None:
+            statements.append(
+                "DELETE FROM hydration_jobs WHERE kind='rich_composition' AND priority=0 "
+                "AND EXISTS (SELECT 1 FROM messages m WHERE m.dialog_id=hydration_jobs.dialog_id "
+                "AND m.message_id=hydration_jobs.message_id AND m.rich_message IS NULL "
+                "AND m.sent_at < 1777593600 AND COALESCE(m.edit_date,0) < 1777593600)"
+            )
+        statements.append(
+            "UPDATE daemon_state SET value=json_remove(value,'$.cleanup_done','$.cleanup_cursor') "
+            "WHERE key='rich_composition_hydration_cursor'"
+        )
+        current = _apply_migration(conn, current, _RICH_CLEANUP_MIGRATION, statements)
+    except Exception:
+        conn.rollback()
+        raise
+    return current
 
 
 def _apply_migrations_93_to_100(conn: sqlite3.Connection, current: int) -> int:
