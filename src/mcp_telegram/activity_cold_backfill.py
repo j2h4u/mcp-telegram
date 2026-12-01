@@ -139,11 +139,11 @@ class ColdPeerPageDemandAdapter(DurableDemandAdapter):
         enrollment_revision = self._enrollment_revision()
         if (
             enrollment_release is not None
-            and (page_release is None or enrollment_release <= page_release)
+            and (page_release is None or enrollment_release < page_release)
             and enrollment_revision not in excluded
         ):
             return self._enrollment_status(enrollment_revision, enrollment_release, excluded)
-        return self._peer_or_enrollment_status(enrollment_revision, enrollment_release, page_release, excluded)
+        return self._peer_or_enrollment_status(enrollment_revision, enrollment_release, excluded)
 
     def _enrollment_revision(self) -> WorkRevision:
         state = _load_working_set_enrollment_state(self.conn)
@@ -160,29 +160,29 @@ class ColdPeerPageDemandAdapter(DurableDemandAdapter):
         self,
         enrollment_revision: WorkRevision,
         enrollment_release: float | None,
-        page_release: float | None,
         excluded: frozenset[WorkRevision],
     ) -> DemandStatus | None:
         candidates = []
-        for dialog_id, offset_id, retry_at in self._cold_peer_rows():
+        if enrollment_release is not None and enrollment_revision not in excluded:
+            candidates.append((enrollment_release, 1, 0, enrollment_revision))
+        for dialog_id, offset_id, retry_at, covered in self._cold_peer_rows():
             selected = WorkRevision(
                 WorkKey(self.demand_kind, self.account_id, f"peer:{int(dialog_id)}"), str(int(offset_id or 0))
             )
             if selected not in excluded:
-                candidates.append((float(retry_at or 0), int(dialog_id), selected))
-        if candidates:
-            release, _, selected = min(candidates, key=lambda item: (item[0], item[1]))
-            if enrollment_release is not None and enrollment_release <= release and enrollment_revision not in excluded:
-                return DemandStatus(release_at=enrollment_release, selected=enrollment_revision)
-            return DemandStatus(release_at=release, selected=selected)
-        return self._enrollment_status(enrollment_revision, page_release or 0.0, excluded)
+                release = 0.0 if covered else float(retry_at or 0)
+                candidates.append((release, 0 if covered else 2, int(dialog_id), selected))
+        if not candidates:
+            return None
+        release, _, _, selected = min(candidates, key=lambda item: (item[0], item[1], item[2]))
+        return DemandStatus(release_at=release, selected=selected)
 
-    def _cold_peer_rows(self) -> list[tuple[int, int | None, int | None]]:
+    def _cold_peer_rows(self) -> list[tuple[int, int | None, int | None, int]]:
         return cast(
-            list[tuple[int, int | None, int | None]],
+            list[tuple[int, int | None, int | None, int]],
             self.conn.execute(
-                f"SELECT dialog_id,COALESCE(cold_offset_id,0),CASE WHEN cold_status='pending' AND {_LOCAL_COVERAGE} "
-                "THEN 0 ELSE cold_next_retry_at END FROM activity_dialog_state "
+                f"SELECT dialog_id,COALESCE(cold_offset_id,0),cold_next_retry_at, "
+                f"cold_status='pending' AND {_LOCAL_COVERAGE} FROM activity_dialog_state "
                 "WHERE cold_status NOT IN ('complete','covered') "
                 f"AND {not_access_lost_sql('activity_dialog_state.dialog_id')} "
                 "ORDER BY updated_at,dialog_id",

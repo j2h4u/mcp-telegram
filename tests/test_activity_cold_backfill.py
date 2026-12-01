@@ -386,6 +386,9 @@ async def test_covered_history_finishes_pending_peer_without_search(
             "UPDATE synced_dialogs SET status='synced', history_depth_complete=1, last_synced_at=100 WHERE dialog_id=?",
             (dialog_id,),
         )
+        conn.execute(
+            "INSERT OR REPLACE INTO activity_sync_state(key,value) VALUES('activity_working_set_phase','supergroups')"
+        )
         if has_send_as:
             conn.execute(
                 "INSERT INTO messages(dialog_id,message_id,sent_at,text,sender_id,out) VALUES (?,?,?,?,?,1)",
@@ -401,6 +404,10 @@ async def test_covered_history_finishes_pending_peer_without_search(
         assert status is not None and status.selected is not None
         assert status.selected.key.target == f"peer:{dialog_id}"
         assert status.release_at == 0
+        fallback = adapter.status(time.time(), excluded=frozenset({status.selected}))
+        assert fallback is not None and fallback.selected is not None
+        assert fallback.selected.key.target == "enrollment"
+        assert fallback.release_at == 0
         receipt = await adapter.run_slice(RpcAttemptBudget(limit=1, selected=status.selected))
         assert receipt.kind is SliceOutcomeKind.TERMINAL
         assert receipt.committed_revision == "covered"
