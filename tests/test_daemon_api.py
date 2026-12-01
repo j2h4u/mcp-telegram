@@ -626,7 +626,9 @@ async def test_entity_info_dispatch_logs_separate_stage_durations(
     monkeypatch.setattr(
         server, "_reproject_due_folder_memberships", AsyncMock(side_effect=AssertionError("profile read wrote folders"))
     )
-    monkeypatch.setattr("mcp_telegram.daemon_api.dialog_placement", lambda _conn, _entity_id, *, account_id: {})
+    monkeypatch.setattr(
+        "mcp_telegram.profile_service_owner.dialog_placement", lambda _conn, _entity_id, *, account_id: {}
+    )
     with caplog.at_level("INFO", logger="mcp_telegram.daemon_api"):
         result = await server._get_entity_info({"entity_id": 42})
     assert result["ok"] is True
