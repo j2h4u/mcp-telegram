@@ -35,9 +35,9 @@ from mcp_telegram.sync_transactions import write_transaction
 from mcp_telegram.telegram_rpc_consumers import DemandKind
 from mcp_telegram.tools.discovery import _structured_topic
 from mcp_telegram.topics.catalog import TopicCatalogRepository
-from mcp_telegram.topics.contracts import TopicBatch, TopicFact, TopicPage
+from mcp_telegram.topics.contracts import TopicFact, TopicPage
 from mcp_telegram.topics.sqlite_repository import SQLiteTopicSnapshotRepository
-from sqlite_writer_helpers import event_manager, inline_writer
+from sqlite_writer_helpers import event_manager
 from tests.history_enrollment_helpers import seed_full_history_enrollment
 from tests.topic_test_helpers import seed_topic_account, topic_scope
 
@@ -215,57 +215,13 @@ def test_topic_hidden_false_and_other_fields_apply_at_same_second(db: sqlite3.Co
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mutation", ["create", "edit", "hide", "pin", "pins"])
-async def test_topic_snapshot_captured_before_fetch_cannot_replace_realtime(
-    db: sqlite3.Connection,
-    mutation: str,
-) -> None:
-    from types import SimpleNamespace
-
-    from mcp_telegram.sync_transactions import write_transaction
-    from mcp_telegram.topics.refresh import TopicRefresher
-
-    repository = SQLiteTopicSnapshotRepository(db)
-    _seed_topics(db, 1)
-
-    class Gateway:
-        async def fetch_topics(self, entity: object) -> TopicBatch:
-            with write_transaction(db):
-                if mutation == "create":
-                    repository.apply_topic_create(
-                        -1000000000123, 1, title="realtime", icon_emoji_id=8, date=100, observed_at=100
-                    )
-                elif mutation in {"edit", "hide"}:
-                    repository.apply_topic_edit(
-                        -1000000000123, 1, title="realtime", icon_emoji_id=8, hidden=mutation == "hide", observed_at=100
-                    )
-                elif mutation == "pin":
-                    repository.apply_topic_pin(-1000000000123, 1, pinned=True, observed_at=100)
-                else:
-                    repository.apply_topic_pins(-1000000000123, (1,), observed_at=100)
-            return TopicBatch((TopicFact(topic_id=1, title="stale snapshot", icon_emoji_id=5),), ())
-
-    seed_topic_account(db, -1000000000123)
-    scope = topic_scope()
-    await TopicRefresher(
-        Gateway(), repository, writer=inline_writer(db), capture_scope=scope.capture, claim_scope=scope.claim
-    ).refresh(-1000000000123, SimpleNamespace(forum=True))
-    row = _topic_rows(db)[1]
-    assert row[1] == ("realtime" if mutation in {"create", "edit", "hide"} else "stale snapshot")
-    if mutation in {"pin", "pins"}:
-        assert row[3] == 1
-    if mutation == "hide":
-        assert row[4] == 1
-
-
-@pytest.mark.asyncio
 async def test_full_topic_snapshot_persists_supplied_message_for_local_reads(db: sqlite3.Connection) -> None:
     from telethon.tl import types
     from telethon.tl.functions.messages import GetForumTopicsRequest
 
     from mcp_telegram.sqlite_writer import SQLiteWriter
-    from mcp_telegram.telegram_rpc_scheduler import TelegramRpcSource, rpc_scope
-    from mcp_telegram.topics.refresh import TopicRefresher
+    from mcp_telegram.telegram_demand import RpcAttemptBudget
+    from mcp_telegram.topics.demand import TopicSnapshotDemandAdapter
     from mcp_telegram.topics.telegram_adapter import TelethonTelegramTopicGateway
     from tests.test_daemon_api import _response_messages, make_server
 
@@ -303,7 +259,7 @@ async def test_full_topic_snapshot_persists_supplied_message_for_local_reads(db:
             return types.InputPeerChannel(123, 9)
 
         async def get_entity(self, _entity: object) -> object:
-            raise AssertionError("unexpected entity acquisition")
+            return types.Channel(id=123, title="Forum", photo=types.ChatPhotoEmpty(), date=date, forum=True)
 
         async def __call__(self, request: object) -> object:
             assert isinstance(request, GetForumTopicsRequest)
@@ -315,15 +271,18 @@ async def test_full_topic_snapshot_persists_supplied_message_for_local_reads(db:
     writer = await SQLiteWriter.open(Path(db.execute("PRAGMA database_list").fetchone()[2]))
     feedback = sqlite3.connect(":memory:")
     try:
-        with rpc_scope(TelegramRpcSource.TOPIC_RECONCILIATION):
-            count = await TopicRefresher(
-                TelethonTelegramTopicGateway(client),
-                SQLiteTopicSnapshotRepository(db),
-                writer=writer,
-                capture_scope=scope.capture,
-                claim_scope=scope.claim,
-            ).refresh(dialog_id, SimpleNamespace(forum=True))
-        assert count == 1 and client.calls == 1
+        adapter = TopicSnapshotDemandAdapter(
+            TelethonTelegramTopicGateway(client),
+            db,
+            writer=writer,
+            account_id=1,
+            capture_scope=scope.capture,
+            claim_scope=scope.claim,
+        )
+        status = adapter.status(1_000_000_000_000)
+        assert status is not None and status.selected is not None
+        await adapter.run_slice(RpcAttemptBudget(limit=4, selected=status.selected))
+        assert client.calls == 1
         assert db.execute(
             "SELECT title FROM topic_metadata WHERE dialog_id=? AND topic_id=7", (dialog_id,)
         ).fetchone() == ("Visible topic",)

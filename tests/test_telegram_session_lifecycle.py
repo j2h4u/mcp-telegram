@@ -161,13 +161,13 @@ async def test_composition_failure_closes_client_before_releasing_session_lease(
     def bootstrap(path: Path, *_args: object) -> None:
         ensure_sync_schema(path)
 
-    def fail_topic_constructor(*_args: object, **_kwargs: object) -> None:
+    def fail_folder_constructor(*_args: object, **_kwargs: object) -> None:
         raise RuntimeError("synthetic composition failure")
 
     monkeypatch.setattr(daemon, "_bootstrap_sync_database", bootstrap)
     monkeypatch.setattr(daemon, "_create_telegram_client", lambda *_args: client)
     monkeypatch.setattr(daemon, "_install_flood_wait_kill_switch", lambda *_args: None)
-    monkeypatch.setattr(daemon, "TopicRefresher", fail_topic_constructor)
+    monkeypatch.setattr(daemon, "FolderRefresher", fail_folder_constructor)
     with pytest.raises(RuntimeError, match="synthetic (composition|lease binding) failure"):
         await daemon._build_sync_main_context(daemon.daemon_shutdown.ShutdownRequest())
     assert events == ["disconnect", "scheduler"]

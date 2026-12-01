@@ -7,7 +7,6 @@ from typing import Protocol, cast
 
 from telethon.errors import RPCError  # type: ignore[import-untyped]
 from telethon.tl.functions.messages import (  # type: ignore[import-untyped]
-    GetCustomEmojiDocumentsRequest,
     GetForumTopicsRequest,
 )
 from telethon.tl.types import (  # type: ignore[import-untyped]
@@ -15,7 +14,6 @@ from telethon.tl.types import (  # type: ignore[import-untyped]
     ChannelForbidden,
     Chat,
     ChatForbidden,
-    DocumentAttributeCustomEmoji,
     ForumTopic,
     ForumTopicDeleted,
     TypeInputPeer,
@@ -24,10 +22,7 @@ from telethon.tl.types import (  # type: ignore[import-untyped]
 
 from ..flood import TelegramRpcThrottled
 from ..models import FORUM_TOPICS_PAGE_SIZE
-from ..telegram_demand import UnclassifiedTelegramDemandError
-from ..telegram_rpc_scheduler import current_rpc_scope
-from .contracts import TopicBatch, TopicCursor, TopicFact, TopicPage, TopicSourceUnavailableError
-from .ports import TelegramTopicGateway
+from .contracts import TopicCursor, TopicFact, TopicPage, TopicSourceUnavailableError
 
 
 class TopicClient(Protocol):
@@ -56,12 +51,7 @@ class _TopicsResultLike(Protocol):
     topics: tuple[_TopicLike, ...] | list[_TopicLike] | None
 
 
-class _DocumentLike(Protocol):
-    id: int
-    attributes: tuple[object, ...] | list[object]
-
-
-class TelethonTelegramTopicGateway(TelegramTopicGateway):
+class TelethonTelegramTopicGateway:
     """Topic adapter that inherits the caller's reconciliation RPC scope."""
 
     def __init__(self, client: TopicClient) -> None:
@@ -123,62 +113,6 @@ class TelethonTelegramTopicGateway(TelegramTopicGateway):
             tuple(result.messages),
         )
 
-    async def fetch_topics(self, entity: object) -> TopicBatch:
-        try:
-            peer = cast(TypeInputPeer, await self._client.get_input_entity(entity))
-            topics, messages = await self._fetch_topic_pages(peer)
-        except TelegramRpcThrottled:
-            raise
-        except (RPCError, TypeError) as exc:
-            raise TopicSourceUnavailableError("Telegram topic source is unavailable") from exc
-        emoji_by_id = await self._resolve_icon_emojis(topics)
-        return TopicBatch(tuple(_topic_fact(topic, emoji_by_id) for topic in topics), messages)
-
-    async def _fetch_topic_pages(self, peer: TypeInputPeer) -> tuple[tuple[_TopicLike, ...], tuple[object, ...]]:
-        topics: dict[int, _TopicLike] = {}
-        messages: list[object] = []
-        seen_cursors: set[tuple[int | None, int, int]] = set()
-        offset_date = None
-        offset_id = offset_topic = 0
-        while True:
-            result = cast(
-                _TopicsResultLike,
-                await self._client(
-                    GetForumTopicsRequest(
-                        peer=peer,
-                        offset_date=offset_date,
-                        offset_id=offset_id,
-                        offset_topic=offset_topic,
-                        limit=FORUM_TOPICS_PAGE_SIZE,
-                    )
-                ),
-            )
-            page = result.topics or []
-            messages.extend(getattr(result, "messages", ()))
-            if _merge_topic_page(topics, page, _optional_int(getattr(result, "count", None))):
-                return tuple(topics.values()), tuple(messages)
-            offset_date, offset_id, offset_topic = _topic_cursor(result, page[-1])
-            cursor = (_timestamp(offset_date), offset_id, offset_topic)
-            if cursor in seen_cursors:
-                raise TopicSourceUnavailableError("Telegram topic pagination repeated its cursor")
-            seen_cursors.add(cursor)
-
-    async def _resolve_icon_emojis(self, topics: tuple[_TopicLike, ...] | list[_TopicLike]) -> dict[int, str]:
-        icon_ids = {int(topic.icon_emoji_id) for topic in topics if topic.icon_emoji_id is not None}
-        missing_ids = sorted(icon_ids - self._emoji_alt_by_id.keys())
-        # Optional icon labels must never spend the topic discovery demand's RPC allowance.
-        if missing_ids and not _is_bounded_discovery():
-            try:
-                documents = cast(
-                    list[_DocumentLike],
-                    await self._client(GetCustomEmojiDocumentsRequest(document_id=missing_ids)),
-                )
-            except TelegramRpcThrottled, RPCError, TypeError:
-                pass
-            else:
-                self._emoji_alt_by_id.update(_custom_emoji_alts(documents))
-        return {icon_id: self._emoji_alt_by_id[icon_id] for icon_id in icon_ids if icon_id in self._emoji_alt_by_id}
-
 
 def _page_cursor(result: _TopicsResultLike, cursor: TopicCursor, count: int) -> TopicCursor | None:
     page = result.topics or []
@@ -193,25 +127,6 @@ def _page_cursor(result: _TopicsResultLike, cursor: TopicCursor, count: int) -> 
     return TopicCursor(_timestamp(date), offset_id, offset_topic)
 
 
-def _merge_topic_page(
-    topics: dict[int, _TopicLike],
-    page: tuple[_TopicLike, ...] | list[_TopicLike],
-    count: int | None,
-) -> bool:
-    if not page:
-        if count is not None and len(topics) < count:
-            raise TopicSourceUnavailableError("Telegram topic pagination ended before the complete snapshot")
-        return True
-    previous_count = len(topics)
-    for topic in page:
-        topics.setdefault(int(topic.id), topic)
-    if len(topics) == previous_count:
-        raise TopicSourceUnavailableError("Telegram topic pagination made no progress")
-    if count is not None:
-        return len(topics) >= count
-    return len(page) < FORUM_TOPICS_PAGE_SIZE
-
-
 def _topic_fact(topic: _TopicLike, emoji_by_id: dict[int, str]) -> TopicFact:
     return TopicFact(
         topic_id=int(topic.id),
@@ -224,13 +139,6 @@ def _topic_fact(topic: _TopicLike, emoji_by_id: dict[int, str]) -> TopicFact:
         hidden=bool(getattr(topic, "hidden", False)),
         pinned=bool(getattr(topic, "pinned", False)),
     )
-
-
-def _is_bounded_discovery() -> bool:
-    try:
-        return current_rpc_scope().demand_kind is not None
-    except UnclassifiedTelegramDemandError:
-        return False
 
 
 def _topic_cursor(result: _TopicsResultLike, last: _TopicLike) -> tuple[datetime | None, int, int]:
@@ -255,15 +163,3 @@ def _timestamp(value: object) -> int | None:
 
 def _optional_int(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
-
-
-def _custom_emoji_alts(documents: list[_DocumentLike]) -> dict[int, str]:
-    resolved: dict[int, str] = {}
-    for document in documents:
-        attribute = next(
-            (attribute for attribute in document.attributes if isinstance(attribute, DocumentAttributeCustomEmoji)),
-            None,
-        )
-        if attribute is not None and attribute.alt:
-            resolved[int(document.id)] = str(attribute.alt)
-    return resolved

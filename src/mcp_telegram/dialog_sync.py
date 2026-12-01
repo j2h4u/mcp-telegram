@@ -47,8 +47,6 @@ from .telegram_rpc_scheduler import (
     rpc_scope,
 )
 from .telethon_dialog import observe_dialog_identity
-from .topics.contracts import TopicSourceUnavailableError, is_topic_capable
-from .topics.refresh import TopicRefresher
 
 logger = logging.getLogger(__name__)
 
@@ -130,7 +128,6 @@ class DialogReconciliationWorker:
         client: object,
         conn: sqlite3.Connection,
         shutdown_event: asyncio.Event,
-        topic_refresher: TopicRefresher | None = None,
         *,
         writer: SQLiteWriter,
         profile_owner_account_id: int | None = None,
@@ -142,7 +139,6 @@ class DialogReconciliationWorker:
         self._profile_owner_account_id = profile_owner_account_id
         self._access_loss_observer = access_loss_observer
         self._shutdown_event = shutdown_event
-        self._topic_refresher = topic_refresher
 
     async def _handle_light_throttling(self, exc: TelegramRpcThrottled, dialog_id: int) -> bool:
         del dialog_id
@@ -206,7 +202,6 @@ class DialogReconciliationWorker:
         self,
         dialog_id: int,
         *,
-        refresh_topics: bool = True,
         expected_revision: tuple[int, int] | None = None,
     ) -> tuple[bool | None, str | None]:
         """Refresh one dirty dialog; None means shutdown interrupted a wait."""
@@ -244,8 +239,6 @@ class DialogReconciliationWorker:
                     observed_at,
                 )
             )
-            if accepted and refresh_topics:
-                await self._refresh_light_topics(dialog_id, entity)
             return accepted, successor
         except (
             TelegramRpcThrottled,
@@ -258,11 +251,6 @@ class DialogReconciliationWorker:
             if await self._handle_light_error(exc, dialog_id, observation_order, owner):
                 return None, None
         return False, None
-
-    async def _refresh_light_topics(self, dialog_id: int, entity: _EntityLike) -> None:
-        if self._topic_refresher is not None and is_topic_capable(entity):
-            count = await self._refresh_forum_topics(dialog_id, entity)
-            logger.debug("recon_light_pass_forum_topics dialog_id=%d count=%d", dialog_id, count)
 
     async def _handle_light_error(
         self, exc: Exception, dialog_id: int, observation_order: int, owner: int | None
@@ -292,7 +280,6 @@ class DialogReconciliationWorker:
     async def run_light_pass(
         self,
         *,
-        refresh_topics: bool = True,
         dialog_id: int | None = None,
         expected_revision: tuple[int, int] | None = None,
         accepted_revisions: list[str] | None = None,
@@ -308,34 +295,13 @@ class DialogReconciliationWorker:
             if self._shutdown_event.is_set():
                 logger.info("recon_light_pass_complete count=%d (shutdown)", count)
                 return count
-            refreshed, successor = await self._refresh_light_dialog(
-                dialog_id, refresh_topics=refresh_topics, expected_revision=expected_revision
-            )
+            refreshed, successor = await self._refresh_light_dialog(dialog_id, expected_revision=expected_revision)
             if refreshed is None:
                 return count
             count += int(refreshed)
             if refreshed and successor is not None and accepted_revisions is not None:
                 accepted_revisions.append(successor)
         log_maintenance_cycle(logger, count > 0, "recon_light_pass_complete count=%d", count)
-        return count
-
-    @_dialog_sync_rpc_scope(DemandKind.DIALOG_LIGHT_RECONCILIATION, AcquisitionKind.TOPIC_SNAPSHOT)
-    async def _refresh_forum_topics(self, dialog_id: int, entity: _EntityLike) -> int:
-        """Refresh one topic-capable dialog's canonical topic snapshot."""
-        if self._topic_refresher is None:
-            return 0
-        try:
-            count = await self._topic_refresher.refresh(dialog_id, entity)
-        except TelegramRpcThrottled as exc:
-            raise exc
-        except TopicSourceUnavailableError as exc:
-            logger.warning(
-                "recon_forum_topics_fetch_failed dialog_id=%d error=%s",
-                dialog_id,
-                exc,
-            )
-            return 0
-        logger.debug("recon_topics_complete dialog_id=%d count=%d", dialog_id, count)
         return count
 
 
@@ -439,7 +405,6 @@ class DialogLightReconciliationDemandAdapter:
             with rpc_attempt_budget(budget):
                 try:
                     accepted = await self._worker.run_light_pass(
-                        refresh_topics=False,
                         dialog_id=dialog_id,
                         expected_revision=expected_revision,
                         accepted_revisions=accepted_revisions,

@@ -208,9 +208,6 @@ from .telegram_rpc_scheduler import (
 )
 from .telethon_dialog import classify_dialog_type
 from .topics.catalog import TopicCatalogRepository
-from .topics.refresh import TopicRefresher
-from .topics.sqlite_repository import SQLiteTopicSnapshotRepository
-from .topics.telegram_adapter import TelethonTelegramTopicGateway, TopicClient
 from .transcription_hydration import TranscriptionHydrationHandler
 from .update_delivery import UpdateDeliveryRepository
 
@@ -549,7 +546,6 @@ class _SyncMainContext:
     message_fact_refresh_policy: MessageFactRefreshPolicy
     api_server: DaemonAPIServer
     user_profile_port: UserProfilePort
-    topic_refresher: TopicRefresher
     folder_projection_worker: FolderProjectionWorker
     fact_hydration_worker: MessageFactHydrationWorker
     socket_path: Path
@@ -1464,13 +1460,6 @@ async def _compose_sync_main_context(  # noqa: PLR0913, PLR0914, PLR0915 - compo
             return _RpcSchedulerFailureStatus(str(safety["reason"]))
         return flood_wait_kill_switch_status()
 
-    topic_refresher = TopicRefresher(
-        TelethonTelegramTopicGateway(cast(TopicClient, client)),
-        SQLiteTopicSnapshotRepository(conn),
-        writer=writer,
-        capture_scope=client.capture_image_scope,
-        claim_scope=client.claim_image_scope,
-    )
     folder_repository = SQLiteFolderSnapshotRepository(conn)
     folder_refresher = FolderRefresher(
         TelethonTelegramFolderGateway(cast(FolderClient, client)),
@@ -1628,7 +1617,6 @@ async def _compose_sync_main_context(  # noqa: PLR0913, PLR0914, PLR0915 - compo
         message_fact_refresh_policy=_message_fact_refresh_policy_from_config(config, scheduling=scheduling),
         api_server=api_server,
         user_profile_port=user_profile_port,
-        topic_refresher=topic_refresher,
         folder_projection_worker=FolderProjectionWorker(
             folder_refresher,
             folder_repository,
@@ -2054,7 +2042,6 @@ def _build_demand_runtime(
         ctx.client,
         ctx.conn,
         ctx.shutdown_event,
-        ctx.topic_refresher,
         writer=ctx.writer,
         profile_owner_account_id=ctx.api_server.self_id,
         access_loss_observer=partial(_observe_access_loss, ctx.rpc_admission_observer),

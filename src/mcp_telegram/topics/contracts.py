@@ -39,12 +39,6 @@ class TopicPage:
     messages: tuple[object, ...] = ()
 
 
-@dataclass(frozen=True, slots=True)
-class TopicBatch:
-    topics: tuple[TopicFact, ...]
-    messages: tuple[object, ...]
-
-
 def is_topic_capable(entity: object) -> bool:
     """Whether Telegram exposes forum topics for this dialog entity.
 

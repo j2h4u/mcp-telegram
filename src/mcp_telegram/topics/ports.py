@@ -2,30 +2,15 @@
 
 from __future__ import annotations
 
-import sqlite3
 from typing import Protocol
 
-from .contracts import TopicBatch, TopicCursor, TopicFact, TopicPage
-
-
-class TelegramTopicGateway(Protocol):
-    async def fetch_topics(self, entity: object) -> TopicBatch: ...
+from .contracts import TopicCursor, TopicPage
 
 
 class TelegramTopicPageGateway(Protocol):
     async def fetch_entity(self, dialog_id: int) -> object: ...
 
     async def fetch_page(self, entity: object, cursor: TopicCursor) -> TopicPage: ...
-
-
-class TopicSnapshotRepository(Protocol):
-    def for_connection(self, conn: sqlite3.Connection) -> TopicSnapshotRepository: ...
-
-    def begin_snapshot(self) -> int: ...
-
-    def upsert_topics(
-        self, dialog_id: int, topics: tuple[TopicFact, ...], *, observation_order: int | None = None
-    ) -> None: ...
 
 
 class TopicMetadataRepository(Protocol):
