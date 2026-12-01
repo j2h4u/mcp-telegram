@@ -811,6 +811,7 @@ def _make_db(*, with_fts: bool = False, with_entities: bool = False, db_path: Pa
             media_kind          TEXT,
             media_payload       TEXT,
             reply_to_msg_id     INTEGER,
+            reply_to_peer_id    INTEGER,
             reply_count         INTEGER NOT NULL DEFAULT 0,
             forum_topic_id      INTEGER,
             is_deleted          INTEGER NOT NULL DEFAULT 0,
@@ -8241,6 +8242,34 @@ async def test_get_my_recent_activity_filters_by_time_and_text() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("file_backed", [False, True])
+async def test_get_my_recent_activity_matches_unicode_text_before_limit(tmp_path: Path, file_backed: bool) -> None:
+    conn = _make_db_with_activity()
+    now = int(time.time())
+    conn.executemany(
+        "INSERT INTO messages (dialog_id, message_id, sent_at, text, out, is_service, is_deleted) "
+        "VALUES (42, ?, ?, ?, 1, 0, 0)",
+        [(1, now - 30, "ПРИВЕТ %_ World"), (2, now - 20, None), (3, now - 10, "другое")],
+    )
+    conn.commit()
+    server = make_server(conn)
+    if file_backed:
+        db_path = tmp_path / "sync.db"
+        file_conn = sqlite3.connect(db_path)
+        conn.backup(file_conn)
+        file_conn.close()
+        server._sync_db_path = db_path
+
+    for query in ("привет", "ПриВеТ", "WORLD", "%_"):
+        resp = await server._dispatch(
+            {"method": "get_my_recent_activity", "dialog_kinds": ["all"], "text_query": query, "limit": 1}
+        )
+        comments = cast(list[dict[str, object]], _activity_data(resp)["comments"])
+        assert [comment["message_id"] for comment in comments] == [1]
+        assert _activity_data(resp)["has_more_local_matches"] is False
+
+
+@pytest.mark.asyncio
 async def test_get_my_recent_activity_filters_kinds_time_and_text_together() -> None:
     """dialog_kinds + time bounds + text_query must combine on the same row set."""
     server = make_server(_make_db_with_activity())
@@ -9861,6 +9890,7 @@ async def test_recent_activity_context_respects_window_topic_and_reply_identity(
         (-42, 5, now - 70, "foreign reply", 9, 0, 2, 123, 10),
         (-42, 6, now - 60, "unknown sender", None, 0, 2, None, 11),
         (-42, 7, now + 30, "late reply", 8, 0, 2, None, 10),
+        (-42, 8, now - 50, "explicit same peer", 8, 0, 2, 42, 11),
         (43, 1, now - 100, "different chat", 9, 0, None, None, 10),
     ]
     server._conn.executemany(
@@ -9877,8 +9907,12 @@ async def test_recent_activity_context_respects_window_topic_and_reply_identity(
     }
     compact = await server._dispatch({k: v for k, v in request.items() if k != "context"})
     assert "context" not in cast(list[dict[str, object]], _activity_data(compact)["comments"])[0]
+    assert cast(list[dict[str, object]], _activity_data(compact)["comments"])[0]["reply_count"] == 3
+    server._conn.execute("UPDATE messages SET reply_count = 9 WHERE dialog_id = -42 AND message_id = 2")
+    server._conn.commit()
     response = await server._dispatch(request)
     comment = cast(list[dict[str, object]], _activity_data(response)["comments"])[0]
+    assert comment["reply_count"] == 9
     assert [(x["message_id"], x["relations"]) for x in cast(list[dict[str, object]], comment["context"])] == [
         (3, ["reply", "after"])
     ]

@@ -309,7 +309,7 @@ def _recent_activity_query_parts(request: _RecentActivityQueryParts) -> tuple[st
         typed_activity_filters.append("m.sent_at <= ?")
         query_params.append(request.sent_before_ts)
     if request.normalized_text_query is not None:
-        typed_activity_filters.append("instr(lower(COALESCE(m.text, '')), ?) > 0")
+        typed_activity_filters.append("instr(activity_lower(COALESCE(m.text, '')), ?) > 0")
         query_params.append(request.normalized_text_query)
     if request.dialog_kinds != ["all"]:
         dialog_kind_placeholders = ",".join("?" for _ in request.dialog_kinds)
@@ -419,6 +419,7 @@ def _build_recent_activity_rows_query(
         "         SELECT COUNT(*) FROM messages replies INDEXED BY idx_messages_reply "
         "         WHERE replies.dialog_id = m.dialog_id "
         "           AND replies.reply_to_msg_id = m.message_id "
+        "           AND replies.reply_to_peer_id IS NULL "
         "           AND replies.is_service = 0 AND replies.is_deleted = 0"
         "       )) AS reply_count, "
         "       sd.status AS sync_status "
@@ -494,6 +495,8 @@ def _matching_activity_dialog_ids(
 def _query_activity_rows(
     conn: sqlite3.Connection, request: _RecentActivityRequest
 ) -> tuple[list[tuple[object, ...]], bool]:
+    if request.text_query is not None:
+        conn.create_function("activity_lower", 1, str.lower, deterministic=True)
     topic_rows = cast(
         list[tuple[object, ...]],
         conn.execute("SELECT DISTINCT dialog_id FROM topic_metadata").fetchall(),
