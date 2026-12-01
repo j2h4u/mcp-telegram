@@ -235,7 +235,7 @@ def _normalize_note(value: object) -> str | None:
     return text if isinstance(text, str) else None
 
 
-def _normalize_status(value: object) -> dict[str, str] | None:  # noqa: PLR0911
+def normalize_user_status(value: object) -> dict[str, str] | None:  # noqa: PLR0911
     if value is None or value is _MISSING:
         return None
     status_type = type(value).__name__
@@ -295,7 +295,7 @@ def _normalize_nested_fields(full_user: object) -> tuple[dict[str, object], bool
     return facts, complete
 
 
-def _normalize_names(user: object) -> tuple[dict[str, object], bool]:
+def normalize_user_names(user: object) -> tuple[dict[str, object], bool]:
     first_raw = _attr(user, "first_name")
     last_raw = _attr(user, "last_name")
     first_name, first_complete = _normalize_name_value(first_raw)
@@ -364,13 +364,25 @@ def _normalize_user_optional(user: object) -> tuple[dict[str, object], bool]:
 
     optional_fields = (
         ("emoji_status_id", _attr(user, "emoji_status"), _normalize_emoji_status),
-        ("status", _attr(user, "status"), _normalize_status),
+        ("status", _attr(user, "status"), normalize_user_status),
         ("restriction_reason", _attr(user, "restriction_reason"), _normalize_restrictions),
     )
     for name, raw, normalizer in optional_fields:
         if not _store_optional_fact(facts, name, raw, normalizer):
             complete = False
     return facts, complete
+
+
+def normalize_user_fields(user: object, *, default_unset_flags: bool = False) -> tuple[dict[str, object], bool]:
+    """Normalize observed User fields, retaining missing and explicit null distinctions."""
+    names, names_complete = normalize_user_names(user)
+    scalars, scalars_complete = _normalize_scalar_fields(user, _USER_SCALAR_FIELDS)
+    optional, optional_complete = _normalize_user_optional(user)
+    if default_unset_flags:
+        for name, kind in _USER_SCALAR_FIELDS:
+            if kind == "bool" and _attr(user, name) is None:
+                scalars[name] = False
+    return names | scalars | optional, names_complete and scalars_complete and optional_complete
 
 
 def _add_membership(facts: dict[str, object]) -> None:
@@ -424,14 +436,12 @@ def _normalize_full_profile(
 ) -> tuple[dict[str, object], bool, dict[str, object]]:
     full_scalars, full_scalars_complete = _normalize_scalar_fields(full_user, _FULL_USER_SCALAR_FIELDS)
     nested, nested_complete = _normalize_nested_fields(full_user)
-    names, names_complete = _normalize_names(user)
-    user_scalars, user_scalars_complete = _normalize_scalar_fields(user, _USER_SCALAR_FIELDS)
+    user_fields, user_complete = normalize_user_fields(user)
     if _attr(user, "bot") is None:
-        user_scalars["bot"] = False
-    optional, optional_complete = _normalize_user_optional(user)
-    facts = full_scalars | nested | names | user_scalars | optional
+        user_fields["bot"] = False
+    facts = full_scalars | nested | user_fields
     _add_membership(facts)
-    complete = all((full_scalars_complete, nested_complete, names_complete, user_scalars_complete, optional_complete))
+    complete = all((full_scalars_complete, nested_complete, user_complete))
     return facts, complete, _normalize_identity_patch(user, target_id=target_id, target_kind=target_kind)
 
 
@@ -735,4 +745,7 @@ __all__ = [
     "ProjectionStatus",
     "TargetKind",
     "normalize_full_user_response",
+    "normalize_user_fields",
+    "normalize_user_names",
+    "normalize_user_status",
 ]

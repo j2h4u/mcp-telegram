@@ -15,6 +15,7 @@ from mcp_telegram.entity_profile.contracts import (
     UserProfileObservation,
 )
 from mcp_telegram.entity_profile.full_user_normalization import normalize_full_user_response
+from mcp_telegram.entity_profile.updates import project_user_profile
 
 _UNSET = object()
 
@@ -549,3 +550,18 @@ def test_malformed_owned_value_is_omitted_and_marks_partial_coverage() -> None:
     assert result.full_profile.reason == "full_profile_fields_unknown"
     assert result.full_profile.provenance is not None
     assert result.full_profile.provenance.authoritative is False
+
+
+def test_user_fields_keep_source_specific_null_and_minimum_authority() -> None:
+    user = User(id=42, first_name="Ada", last_name=None, username=None, phone=None)
+    response = SimpleNamespace(full_user=SimpleNamespace(), users=[user], chats=[])
+    full = normalize_full_user_response(response, target_id=42, target_kind=TargetKind.USER).full_profile.payload
+    pushed = project_user_profile(user)
+    minimal = project_user_profile(User(id=42, first_name="Ada", min=True))
+
+    assert full is not None and pushed is not None and minimal is not None
+    assert full["name"] == pushed.fields["name"] == minimal.fields["name"] == "Ada"
+    assert full["phone"] is None and pushed.fields["phone"] is None and "phone" not in minimal.fields
+    assert full["contact"] is None and pushed.fields["contact"] is False and "contact" not in minimal.fields
+    assert pushed.fields["status"] is None and "status" not in minimal.fields
+    assert pushed.fields["current_photo"] is None and "current_photo" not in minimal.fields
