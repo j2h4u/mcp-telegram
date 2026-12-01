@@ -73,6 +73,7 @@ from .contacts.domain import ContactWriteAuthority
 from .contacts.guard import ContactPeerGuard
 from .contacts.refresh import ContactCatalogueClient, ContactCatalogueRefresher
 from .daemon_api import DaemonApiPolicy, DaemonAPIServer, DaemonClientLike, DaemonHealthStatus
+from .daemon_ipc import REQUEST_LIMIT
 from .delta_sync import (
     AccessProbe,
     AccessProbePolicy,
@@ -1593,7 +1594,7 @@ async def _compose_sync_main_context(  # noqa: PLR0913, PLR0914, PLR0915 - compo
         unix_server = await asyncio.start_unix_server(
             api_server.handle_client,
             path=str(socket_path),
-            limit=2 * 1024 * 1024,
+            limit=REQUEST_LIMIT,
         )
     finally:
         os.umask(old_umask)
