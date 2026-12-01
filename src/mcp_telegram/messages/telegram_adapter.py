@@ -422,7 +422,7 @@ async def _resolve_peer_name(client: PeerNameClient, peer: _PeerLike) -> str | N
     try:
         with _forward_name_context():
             entity = await client.get_entity(peer)
-        return _resolved_peer_name(entity)
+        return resolved_peer_name(entity)
     except PeerFloodError:
         logger.warning("resolve_peer_name_peer_flood peer_id=%d", log_id)
         return None
@@ -456,7 +456,7 @@ async def _resolve_peer_name(client: PeerNameClient, peer: _PeerLike) -> str | N
         return None
 
 
-def _resolved_peer_name(entity: object) -> str | None:
+def resolved_peer_name(entity: object) -> str | None:
     title = _attr(entity, "title", None)
     name = title or _attr(entity, "first_name", None) or ""
     last = _attr(entity, "last_name", None)

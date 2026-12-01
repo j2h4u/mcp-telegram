@@ -20,6 +20,7 @@ from ..messages.telegram_adapter import (
     extract_message_row,
     extract_received_messages,
     resolve_forward_entity_name_map,
+    resolved_peer_name,
 )
 from ..telegram_access import ACCESS_LOST_ERRORS
 from ..telethon_dialog import observe_referenced_dialog_identities, observe_response_dialog_identity
@@ -90,7 +91,8 @@ class TelethonFullHistoryPageAdapter(FullHistoryPagePort):
             raise MessageHistoryUnavailableError(f"message history unavailable for dialog {dialog_id}") from exc
         if isinstance(response, types.messages.MessagesNotModified):
             raise MessageHistoryUnavailableError("Telegram history page was not modified")
-        raw_messages = tuple(cast(Sequence[object], getattr(response, "messages", ()) or ()))
+        response = _history_response(response)
+        raw_messages = tuple(response.messages)
         raw_count = len(raw_messages)
         next_cursor = _history_cursor(raw_messages)
         messages = await _normalize_full_history_messages(
@@ -230,14 +232,15 @@ def _build_forward_gap_page(  # noqa: PLR0913, PLR0917 - response and request co
     observed_at: int,
 ) -> ForwardGapPage:
     input_entity, response = fetched
-    response, raw_messages = _forward_raw_messages(client, input_entity, response)
+    response, raw_messages, entities = _forward_raw_messages(client, input_entity, response)
     if response.messages and not raw_messages:
         raise MessageHistoryUnavailableError("Telegram forward history page contains only empty messages")
     messages, stopped = _select_forward_messages(raw_messages, after_message_id, should_stop)
     complete = not stopped and (len(response.messages) < MESSAGE_HISTORY_PAGE_SIZE or not raw_messages)
     if raw_messages and isinstance(response, (types.messages.MessagesSlice, types.messages.ChannelMessages)):
         complete = False
-    normalized = tuple(extract_message_row(dialog_id, message) for message in messages)
+    names = {peer_id: name for peer_id, entity in entities.items() if (name := resolved_peer_name(entity)) is not None}
+    normalized = tuple(extract_message_row(dialog_id, message, entity_name_map=names) for message in messages)
     return ForwardGapPage(
         messages=normalized,
         complete=complete,
@@ -262,23 +265,27 @@ def _referenced_senders(response: object, dialog_id: int, observed_at: int) -> t
     return observe_referenced_dialog_identities(entities, ids, source="profile", observed_at=observed_at)
 
 
+def _history_response(response: object) -> _ForwardMessagesResponse:
+    if not isinstance(
+        response, (types.messages.Messages, types.messages.MessagesSlice, types.messages.ChannelMessages)
+    ):
+        raise MessageHistoryUnavailableError("Telegram history page has an invalid response")
+    return cast(_ForwardMessagesResponse, response)
+
+
 def _forward_raw_messages(
     client: _TelegramHistoryClient,
     input_entity: object,
     response: object,
-) -> tuple[_ForwardMessagesResponse, Sequence[object]]:
-    if not isinstance(
-        response, (types.messages.Messages, types.messages.MessagesSlice, types.messages.ChannelMessages)
-    ):
-        raise MessageHistoryUnavailableError("Telegram forward history page has an invalid response")
-    response = cast(_ForwardMessagesResponse, response)
+) -> tuple[_ForwardMessagesResponse, Sequence[object], dict[int, object]]:
+    response = _history_response(response)
     entities = {get_peer_id(entity): entity for entity in (*response.users, *response.chats)}
     messages = [message for message in response.messages if not isinstance(message, types.MessageEmpty)]
     for message in messages:
         finish_init = getattr(message, "_finish_init", None)
         if callable(finish_init):
             finish_init(client, entities, input_entity)
-    return response, messages
+    return response, messages, entities
 
 
 def _select_forward_messages(

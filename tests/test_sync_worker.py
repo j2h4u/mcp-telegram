@@ -21,6 +21,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from telethon.errors import ChannelPrivateError  # type: ignore[import-untyped]
+from telethon.tl import types  # type: ignore[import-untyped]
 from telethon.tl.functions.messages import GetHistoryRequest  # type: ignore[import-untyped]
 
 from helpers import MockTotalList, build_mock_message, build_mock_reactions
@@ -118,7 +119,9 @@ class _MockClient(_ProbeScope):
             MockTotalList,
             await self.get_messages(entity=raw_request.peer, limit=raw_request.limit, offset_id=raw_request.offset_id),
         )
-        return SimpleNamespace(messages=list(response), count=response.total, users=(), chats=())
+        return types.messages.MessagesSlice(
+            count=response.total, messages=list(response), topics=[], users=[], chats=[]
+        )
 
 
 class _PeerLookupClient:

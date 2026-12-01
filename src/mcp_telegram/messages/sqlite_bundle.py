@@ -505,6 +505,7 @@ def insert_messages_with_fts(  # noqa: PLR0913
     projected = _overlay_message_transcriptions(
         conn, _preserve_transcribed_texts(accepted, evidence.facts), evidence.facts
     )
+    projected = _preserve_forward_names(conn, projected)
     _write_message_rows_and_fts(conn, projected, evidence, priority=priority)
     _delete_entity_and_forward_projections(conn, projected)
     _replace_reaction_projections(conn, projected, source=reaction_source, observed_at=reaction_observed_at)
@@ -924,6 +925,38 @@ def _overlay_message_transcriptions(
             facts[key] = replace(facts[key], transcription=None)
         projected.append(item)
     return projected
+
+
+def _preserve_forward_names(
+    conn: sqlite3.Connection, extracted: Sequence[_message_contracts.ExtractedMessage]
+) -> list[_message_contracts.ExtractedMessage]:
+    names: dict[tuple[int, int, int], str] = {}
+    candidates = [
+        item.forward
+        for item in extracted
+        if item.forward is not None and item.forward.fwd_from_peer_id is not None and item.forward.fwd_from_name is None
+    ]
+    for offset in range(0, len(candidates), 400):
+        batch = candidates[offset : offset + 400]
+        values = ",".join("(?,?)" for _ in batch)
+        params = tuple(value for fwd in batch for value in (fwd.dialog_id, fwd.message_id))
+        rows = conn.execute(
+            f"WITH wanted(dialog_id,message_id) AS (VALUES {values}) "
+            "SELECT f.dialog_id, f.message_id, f.fwd_from_peer_id, f.fwd_from_name "
+            "FROM message_forwards f JOIN wanted w ON f.dialog_id=w.dialog_id AND f.message_id=w.message_id "
+            "WHERE f.fwd_from_name IS NOT NULL",
+            params,
+        )
+        names.update({(row[0], row[1], row[2]): row[3] for row in rows})
+    result = []
+    for item in extracted:
+        fwd = item.forward
+        if fwd is not None and fwd.fwd_from_name is None and fwd.fwd_from_peer_id is not None:
+            name = names.get((fwd.dialog_id, fwd.message_id))
+            if name is not None:
+                item = replace(item, forward=replace(fwd, fwd_from_name=name))
+        result.append(item)
+    return result
 
 
 def _delete_entity_and_forward_projections(

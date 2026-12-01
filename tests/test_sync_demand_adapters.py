@@ -171,7 +171,9 @@ class _RawHistoryClient(_ProbeScope):
         response = await self.get_messages(
             entity=history_request.peer, limit=history_request.limit, offset_id=history_request.offset_id
         )
-        return SimpleNamespace(messages=list(response), count=response.total, users=(), chats=())
+        return types.messages.MessagesSlice(
+            count=response.total, messages=list(response), topics=[], users=[], chats=[]
+        )
 
     async def get_entity(self, peer: object) -> object:
         if self._get_entity is None:
@@ -206,7 +208,7 @@ async def test_full_sync_adapter_status_is_read_only_and_slice_has_precise_scope
 
         async def __call__(self, _request: object, **_kwargs: object) -> object:
             observed_scopes.append(current_rpc_scope())
-            return SimpleNamespace(messages=(), count=0, users=(), chats=())
+            return types.messages.Messages(messages=[], topics=[], users=[], chats=[])
 
     worker = FullSyncWorker(TelethonFullHistoryPageAdapter(Client()), conn, asyncio.Event(), writer=inline_writer(conn))
     adapter = FullSyncDemandAdapter(worker, account_id=123)
