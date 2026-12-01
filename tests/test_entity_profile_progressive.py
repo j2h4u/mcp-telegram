@@ -171,7 +171,8 @@ def _sections_schema(conn: sqlite3.Connection) -> None:
                 entity_id INTEGER PRIMARY KEY, status TEXT NOT NULL,
                 retry_at INTEGER, reason TEXT, updated_at INTEGER NOT NULL,
                 next_section TEXT NOT NULL DEFAULT 'full_profile',
-                acquisition_cursor INTEGER NOT NULL DEFAULT 0
+                acquisition_cursor INTEGER NOT NULL DEFAULT 0,
+                profile_revision INTEGER NOT NULL DEFAULT 0
             ) WITHOUT ROWID"""
         )
     with write_savepoint(conn):
@@ -223,7 +224,7 @@ async def test_get_entity_info_returns_local_stub_without_waiting_or_acquiring()
         )
     with write_savepoint(conn):
         conn.execute(
-            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL)"
+            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL, profile_revision INTEGER NOT NULL DEFAULT 0)"
         )
     _sections_schema(conn)
     with write_savepoint(conn):
@@ -298,14 +299,14 @@ def test_last_good_survives_refresh_failure() -> None:
     with write_savepoint(conn):
         conn.execute(
             "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL, "
-            "profile_owner_account_id INTEGER)"
+            "profile_owner_account_id INTEGER, profile_revision INTEGER NOT NULL DEFAULT 0)"
         )
     _sections_schema(conn)
     with write_savepoint(conn):
         conn.execute("INSERT INTO entities VALUES (42, 'user', 'Good', 'good', NULL, 100)")
     with write_savepoint(conn):
         conn.execute(
-            "INSERT INTO entity_details VALUES (42, ?, 100, 42)",
+            "INSERT INTO entity_details(entity_id, detail_json, fetched_at, profile_owner_account_id) VALUES (42, ?, 100, 42)",
             (json.dumps({"schema": 1, "id": 42, "type": "user", "name": "Good", "common_chats": [{"id": 7}]}),),
         )
     repo = EntityProfileRepository(conn, section_ttl_seconds=300)
@@ -341,7 +342,7 @@ def test_durable_section_failure_preserves_completed_sections_and_cursor() -> No
         )
     with write_savepoint(conn):
         conn.execute(
-            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL)"
+            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL, profile_revision INTEGER NOT NULL DEFAULT 0)"
         )
     _sections_schema(conn)
     with write_savepoint(conn):
@@ -376,7 +377,7 @@ async def test_flood_wait_refresh_failure_signals_terminal_waiter_and_persists_r
         )
     with write_savepoint(conn):
         conn.execute(
-            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL)"
+            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL, profile_revision INTEGER NOT NULL DEFAULT 0)"
         )
     _sections_schema(conn)
     with write_savepoint(conn):
@@ -557,7 +558,7 @@ def _channel_profile_service(
     _sections_schema(conn)
     with write_savepoint(conn):
         conn.execute(
-            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL)"
+            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL, profile_revision INTEGER NOT NULL DEFAULT 0)"
         )
     with write_savepoint(conn):
         conn.execute(
@@ -990,7 +991,7 @@ async def test_durable_channel_reference_miss_commits_unavailable_without_rpc_at
         )
     with write_savepoint(conn):
         conn.execute(
-            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL)"
+            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL, profile_revision INTEGER NOT NULL DEFAULT 0)"
         )
     _sections_schema(conn)
     with write_savepoint(conn):
@@ -1075,7 +1076,7 @@ async def test_durable_profile_adapter_resumes_one_section_per_actual_attempt(  
         )
     with write_savepoint(conn):
         conn.execute(
-            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL)"
+            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL, profile_revision INTEGER NOT NULL DEFAULT 0)"
         )
     _sections_schema(conn)
     with write_savepoint(conn):
@@ -1166,7 +1167,7 @@ async def test_durable_profile_adapter_checkpoints_core_resolution_before_sectio
         )
     with write_savepoint(conn):
         conn.execute(
-            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL)"
+            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL, profile_revision INTEGER NOT NULL DEFAULT 0)"
         )
     _sections_schema(conn)
     with write_savepoint(conn):
@@ -1212,7 +1213,7 @@ async def test_durable_profile_budget_exhaustion_leaves_core_cursor_ready() -> N
         )
     with write_savepoint(conn):
         conn.execute(
-            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL)"
+            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL, profile_revision INTEGER NOT NULL DEFAULT 0)"
         )
     _sections_schema(conn)
     with write_savepoint(conn):
@@ -1439,14 +1440,14 @@ async def test_partial_detail_uses_canonical_identity_and_skips_core_resolution(
         )
     with write_savepoint(conn):
         conn.execute(
-            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL)"
+            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL, profile_revision INTEGER NOT NULL DEFAULT 0)"
         )
     _sections_schema(conn)
     with write_savepoint(conn):
         conn.execute("INSERT INTO entities VALUES (42, 'user', 'Canonical', 'canonical', NULL, 100)")
     with write_savepoint(conn):
         conn.execute(
-            "INSERT INTO entity_details VALUES (42, ?, 90)",
+            "INSERT INTO entity_details(entity_id, detail_json, fetched_at) VALUES (42, ?, 90)",
             (json.dumps({"schema": 1, "id": 999, "type": "unknown", "name": "Enrichment", "about": "legacy"}),),
         )
     repo = EntityProfileRepository(conn, section_ttl_seconds=300)
@@ -1521,14 +1522,14 @@ async def test_core_acquisition_becomes_known_across_reopen_without_cursor_retry
         )
     with write_savepoint(conn):
         conn.execute(
-            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL)"
+            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL, profile_revision INTEGER NOT NULL DEFAULT 0)"
         )
     _sections_schema(conn)
     with write_savepoint(conn):
         conn.execute("INSERT INTO entities VALUES (42, 'unknown', 'Legacy', NULL, NULL, 90)")
     with write_savepoint(conn):
         conn.execute(
-            "INSERT INTO entity_details VALUES (42, ?, 90)",
+            "INSERT INTO entity_details(entity_id, detail_json, fetched_at) VALUES (42, ?, 90)",
             (json.dumps({"schema": 1, "about": "legacy"}),),
         )
     repo = EntityProfileRepository(conn, section_ttl_seconds=300)
@@ -1690,7 +1691,7 @@ async def test_progressive_cached_avatar_projects_persisted_current_photo_withou
     with write_savepoint(conn):
         conn.execute(
             "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL, "
-            "profile_owner_account_id INTEGER)"
+            "profile_owner_account_id INTEGER, profile_revision INTEGER NOT NULL DEFAULT 0)"
         )
     _sections_schema(conn)
     detail = {
@@ -1706,7 +1707,10 @@ async def test_progressive_cached_avatar_projects_persisted_current_photo_withou
             "INSERT INTO entities VALUES (?, ?, ?, NULL, NULL, 100)", (entity_id, entity_type, "Cached profile")
         )
     with write_savepoint(conn):
-        conn.execute("INSERT INTO entity_details VALUES (?, ?, 100, 42)", (entity_id, json.dumps(detail)))
+        conn.execute(
+            "INSERT INTO entity_details(entity_id, detail_json, fetched_at, profile_owner_account_id) VALUES (?, ?, 100, 42)",
+            (entity_id, json.dumps(detail)),
+        )
     section_rows = {
         "full_profile": ("fresh", 100, None, {"current_photo": {"photo_id": 99, "date": None}}),
         "common_chats": ("fresh", 100, None, []),
@@ -1899,7 +1903,7 @@ async def test_entity_info_rejects_ids_outside_telethon_peer_domain_before_rpc(
         )
         conn.execute("INSERT INTO entities VALUES (42, 'user', 'Known', 'known', NULL, 100)")
         conn.execute(
-            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL)"
+            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL, profile_revision INTEGER NOT NULL DEFAULT 0)"
         )
     with write_savepoint(conn):
         conn.execute(
