@@ -811,6 +811,7 @@ def _make_db(*, with_fts: bool = False, with_entities: bool = False, db_path: Pa
             media_kind          TEXT,
             media_payload       TEXT,
             reply_to_msg_id     INTEGER,
+            reply_to_peer_id    INTEGER,
             reply_count         INTEGER NOT NULL DEFAULT 0,
             forum_topic_id      INTEGER,
             is_deleted          INTEGER NOT NULL DEFAULT 0,
@@ -9889,6 +9890,7 @@ async def test_recent_activity_context_respects_window_topic_and_reply_identity(
         (-42, 5, now - 70, "foreign reply", 9, 0, 2, 123, 10),
         (-42, 6, now - 60, "unknown sender", None, 0, 2, None, 11),
         (-42, 7, now + 30, "late reply", 8, 0, 2, None, 10),
+        (-42, 8, now - 50, "explicit same peer", 8, 0, 2, 42, 11),
         (43, 1, now - 100, "different chat", 9, 0, None, None, 10),
     ]
     server._conn.executemany(
@@ -9905,8 +9907,12 @@ async def test_recent_activity_context_respects_window_topic_and_reply_identity(
     }
     compact = await server._dispatch({k: v for k, v in request.items() if k != "context"})
     assert "context" not in cast(list[dict[str, object]], _activity_data(compact)["comments"])[0]
+    assert cast(list[dict[str, object]], _activity_data(compact)["comments"])[0]["reply_count"] == 3
+    server._conn.execute("UPDATE messages SET reply_count = 9 WHERE dialog_id = -42 AND message_id = 2")
+    server._conn.commit()
     response = await server._dispatch(request)
     comment = cast(list[dict[str, object]], _activity_data(response)["comments"])[0]
+    assert comment["reply_count"] == 9
     assert [(x["message_id"], x["relations"]) for x in cast(list[dict[str, object]], comment["context"])] == [
         (3, ["reply", "after"])
     ]

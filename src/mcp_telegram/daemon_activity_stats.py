@@ -419,6 +419,7 @@ def _build_recent_activity_rows_query(
         "         SELECT COUNT(*) FROM messages replies INDEXED BY idx_messages_reply "
         "         WHERE replies.dialog_id = m.dialog_id "
         "           AND replies.reply_to_msg_id = m.message_id "
+        "           AND replies.reply_to_peer_id IS NULL "
         "           AND replies.is_service = 0 AND replies.is_deleted = 0"
         "       )) AS reply_count, "
         "       sd.status AS sync_status "
