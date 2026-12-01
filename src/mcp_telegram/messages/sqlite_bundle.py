@@ -952,7 +952,7 @@ def _preserve_forward_names(
     for item in extracted:
         fwd = item.forward
         if fwd is not None and fwd.fwd_from_name is None and fwd.fwd_from_peer_id is not None:
-            name = names.get((fwd.dialog_id, fwd.message_id))
+            name = names.get((fwd.dialog_id, fwd.message_id, fwd.fwd_from_peer_id))
             if name is not None:
                 item = replace(item, forward=replace(fwd, fwd_from_name=name))
         result.append(item)
