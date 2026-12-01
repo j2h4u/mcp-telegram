@@ -136,8 +136,11 @@ def test_output_failure_kills_real_process_group(monkeypatch: pytest.MonkeyPatch
     pid = int(marker.read_text())
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
-        status = Path(f"/proc/{pid}/stat")
-        if not status.exists() or status.read_text().split()[2] == "Z":
+        try:
+            state = Path(f"/proc/{pid}/stat").read_text().split()[2]
+        except FileNotFoundError, ProcessLookupError:
+            break
+        if state == "Z":
             break
         time.sleep(0.01)
     else:
