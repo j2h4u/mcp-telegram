@@ -83,6 +83,7 @@ from .native_write_fence import (
 )
 from .peer_access import PeerAccess, PeerAccessRejectedError, current_peer_target
 from .request_timing import DaemonRequestTiming, current_timing
+from .scheduled_contracts import SCHEDULED_MINIMUM_LEAD_SECONDS
 from .scheduled_write_fence import (
     ScheduledMutationCheck,
     ScheduledMutationIntent,
@@ -192,7 +193,6 @@ logger = logging.getLogger(__name__)
 _DIAGNOSTIC_REQUESTS_MAX = 8
 _TL_CONSTRUCTOR_HEX_CHARS = 8
 _SCHEDULED_ONLINE_SEND_TIMESTAMP = 0x7FFFFFFE
-_SCHEDULED_MINIMUM_LEAD_SECONDS = 60
 _BACKEND_ERROR_CODE_MIN = 500
 _BACKEND_ERROR_CODE_MAX = 599
 
@@ -6041,7 +6041,7 @@ class TelegramRpcGate(TelegramClient):
         if check is None or token is None or not token.is_valid_for(check.intent):
             raise ScheduledWriteRejected("scheduled_version_changed")
         if check.intent.schedule_at_utc is not None and (
-            check.intent.schedule_at_utc - time.time() < _SCHEDULED_MINIMUM_LEAD_SECONDS
+            check.intent.schedule_at_utc - time.time() < SCHEDULED_MINIMUM_LEAD_SECONDS
         ):
             raise ScheduledWriteRejected("scheduled_window_expired")
         evidence = owner.scope.attempt_evidence

@@ -30,7 +30,7 @@ from .observation_order import delivered_observation_order
 from .reading.scheduled_projection import scheduled_current
 from .rich_authoring import AuthoredBody, BodyFormat, native_rich_input, parse_authored_body
 from .rich_content import capture_rich_message, decode_rich_message
-from .scheduled_contracts import SCHEDULED_OPERATION_KEY_LIMIT, scheduled_message_version
+from .scheduled_contracts import SCHEDULED_MINIMUM_LEAD_SECONDS, SCHEDULED_OPERATION_KEY_LIMIT, scheduled_message_version
 from .scheduled_messages import mark_scheduled_messages_removed, upsert_scheduled_message
 from .scheduled_receipts_schema import SCHEDULED_OPERATION_RECEIPT_DDL as _SCHEDULED_OPERATION_RECEIPT_DDL
 from .scheduled_state import invalidate_scheduled_continuity
@@ -879,7 +879,7 @@ def _validated_schedule_time(command: ScheduledCommand, row: Mapping[str, object
     schedule_time = command.schedule_at_utc
     if schedule_time is None and command.action == "update" and row is not None:
         schedule_time = cast(int | None, row["scheduled_at"])
-    if command.action != "cancel" and (schedule_time is None or schedule_time < int(time.time()) + 60):
+    if command.action != "cancel" and (schedule_time is None or schedule_time < int(time.time()) + SCHEDULED_MINIMUM_LEAD_SECONDS):
         raise ScheduledCommandError(
             "schedule_too_soon", "The scheduled time must remain at least 60 seconds in the future at dispatch."
         )
