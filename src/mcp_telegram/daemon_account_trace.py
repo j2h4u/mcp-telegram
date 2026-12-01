@@ -577,10 +577,8 @@ class DaemonAccountTraceService:
     @staticmethod
     def _trace_row_to_evidence(row: Mapping[str, object]) -> dict[str, object]:
         """Convert one trace SQL row into a structured evidence item."""
-        from .message_composition import decode_formatting_entities
-        from .rich_content import decode_rich_message, rich_media_reference_gaps
+        from .rich_content import composition_evidence
 
-        rich_message, rich_status, rich_text_status = decode_rich_message(cast(str | None, row.get("rich_message")))
         return {
             "source": "sync_db",
             "evidence_kind": "authored_message",
@@ -596,16 +594,11 @@ class DaemonAccountTraceService:
             "authorship_basis": row["authorship_basis"],
             "author_signature": row["author_signature"],
             "text": row["text"],
-            "rich_message": rich_message,
-            **(
-                {"rich_media_reference_gaps": rich_media_reference_gaps(rich_message)}
-                if rich_message is not None
-                else {}
+            **composition_evidence(
+                cast(str | None, row.get("rich_message")),
+                row.get("formatting_text"),
+                cast(str | None, row.get("formatting_entities")),
             ),
-            "rich_message_status": rich_status,
-            "rich_text_status": rich_text_status,
-            "formatting_text": row.get("formatting_text"),
-            "formatting_entities": decode_formatting_entities(cast(str | None, row.get("formatting_entities"))),
             "media_description": row["media_description"],
             "media_kind": row["media_kind"],
             "media_payload": row.get("media_payload"),

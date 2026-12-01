@@ -104,6 +104,7 @@ def test_edit_returns_previous_rich_composition() -> None:
     evidence = cast(dict[str, object], _events(_data(result))[0]["text_evidence"])
     composition = cast(dict[str, object], evidence["before_composition"])
     assert cast(dict[str, object], composition["rich_message"])["_"] == "RichMessage"
+    assert composition["rich_media_reference_gaps"] == {"missing_photo_ids": [], "missing_document_ids": []}
     assert composition["formatting_text"] == "😀"
     assert cast(list[dict[str, object]], composition["formatting_entities"])[0]["length"] == 2
 
