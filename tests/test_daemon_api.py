@@ -398,6 +398,42 @@ def make_server(
     return server
 
 
+def test_profile_demand_sink_is_bound_when_service_is_created_lazily() -> None:
+    server = make_server()
+    sink = MagicMock()
+    assert server._profile_owner._service is None
+    server.bind_demand_sink(sink)
+    assert server._profile_owner._service is None
+    service = server._get_entity_info_service()
+    assert service._demand_sink is sink
+
+
+@pytest.mark.asyncio
+async def test_profile_owner_preserves_first_identity_and_live_authorization() -> None:
+    server = make_server()
+    owner = server._profile_owner
+    await owner.shutdown()
+    assert owner._service is None
+    server.self_id = 42
+    server.self_profile = {"id": 42}
+    first_scope = TelegramAuthScope(AUTH_SCOPE_VERSION, 42, 2, 99)
+    await server._publish_auth_scope(first_scope)
+    service = owner.get()
+    server.self_id = 43
+    server.self_profile = {"id": 43}
+    second_scope = TelegramAuthScope(AUTH_SCOPE_VERSION, 43, 2, 100)
+    await server._publish_auth_scope(second_scope)
+    assert owner.get() is service
+    assert service._deps.self_id == 42
+    assert service._deps.self_profile == {"id": 42}
+    assert service._deps.full_user_auth_scope is not None
+    assert service._deps.full_user_auth_scope() == second_scope
+    sink = MagicMock()
+    server.bind_demand_sink(sink)
+    assert service._demand_sink is sink
+    await owner.shutdown()
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("protected", "stored_owner", "expected_error"),
@@ -590,7 +626,9 @@ async def test_entity_info_dispatch_logs_separate_stage_durations(
     monkeypatch.setattr(
         server, "_reproject_due_folder_memberships", AsyncMock(side_effect=AssertionError("profile read wrote folders"))
     )
-    monkeypatch.setattr("mcp_telegram.daemon_api.dialog_placement", lambda _conn, _entity_id, *, account_id: {})
+    monkeypatch.setattr(
+        "mcp_telegram.profile_service_owner.dialog_placement", lambda _conn, _entity_id, *, account_id: {}
+    )
     with caplog.at_level("INFO", logger="mcp_telegram.daemon_api"):
         result = await server._get_entity_info({"entity_id": 42})
     assert result["ok"] is True
@@ -903,6 +941,7 @@ def _make_db(*, with_fts: bool = False, with_entities: bool = False, db_path: Pa
             username    TEXT,
             identity_observed_at INTEGER,
             identity_complete INTEGER NOT NULL DEFAULT 0,
+            unread_mentions_count INTEGER NOT NULL DEFAULT 0,
             identity_source TEXT
         )
         """

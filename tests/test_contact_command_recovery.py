@@ -340,7 +340,7 @@ async def test_startup_unknown_delete_reconciles_with_background_full_user(tmp_p
             client=SimpleNamespace(claim_image_scope=f.cell.claim),
             shutdown_event=asyncio.Event(),
             writer=f.writer,
-            api_server=SimpleNamespace(_get_entity_info_service=lambda: service),
+            profile_owner=SimpleNamespace(get=lambda: service),
         )
         await daemon._reconcile_note_receipts(cast(_SyncMainContext, context), token)
         assert f.reader.execute(

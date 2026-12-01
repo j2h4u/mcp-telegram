@@ -284,7 +284,7 @@ class _ProfileAccessLostError(RpcAttemptBudgetExhaustedError):
 
 
 class _EntityInfoClient(Protocol):
-    def get_entity(self, entity_id: int) -> Awaitable[object]: ...
+    def get_entity(self, entity_id: int, /) -> Awaitable[object]: ...
 
 
 def _attr(obj: object, name: str, default: object | None = None) -> object | None:

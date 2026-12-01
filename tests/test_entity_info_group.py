@@ -148,7 +148,7 @@ def _empty_search() -> MagicMock:
 async def _acquire_local_profile(
     server: DaemonAPIServer, entity_id: int, chat: object, name: str = "Legacy Group"
 ) -> None:
-    cast(_GroupProfilePort, server._group_profile_port).entity = chat
+    cast(_GroupProfilePort, server._profile_owner._deps.group_profile_port).entity = chat
     await acquire_entity_profile(
         server._get_entity_info_service(), entity_id, {"id": entity_id, "type": "group", "name": name}
     )

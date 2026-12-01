@@ -15,6 +15,7 @@ import mcp_telegram.sync_db as sync_db_module
 from mcp_telegram.entity_profile.contracts import FULL_PROFILE_OWNED_FIELDS, ProfileAcquisitionEvidence
 from mcp_telegram.entity_profile.refresh import scope_changed_retry_at
 from mcp_telegram.entity_profile.repository import EntityProfileRepository, EntitySectionCommit
+from mcp_telegram.entity_store import PartialEntityIdentity, apply_partial_entity_identity
 from mcp_telegram.sync_db import ensure_sync_schema
 from mcp_telegram.sync_transactions import write_savepoint
 from tests.helpers import finish_empty_profile_collections
@@ -977,4 +978,27 @@ def test_observation_owner_and_auth_scope_are_persisted_separately(tmp_path: Pat
     assert stored is not None
     assert stored.profile_owner_account_id == 7
     assert stored.profile_observation_scope == scope
+    conn.close()
+
+
+@pytest.mark.parametrize("status", ["pending", "failed", "complete", None])
+def test_partial_identity_advances_only_active_revision_without_detail(tmp_path: Path, status: str | None) -> None:
+    path = tmp_path / "identity.sqlite"
+    ensure_sync_schema(path)
+    conn, repo = _repository(path)
+    if status is not None:
+        repo.mark_pending(42, now=100)
+        with write_savepoint(conn):
+            conn.execute("UPDATE entity_profile_refresh_state SET status=? WHERE entity_id=42", (status,))
+    with write_savepoint(conn):
+        revision = apply_partial_entity_identity(
+            conn, 42, PartialEntityIdentity(observed_at=101, name_observed=True, name="Updated")
+        )
+    assert revision == (1 if status in {"pending", "failed"} else None)
+    assert conn.execute("SELECT name FROM entities WHERE id=42").fetchone() == ("Updated",)
+    assert conn.execute("SELECT COUNT(*) FROM entity_details").fetchone() == (0,)
+    if status is not None:
+        assert conn.execute(
+            "SELECT profile_revision FROM entity_profile_refresh_state WHERE entity_id=42"
+        ).fetchone() == ((1 if status in {"pending", "failed"} else 0),)
     conn.close()

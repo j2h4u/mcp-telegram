@@ -12,7 +12,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Literal
 
-from .scheduled_contracts import SCHEDULED_OPERATION_KEY_LIMIT
+from .scheduled_contracts import SCHEDULED_MINIMUM_LEAD_SECONDS, SCHEDULED_OPERATION_KEY_LIMIT
 
 
 class ScheduledWriteRejectedError(RuntimeError):
@@ -183,7 +183,7 @@ def scheduled_admission_deadline(schedule_at_utc: float | None) -> float | None:
     ):
         raise ValueError("schedule_at_utc must be a finite positive Unix timestamp")
     monotonic_now = time.monotonic()
-    return max(monotonic_now, monotonic_now + float(schedule_at_utc) - time.time() - 60.0)
+    return max(monotonic_now, monotonic_now + float(schedule_at_utc) - time.time() - SCHEDULED_MINIMUM_LEAD_SECONDS)
 
 
 @contextmanager

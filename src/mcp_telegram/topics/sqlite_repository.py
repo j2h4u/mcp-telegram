@@ -9,15 +9,12 @@ from typing import cast
 from ..observation_order import allocate_observation_order
 from ..sync_transactions import require_write_transaction, write_savepoint
 from .contracts import TopicFact
-from .ports import TopicMetadataRepository, TopicSnapshotRepository
+from .ports import TopicMetadataRepository
 
 
-class SQLiteTopicMetadataRepository(TopicSnapshotRepository, TopicMetadataRepository):
+class SQLiteTopicMetadataRepository(TopicMetadataRepository):
     def __init__(self, conn: sqlite3.Connection) -> None:
         self._conn = conn
-
-    def for_connection(self, conn: sqlite3.Connection) -> SQLiteTopicSnapshotRepository:
-        return SQLiteTopicSnapshotRepository(conn)
 
     def begin_snapshot(self) -> int:
         with write_savepoint(self._conn):

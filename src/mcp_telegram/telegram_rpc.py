@@ -83,6 +83,7 @@ from .native_write_fence import (
 )
 from .peer_access import PeerAccess, PeerAccessRejectedError, current_peer_target
 from .request_timing import DaemonRequestTiming, current_timing
+from .scheduled_contracts import SCHEDULED_MINIMUM_LEAD_SECONDS
 from .scheduled_write_fence import (
     ScheduledMutationCheck,
     ScheduledMutationIntent,
@@ -192,7 +193,6 @@ logger = logging.getLogger(__name__)
 _DIAGNOSTIC_REQUESTS_MAX = 8
 _TL_CONSTRUCTOR_HEX_CHARS = 8
 _SCHEDULED_ONLINE_SEND_TIMESTAMP = 0x7FFFFFFE
-_SCHEDULED_MINIMUM_LEAD_SECONDS = 60
 _BACKEND_ERROR_CODE_MIN = 500
 _BACKEND_ERROR_CODE_MAX = 599
 
@@ -2026,11 +2026,17 @@ class TelegramRpcSafetyLedger:
             )
         )
 
-    def mark_claimed(self, attempt_id: str, *, auth_only: bool = False) -> None:
+    def validate_claim(self, attempt_id: str, *, auth_only: bool = False) -> None:
         self.require_writable(auth_only=auth_only)
         if attempt_id not in cast(dict[str, object], self._record["intents"]):
             raise RuntimeError("outbound attempt lacks durable intent")
+
+    def record_claim(self, attempt_id: str) -> None:
         self._claimed.add(attempt_id)
+
+    def mark_claimed(self, attempt_id: str, *, auth_only: bool = False) -> None:
+        self.validate_claim(attempt_id, auth_only=auth_only)
+        self.record_claim(attempt_id)
 
     async def complete(  # noqa: PLR0913 - one atomic terminal receipt owns account and method restrictions.
         self,
@@ -6028,7 +6034,7 @@ class TelegramRpcGate(TelegramClient):
         else:
             budget.debit()
         if not owner.scope.transport_control:
-            ledger._claimed.add(owner.attempt_id)
+            ledger.record_claim(owner.attempt_id)
         if self.automatic_trial_active() and owner.self_lookup and not owner.scope.transport_bootstrap:
             self._auto_resume_self_claimed = True
 
@@ -6041,7 +6047,7 @@ class TelegramRpcGate(TelegramClient):
         if check is None or token is None or not token.is_valid_for(check.intent):
             raise ScheduledWriteRejected("scheduled_version_changed")
         if check.intent.schedule_at_utc is not None and (
-            check.intent.schedule_at_utc - time.time() < _SCHEDULED_MINIMUM_LEAD_SECONDS
+            check.intent.schedule_at_utc - time.time() < SCHEDULED_MINIMUM_LEAD_SECONDS
         ):
             raise ScheduledWriteRejected("scheduled_window_expired")
         evidence = owner.scope.attempt_evidence
@@ -6052,9 +6058,7 @@ class TelegramRpcGate(TelegramClient):
     def _validate_claim_intent(owner: _WireAttempt, ledger: TelegramRpcSafetyLedger) -> None:
         if owner.scope.transport_control:
             return
-        ledger.require_writable(auth_only=owner.scope.transport_auth)
-        if owner.attempt_id not in cast(dict[str, object], ledger._record["intents"]):
-            raise RuntimeError("outbound attempt lacks durable intent")
+        ledger.validate_claim(owner.attempt_id, auth_only=owner.scope.transport_auth)
 
     def _record_wire_dispatch(self, owner: _WireAttempt, permit: _WirePermit) -> None:
         if not owner.claimed and self._is_update_difference_owner(owner):

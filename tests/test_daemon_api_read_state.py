@@ -234,6 +234,7 @@ def _make_db() -> Iterator[sqlite3.Connection]:
             hidden      INTEGER NOT NULL DEFAULT 0,
             identity_observed_at INTEGER,
             identity_complete INTEGER NOT NULL DEFAULT 0,
+            unread_mentions_count INTEGER NOT NULL DEFAULT 0,
             identity_source TEXT
         )
         """

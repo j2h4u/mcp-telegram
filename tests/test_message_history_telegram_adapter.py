@@ -48,7 +48,9 @@ class _Client:
         self.requests.append(request)
         raw_request = cast(GetHistoryRequest, request)
         response = await self.get_messages(entity=7, limit=100, offset_id=raw_request.offset_id)
-        return type("History", (), {"messages": list(response), "count": response.total, "users": [], "chats": []})()
+        return types.messages.MessagesSlice(
+            count=response.total, messages=list(response), topics=[], users=[], chats=[]
+        )
 
     async def get_messages(self, **kwargs: object) -> MockTotalList:
         self.get_messages_calls.append(kwargs)
@@ -71,6 +73,8 @@ class _Client:
 class _ForwardClient(_Client):
     def __init__(self) -> None:
         super().__init__()
+        self._self_id = 999
+        self._mb_entity_cache: dict[int, object] = {}
         self.forward_response: object | None = None
         self.remote_peer_lookups = 0
 
@@ -396,3 +400,34 @@ async def test_peer_resolution_denial_does_not_claim_history_denial() -> None:
         with pytest.raises(MessageHistoryUnavailableError):
             await call()
     assert client.requests == [] and client.get_messages_calls == []
+
+
+@pytest.mark.asyncio
+async def test_full_history_empty_page_and_invalid_response() -> None:
+    client = _ForwardClient()
+    client.forward_response = types.messages.Messages(messages=[], topics=[], chats=[], users=[])
+    page = await TelethonFullHistoryPageAdapter(client).fetch_page(7, before_message_id=0)
+    assert page.messages == ()
+    assert page.next_before_message_id is None
+    client.forward_response = object()
+    with pytest.raises(MessageHistoryUnavailableError, match="invalid response"):
+        await TelethonFullHistoryPageAdapter(client).fetch_page(7, before_message_id=0)
+
+
+@pytest.mark.asyncio
+async def test_forward_gap_uses_names_from_response_without_lookup() -> None:
+    client = _ForwardClient()
+    message = types.Message(
+        id=15,
+        peer_id=types.PeerUser(7),
+        date=None,
+        message="hello",
+        fwd_from=types.MessageFwdHeader(date=None, from_id=types.PeerUser(user_id=77)),
+    )
+    client.forward_response = types.messages.Messages(
+        messages=[message], topics=[], chats=[], users=[types.User(id=77, first_name="Ada", last_name="Lovelace")]
+    )
+    page = await TelethonForwardGapPageAdapter(client).fetch_page(7, after_message_id=13, should_stop=lambda: False)
+    assert page.messages[0].forward is not None
+    assert page.messages[0].forward.fwd_from_name == "Ada Lovelace"
+    assert client.remote_peer_lookups == 1

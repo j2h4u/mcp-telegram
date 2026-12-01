@@ -799,5 +799,5 @@ def test_dm_peer_ids_excludes_access_lost() -> None:
         server._conn.execute("INSERT INTO synced_dialogs (dialog_id, status) VALUES (?, 'access_lost')", (222,))
         # Negative dialog_id (group/channel) must also stay excluded.
         server._conn.execute("INSERT INTO synced_dialogs (dialog_id, status) VALUES (?, 'synced')", (-1001,))
-    peers = server._dm_peer_ids()
+    peers = server._profile_owner._deps.dm_peer_ids()
     assert peers == {111}, f"expected only the synced DM peer, got {peers}"

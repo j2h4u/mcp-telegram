@@ -14,7 +14,7 @@ from mcp_telegram.delivered_update import DeliveredUpdate, delivered_update_cont
 from mcp_telegram.fts import stem_text
 from mcp_telegram.hydration_queue import HydrationOutcome, HydrationPriority, HydrationQueueRepository
 from mcp_telegram.image_authorization import ScopeCell
-from mcp_telegram.message_contracts import ExtractedMessage, ReceivedMessage, StoredMessage
+from mcp_telegram.message_contracts import ExtractedMessage, ForwardRecord, ReceivedMessage, StoredMessage
 from mcp_telegram.messages.sqlite_bundle import (
     find_unique_nonchannel_message_dialogs,
     insert_messages_with_fts,
@@ -1737,3 +1737,32 @@ def test_recent_unknown_rich_persistence_queues_once_and_retains_terminal(conn: 
     assert conn.execute(
         "SELECT message_id,attempts,terminal,last_error_code FROM hydration_jobs WHERE kind='rich_composition'"
     ).fetchall() == [(701, 4, 1, "missing_response")]
+
+
+@pytest.mark.parametrize(
+    ("peer", "name", "expected"),
+    [(77, None, "Ada"), (77, "New", "New"), (78, None, None), (None, None, None)],
+)
+def test_forward_name_preserved_only_for_same_peer(
+    conn: sqlite3.Connection, peer: int | None, name: str | None, expected: str | None
+) -> None:
+    base = _message(1, text="forward")
+    initial = replace(
+        base,
+        forward=ForwardRecord(
+            dialog_id=42, message_id=1, fwd_from_peer_id=77, fwd_from_name="Ada", fwd_date=None, fwd_channel_post=None
+        ),
+    )
+    update = replace(
+        base,
+        forward=ForwardRecord(
+            dialog_id=42, message_id=1, fwd_from_peer_id=peer, fwd_from_name=name, fwd_date=None, fwd_channel_post=None
+        ),
+    )
+    with write_transaction(conn):
+        insert_messages_with_fts(conn, [initial])
+        insert_messages_with_fts(conn, [update])
+    assert conn.execute("SELECT fwd_from_name FROM message_forwards").fetchone()[0] == expected
+    with write_transaction(conn):
+        insert_messages_with_fts(conn, [base])
+    assert conn.execute("SELECT count(*) FROM message_forwards").fetchone()[0] == 0

@@ -76,6 +76,10 @@ async def test_shutdown_preserves_finalizer_commit_loss_boundary_and_final_marke
         async def shutdown(self) -> None:
             stages.append("api_stopped")
 
+    class ProfileOwner:
+        async def shutdown(self) -> None:
+            stages.append("profile_stopped")
+
     class Observer:
         def flush(self) -> None:
             stages.append("observer_flushed")
@@ -92,6 +96,7 @@ async def test_shutdown_preserves_finalizer_commit_loss_boundary_and_final_marke
             shutdown_request=daemon.daemon_shutdown.ShutdownRequest(),
             client=Client(),
             api_server=Api(),
+            profile_owner=ProfileOwner(),
             socket_path=tmp_path / "daemon.sock",
             unix_server=None,
             background_tasks=set(),
@@ -112,6 +117,7 @@ async def test_shutdown_preserves_finalizer_commit_loss_boundary_and_final_marke
             "disconnect",
             "receipts_drained",
             "api_stopped",
+            "profile_stopped",
             "observer_detached",
             "recovery_observer_detached",
             "observer_flushed",

@@ -4,6 +4,7 @@
 import sqlite3
 from collections.abc import Callable
 
+from ..contact_write_availability import has_unresolved_peer_operation
 from .schema import CONTACT_NOTE_RECEIPT_DDL as CONTACT_NOTE_RECEIPT_DDL
 
 _FINGERPRINT_LENGTH = 64
@@ -185,19 +186,9 @@ def _ensure_available(
     unchanged: bool,
     no_op_check: Callable[[sqlite3.Connection], bool] | None,
 ) -> None:
-    pending = conn.execute(
-        "SELECT 1 FROM contact_note_operation_receipts WHERE account_id=? AND entity_id=? "
-        "AND (outcome='pending' OR (outcome='unknown' AND verification!='observed_after_unknown')) LIMIT 1",
-        (account_id, target),
-    ).fetchone()
-    if pending is not None:
+    if has_unresolved_peer_operation(conn, account_id, target, domain="contact_note"):
         raise ValueError("note_outcome_unresolved")
-    pending_contact = conn.execute(
-        "SELECT 1 FROM contact_operation_receipts WHERE account_id=? AND entity_id=? "
-        "AND (outcome='pending' OR (outcome='unknown' AND verification!='observed_after_unknown')) LIMIT 1",
-        (account_id, target),
-    ).fetchone()
-    if pending_contact is not None:
+    if has_unresolved_peer_operation(conn, account_id, target, domain="contact"):
         raise ValueError("contact_outcome_unresolved")
     if unchanged and (no_op_check is None or not no_op_check(conn)):
         raise ValueError("note_state_changed")

@@ -4,6 +4,7 @@ import hashlib
 import json
 
 SCHEDULED_OPERATION_KEY_LIMIT = 128
+SCHEDULED_MINIMUM_LEAD_SECONDS = 60
 
 
 def scheduled_message_version(

@@ -423,6 +423,31 @@ def test_receipt_reservation_blocks_replay_and_unresolved_peer() -> None:
         conn.close()
 
 
+def test_note_reservation_prefers_note_error_when_both_operations_are_unresolved() -> None:
+    from dataclasses import replace
+
+    import pytest
+
+    from mcp_telegram.contact_notes.receipts import CONTACT_NOTE_RECEIPT_DDL, reserve_operation
+    from mcp_telegram.contacts.receipts import reserve_operation as reserve_contact
+    from mcp_telegram.native_write_fence import NativeWriteReceiptBinding
+
+    conn = sqlite3.connect(":memory:")
+    try:
+        conn.execute(CONTACT_NOTE_RECEIPT_DDL)
+        conn.execute(CONTACT_RECEIPT_DDL)
+        note = NativeWriteReceiptBinding("contact_note", 42, 2, 3, "note", "update", 7, "b" * 64, 1)
+        contact = NativeWriteReceiptBinding("contact", 42, 2, 3, "contact", "update", 8, "b" * 64, 1)
+        reserve_operation(conn, note, "a" * 64, 1, expected_version="v" * 64)
+        reserve_contact(conn, contact, "a" * 64, 1, expected_version="v" * 64, verification_fingerprint="f" * 64)
+        conn.execute("UPDATE contact_operation_receipts SET entity_id=7")
+        conn.commit()
+        with pytest.raises(ValueError, match="note_outcome_unresolved"):
+            reserve_operation(conn, replace(note, operation_key="another"), "a" * 64, 2, expected_version="v" * 64)
+    finally:
+        conn.close()
+
+
 def test_restart_unknown_without_attempt_needs_fresh_authoritative_account_evidence() -> None:
     from dataclasses import replace
 

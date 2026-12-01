@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -104,3 +105,19 @@ def native_write_context(check: NativeWriteCheck) -> Iterator[NativeWriteCheck]:
 
 def current_native_write_check() -> NativeWriteCheck | None:
     return _CHECK.get()
+
+
+async def settle_native_write[T](operation: Awaitable[T]) -> T:
+    task = asyncio.ensure_future(operation)
+    cancelled = False
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            cancelled = True
+        except Exception:  # noqa: BLE001 - inspect the settled writer task below
+            break
+    result = task.result()
+    if cancelled:
+        raise asyncio.CancelledError
+    return result

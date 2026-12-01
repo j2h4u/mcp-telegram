@@ -67,7 +67,7 @@ from .daemon_dialog_queries import (
     _LATEST_RETAINED_MESSAGE_SQL,
     _LIST_TOPICS_SQL,
 )
-from .daemon_entity_info import DaemonEntityInfoService, EntityInfoDeps
+from .daemon_entity_info import DaemonEntityInfoService
 from .daemon_ipc import write_response
 from .demand_wiring import DemandOfferSink, offer_durable_demand
 from .dialog_directory import recover_invalid_generation_in_transaction
@@ -81,7 +81,6 @@ from .dialog_selector import SELF_DIALOG_ALIASES, DialogSelector, DialogSelector
 from .drafts.read_service import read_draft_request
 from .entity_profile.ports import (
     ChannelProfilePort,
-    ChannelReferenceProvider,
     ChatAvatarHistoryPort,
     GroupProfilePort,
     ProfilePairObservationHook,
@@ -92,7 +91,7 @@ from .entity_profile.refresh import RefreshLimits
 from .entity_profile.repository import EntityProfileRepository
 from .entity_store import EntitySnapshot, upsert_entity_snapshots
 from .flood import TelegramRpcThrottled
-from .folders.read_model import dialog_placement, folder_snapshot, folder_summaries
+from .folders.read_model import folder_snapshot, folder_summaries
 from .history_enrollment import (
     EnrollmentOutcome,
     disable_history,
@@ -101,6 +100,7 @@ from .history_enrollment import (
 )
 from .message_images.contracts import ImageReadResult
 from .models import DialogType, ReadMessage
+from .profile_service_owner import ProfileIdentity, ProfileServiceOwner
 from .reading import ReadingDeps, ReadingService
 from .request_timing import (
     TIMING_KIND,
@@ -714,7 +714,7 @@ _DATABASE_LIST_NAME_INDEX = 1
 _DATABASE_LIST_PATH_INDEX = 2
 
 
-def _rid() -> str:
+def request_log_suffix() -> str:
     """Return ' request_id=X' suffix for log lines, or empty string."""
     rid = _current_request_id.get()
     return f" request_id={rid}" if rid else ""
@@ -879,6 +879,7 @@ class DaemonAPIServer:
         account_logout: Callable[[], Awaitable[None]] | None = None,
         user_avatar_history_port: UserAvatarHistoryPort,
         chat_avatar_history_port: ChatAvatarHistoryPort,
+        profile_owner: ProfileServiceOwner | None = None,
     ) -> None:
         conn.row_factory = sqlite3.Row
         self._conn = conn
@@ -892,20 +893,30 @@ class DaemonAPIServer:
         # Query-build paths (Plan 39.1-02) read this as a bound SQL parameter
         # to collapse DM direction (`out`) into an effective sender id without
         # calling Telethon on every read.
-        self.self_id: int | None = None
-        self.self_profile: dict[str, object] | None = None
-        self._auth_scope: TelegramAuthScope | None = None
+        self._owns_profile_service = profile_owner is None
+        self._profile_owner = profile_owner or ProfileServiceOwner(
+            conn,
+            writer,
+            client,
+            ProfileIdentity(),
+            request_log_suffix,
+            telethon_utils.get_peer_id,
+            policy.entity_detail_ttl_seconds,
+            policy.entity_profile,
+            policy.full_user_pair_enabled,
+            group_profile_port,
+            user_profile_port,
+            channel_profile_port,
+            user_avatar_history_port,
+            chat_avatar_history_port,
+        )
+        self._identity = self._profile_owner.identity
         # Set to True once Telegram is connected and all startup steps complete.
         # While False, handle_client returns daemon_not_ready with startup_detail.
         self._ready: bool = False
         self.startup_detail: str = "connecting to Telegram"
         self._reading_service: ReadingService | None = None
         self._folder_projection_reproject = folder_projection_reproject
-        self._group_profile_port = group_profile_port
-        self._user_profile_port = user_profile_port
-        self._channel_profile_port = channel_profile_port
-        self._user_avatar_history_port = user_avatar_history_port
-        self._chat_avatar_history_port = chat_avatar_history_port
         self._hydration_requester = hydration_requester
         self._policy = policy
         self._health_status = health_status
@@ -914,7 +925,6 @@ class DaemonAPIServer:
         self._account_recovery = account_recovery
         self._account_logout = account_logout
         self._activity_stats_service: _activity_stats.DaemonActivityStatsService | None = None
-        self._entity_info_service: DaemonEntityInfoService | None = None
         self._demand_sink: DemandOfferSink | None = None
         self._profile_job_inspector: Callable[[WorkRevision], dict[str, object]] | None = None
         self._profile_observer: ProfilePairObservationHook | None = None
@@ -932,6 +942,30 @@ class DaemonAPIServer:
         self._channel_deletion_verifier: Callable[[int, tuple[int, ...], int], Awaitable[dict[str, object]]] | None = (
             None
         )
+
+    @property
+    def self_id(self) -> int | None:
+        return self._identity.self_id
+
+    @self_id.setter
+    def self_id(self, value: int | None) -> None:
+        self._identity.self_id = value
+
+    @property
+    def self_profile(self) -> dict[str, object] | None:
+        return self._identity.self_profile
+
+    @self_profile.setter
+    def self_profile(self, value: dict[str, object] | None) -> None:
+        self._identity.self_profile = value
+
+    @property
+    def _auth_scope(self) -> TelegramAuthScope | None:
+        return self._identity.auth_scope
+
+    @_auth_scope.setter
+    def _auth_scope(self, value: TelegramAuthScope | None) -> None:
+        self._identity.auth_scope = value
 
     def bind_channel_deletion_verifier(
         self, verifier: Callable[[int, tuple[int, ...], int], Awaitable[dict[str, object]]]
@@ -967,8 +1001,7 @@ class DaemonAPIServer:
     def bind_demand_sink(self, sink: DemandOfferSink) -> None:
         """Attach the process-wide coordinator after daemon composition."""
         self._demand_sink = sink
-        if self._entity_info_service is not None:
-            self._entity_info_service.bind_demand_sink(sink)
+        self._profile_owner.bind_demand_sink(sink)
 
     def bind_profile_job_inspector(self, inspector: Callable[[WorkRevision], dict[str, object]]) -> None:
         """Bind the coordinator's read-only exact-work snapshot."""
@@ -977,8 +1010,7 @@ class DaemonAPIServer:
     def bind_profile_observer(self, observer: ProfilePairObservationHook) -> None:
         """Attach the process-wide profile telemetry observer after startup composition."""
         self._profile_observer = observer
-        if self._entity_info_service is not None:
-            self._entity_info_service.bind_profile_observer(observer)
+        self._profile_owner.bind_profile_observer(observer)
 
     async def _publish_auth_scope(self, scope: TelegramAuthScope | None) -> None:
         """Publish private session identity to already-composed domain services."""
@@ -1004,7 +1036,7 @@ class DaemonAPIServer:
                     self_id=self.self_id,
                     resolve_dialog_id=self._resolve_dialog_id_local,
                     logger=cast(_LoggerLike, logger),
-                    rid=_rid,
+                    rid=request_log_suffix,
                     deleted_message_visibility_seconds=self._policy.deleted_message_visibility_seconds,
                     draft_response_budget_bytes=self._policy.draft_response_budget_bytes,
                 )
@@ -1023,37 +1055,6 @@ class DaemonAPIServer:
                 )
             )
         return self._activity_stats_service
-
-    def _dm_peer_ids(self) -> set[int]:
-        """Return ids of all DM peers the operator has ever exchanged messages with.
-
-        Per CONTEXT D-12 / D-13 (PRODUCT-LOCKED): "people I know" is defined as
-        anyone with whom the operator has ever exchanged DMs (a synced 1:1
-        dialog). Phonebook contacts are a subset signal, not a separate axis.
-        Group/channel-only message senders are explicitly excluded.
-
-        Source: SELECT dialog_id FROM synced_dialogs WHERE dialog_id > 0 AND
-        status != 'access_lost' (DM peers have positive dialog_id; channels
-        and groups have negative ids). The access_lost filter excludes peers
-        the operator was blocked by, deleted, or otherwise can no longer
-        reach — those aren't "known" relationships any more (LOW-1 from
-        47-REVIEWS.md, opencode 2026-04-25).
-
-        Bounded to hundreds of rows in practice — no precomputed table, no
-        new column on entities. Computed per call in Python from one indexed
-        SELECT — O(n) in DM-peer count. Re-runs on every contacts_subscribed
-        invocation; not cached.
-
-        Used by _fetch_channel_detail / _fetch_supergroup_detail /
-        _fetch_group_detail in Plan 03 to compute contacts_subscribed.
-        """
-        rows = cast(
-            list[tuple[int]],
-            self._conn.execute(
-                "SELECT dialog_id FROM synced_dialogs WHERE dialog_id > 0 AND status != 'access_lost'"
-            ).fetchall(),
-        )
-        return {row[0] for row in rows}
 
     # ------------------------------------------------------------------
     # Connection handler
@@ -1854,7 +1855,7 @@ class DaemonAPIServer:
                 resolve_dialog_id=self._resolve_dialog_id,
                 self_id=self.self_id,
                 logger=cast(AccountTraceLoggerLike, logger),
-                rid=_rid,
+                rid=request_log_suffix,
                 offer_profile_refresh=lambda: offer_durable_demand(
                     self._require_demand_sink(), DemandKind.ENTITY_PROFILE_REFRESH
                 ),
@@ -1901,7 +1902,7 @@ class DaemonAPIServer:
             direction=direction,
             direction_enum=direction_enum,
             logger=cast(_LoggerLike, logger),
-            request_id=_rid,
+            request_id=request_log_suffix,
         )
 
     async def _resolve_unread_position(
@@ -2522,42 +2523,10 @@ class DaemonAPIServer:
     # ------------------------------------------------------------------
 
     def _get_entity_info_service(self) -> DaemonEntityInfoService:
-        if self._entity_info_service is None:
-            self._entity_info_service = DaemonEntityInfoService(
-                EntityInfoDeps(
-                    conn=self._conn,
-                    writer=self._writer,
-                    client=cast(DaemonClientLike, self._client),
-                    dm_peer_ids=self._dm_peer_ids,
-                    self_id=self.self_id,
-                    self_profile=self.self_profile,
-                    get_peer_id=telethon_utils.get_peer_id,
-                    rid=_rid,
-                    logger=cast(logging.Logger, logger),
-                    now_provider=lambda: time.time(),
-                    detail_ttl_seconds=self._policy.entity_detail_ttl_seconds,
-                    group_profile_port=self._group_profile_port,
-                    user_profile_port=self._user_profile_port,
-                    channel_profile_port=self._channel_profile_port,
-                    channel_reference_provider=cast(ChannelReferenceProvider, self._channel_profile_port),
-                    user_avatar_history_port=self._user_avatar_history_port,
-                    chat_avatar_history_port=self._chat_avatar_history_port,
-                    get_dialog_placement=lambda entity_id: dialog_placement(
-                        self._conn, entity_id, account_id=self._verified_folder_account()
-                    ),
-                    refresh_limits=self._policy.entity_profile,
-                    enable_full_user_pair=self._policy.full_user_pair_enabled,
-                    full_user_auth_scope=lambda: self._auth_scope,
-                    profile_observer=self._profile_observer,
-                )
-            )
-            if self._demand_sink is not None:
-                self._entity_info_service.bind_demand_sink(self._demand_sink)
-        return self._entity_info_service
+        return self._profile_owner.get()
 
     def _verified_folder_account(self) -> int | None:
-        scope = self._auth_scope
-        return scope.account_id if scope is not None and self.self_id == scope.account_id else None
+        return self._identity.verified_account()
 
     async def _get_entity_info(self, req: dict[str, object]) -> dict:
         """Type-tagged entity inspector covering 5 Telegram entity kinds."""
@@ -2571,7 +2540,7 @@ class DaemonAPIServer:
         logger.info(
             "entity_info_dispatch_timing service_s=%.3f%s",
             fetched_at - started_at,
-            _rid(),
+            request_log_suffix(),
         )
         return result
 
@@ -2591,8 +2560,8 @@ class DaemonAPIServer:
         self._closing_clients = True
         if self._status_read_task is not None:
             await asyncio.gather(self._status_read_task, return_exceptions=True)
-        if self._entity_info_service is not None:
-            await self._entity_info_service.shutdown()
+        if self._owns_profile_service:
+            await self._profile_owner.shutdown()
 
     # ------------------------------------------------------------------
     # list_unread_messages

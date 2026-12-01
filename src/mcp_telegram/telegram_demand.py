@@ -225,6 +225,16 @@ class RpcAttemptBudget:
         """Return whether another actual RPC attempt would exceed the slice."""
         return self.attempts >= self.limit
 
+    @contextmanager
+    def single_attempt_phase(self) -> Iterator[None]:
+        """Limit this phase without replacing or replenishing the shared budget."""
+        original = self.limit
+        self.limit = min(original, self.attempts + 1)
+        try:
+            yield
+        finally:
+            self.limit = original
+
     def debit(self) -> None:
         """Charge one actual RPC attempt, failing before the bound is exceeded."""
         if self.exhausted:

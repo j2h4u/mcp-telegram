@@ -37,7 +37,7 @@ from .account_trace_sqlite import (
 from .activity_peer_resolve import resolve_linked_chat_id
 from .activity_peer_sweep import enroll_activity_dialog
 from .budget import MESSAGE_RESPONSE_MAX_BYTES
-from .daemon_message import fetch_text_links
+from .daemon_message import fetch_text_links_by_message
 from .dialog_directory_coverage import DialogDirectoryCoverage, read_dialog_directory_coverage
 from .dialog_identity import read_dialog_identities
 from .dialog_identity_contracts import DialogIdentity
@@ -1101,14 +1101,8 @@ def _project_trace_content_rows(
     rows: Sequence[Mapping[str, object] | sqlite3.Row],
 ) -> list[Mapping[str, object]]:
     """Render persisted hidden links while retaining trace-specific row fields."""
-    ids_by_dialog: dict[int, list[int]] = {}
-    for row in rows:
-        dialog_id = _row_int(row, "dialog_id")
-        ids_by_dialog.setdefault(dialog_id, []).append(_row_int(row, "message_id"))
-    links_by_message: dict[tuple[int, int], list[tuple[int, int, str]]] = {}
-    for dialog_id, message_ids in ids_by_dialog.items():
-        for message_id, links in fetch_text_links(conn, dialog_id, message_ids).items():
-            links_by_message[(dialog_id, message_id)] = links
+    keys = [(_row_int(row, "dialog_id"), _row_int(row, "message_id")) for row in rows]
+    links_by_message = fetch_text_links_by_message(conn, keys)
 
     projected: list[Mapping[str, object]] = []
     for row in rows:

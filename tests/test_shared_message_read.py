@@ -13,7 +13,11 @@ import pytest
 from telethon.tl import types
 from telethon.tl.types import Message, MessageActionChatAddUser, MessageEntityBold, MessageService, PeerChat
 
-from mcp_telegram.daemon_message import project_read_message_content
+from mcp_telegram.daemon_message import (
+    fetch_reaction_counts_by_message,
+    fetch_text_links_by_message,
+    project_read_message_content,
+)
 from mcp_telegram.formatter import _format_message_body
 from mcp_telegram.fts import stem_text
 from mcp_telegram.messages.sqlite_bundle import insert_messages_with_fts
@@ -181,3 +185,27 @@ def test_native_rich_table_survives_storage_and_message_schema(tmp_path: Path) -
             ).fetchall(),
         )
         assert [hit["message_id"] for hit in hits] == [1]
+
+
+def test_batched_message_facts_use_composite_keys_and_deduplicate() -> None:
+    with closing(sqlite3.connect(":memory:")) as conn:
+        conn.executescript("""
+            CREATE TABLE message_entities(dialog_id, message_id, offset, length, type, value);
+            CREATE TABLE message_reactions(dialog_id, message_id, emoji, count);
+            INSERT INTO message_entities VALUES (1, 7, 0, 4, 'text_url', 'https://one');
+            INSERT INTO message_entities VALUES (2, 7, 1, 3, 'text_url', 'https://two');
+            INSERT INTO message_reactions VALUES (1, 7, '👍', 2);
+            INSERT INTO message_reactions VALUES (2, 7, '❤️', 3);
+        """)
+        keys = [(1, 7), (2, 7), (1, 7), *[(3, i) for i in range(1997)]]
+        queries: list[str] = []
+        conn.set_trace_callback(queries.append)
+        assert fetch_text_links_by_message(conn, keys) == {
+            (1, 7): [(0, 4, "https://one")],
+            (2, 7): [(1, 3, "https://two")],
+        }
+        assert fetch_reaction_counts_by_message(conn, keys) == {(1, 7): [("👍", 2)], (2, 7): [("❤️", 3)]}
+        assert len(queries) == 2
+        assert fetch_text_links_by_message(conn, []) == {}
+        assert fetch_reaction_counts_by_message(conn, []) == {}
+        assert len(queries) == 2

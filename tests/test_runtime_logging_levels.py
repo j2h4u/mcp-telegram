@@ -64,8 +64,6 @@ def test_compact_runtime_success_records_and_important_paths_have_expected_level
     assert event_levels["event_edit_new"] == ["info"]
     assert event_levels["event_outbox_read_no_row"] == ["warning"]
 
-    assert _literal_log_levels(ROOT / "src/mcp_telegram/dialog_sync.py")["recon_topics_complete"] == ["debug"]
-
     daemon_levels = _literal_log_levels(ROOT / "src/mcp_telegram/daemon.py")
     assert sorted(daemon_levels["initialize_read_positions"]) == ["debug", "info"]
     daemon_path = ROOT / "src/mcp_telegram/daemon.py"

@@ -457,7 +457,6 @@ HistoryReadCapabilityResult = (
 SearchCapabilityResult = SearchExecution | DialogTargetFailure | NavigationFailure
 TopicLoader = Callable[..., Awaitable[TopicCatalog]]
 TopicFetcher = Callable[..., Awaitable[list[ReadMessage]]]
-TopicRefresher = Callable[..., Awaitable[TopicMetadata | None]]
 
 
 # ---------------------------------------------------------------------------

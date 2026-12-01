@@ -45,6 +45,7 @@ ALLOWED_IMPORTER_PATHS: Mapping[str, frozenset[str]] = {
             "daemon_activity_stats.py",
             "daemon_api.py",
             "daemon_entity_info.py",
+            "profile_service_owner.py",  # Local profile relationship lookup.
             "daemon_message.py",
             "reading/service.py",
             "reading/sqlite_projection.py",
@@ -67,6 +68,7 @@ ALLOWED_IMPORTER_PATHS: Mapping[str, frozenset[str]] = {
             "fact_hydration.py",
             "feedback_db.py",
             "sqlite_schema.py",
+            "contact_write_availability.py",  # Shared native contact receipt availability.
             "contact_notes/commands.py",  # Account-fenced note command and receipt coordination.
             "contact_notes/domain.py",  # Writer-only authority for note physical attempts.
             "contact_notes/receipts.py",  # Durable note attempt and verification receipts.
@@ -130,9 +132,7 @@ ALLOWED_IMPORTER_PATHS: Mapping[str, frozenset[str]] = {
             "telegram.py",  # Stopped-service factory binds the shared SQLite safety store.
             "topics/catalog.py",  # Durable topic catalog receipts and page progress in sync.db.
             "topics/demand.py",  # Read projection bound to the shared writer for topic acquisition.
-            "topics/refresh.py",  # Writer transactions reserve and atomically publish topic/message facts.
             "topics/sqlite_repository.py",
-            "topics/ports.py",  # Transaction-local projection binding to the shared SQLite owner.
             "unread_state.py",
             "entity_profile/repository.py",
             "entity_profile/reader.py",  # SELECT-only account-fenced profile projection.

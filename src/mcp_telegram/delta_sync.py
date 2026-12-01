@@ -40,6 +40,7 @@ from .image_authorization import ScopeToken
 from .message_contracts import ExtractedMessage
 from .message_deletion_evidence import DmScanReceipt
 from .message_history.contracts import (
+    MESSAGE_HISTORY_PAGE_SIZE,
     HistoryAccessObservation,
     HistoryAccessProbeResult,
     MessageHistoryAccessLostError,
@@ -166,7 +167,6 @@ class AccessProbePolicy:
 # Automatic forward-delta fallback cadence, measured from the durable
 # last_delta_checked_at (or last_synced_at when no delta checkpoint exists).
 DELTA_AUTOMATIC_REFRESH_INTERVAL_S: int = 2 * 60 * 60
-_DELTA_SLICE_MESSAGE_LIMIT = 100
 _DM_GAP_SCAN_RPC_CHUNK = 100
 _DM_GAP_SCAN_PERIOD_S = 7 * 24 * 60 * 60
 _DM_GAP_SCAN_STATE_KEY = DM_DELETION_RECONCILIATION_STATE_KEY
@@ -685,7 +685,7 @@ class DeltaSyncWorker:
         membership_observer: Callable[[MembershipSignalCounts], None] | None = None,
         recovery: _DurableAccessRecovery | None = None,
     ) -> int:
-        continuation_required = not outcome.completed or len(outcome.rows) == _DELTA_SLICE_MESSAGE_LIMIT
+        continuation_required = not outcome.completed or len(outcome.rows) == MESSAGE_HISTORY_PAGE_SIZE
         now = int(time.time())
         staged: list[MembershipSignalCounts] = []
         unique_message_ids, existing_ids, committed_new_count, committed_revision = await self._writer.run(

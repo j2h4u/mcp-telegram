@@ -32,6 +32,7 @@ from ..dialog_identity_contracts import IDENTITY_OMITTED, DialogIdentityObservat
 from ..entity_store import (
     EntitySnapshot,
     PartialEntityIdentity,
+    advance_identity_revision,
     apply_partial_entity_identity,
     ensure_entity_stub,
     upsert_entity_snapshots,
@@ -456,9 +457,8 @@ class EntityProfileRepository:
                 observation.observed_at,
                 observation.owner_account_id,
             )
-            if self._detail_has("profile_revision"):
-                columns += ",profile_revision"
-                values += (self._profile_revision(entity_id),)
+            columns += ",profile_revision"
+            values += (self._profile_revision(entity_id),)
             self._conn.execute(
                 f"INSERT INTO entity_details({columns}) VALUES ({','.join(['?'] * len(values))}) "
                 "ON CONFLICT(entity_id) DO UPDATE SET detail_json=excluded.detail_json,"
@@ -1374,30 +1374,28 @@ class EntityProfileRepository:
                     ],
                 )
                 detail_revision = cursor.profile_revision
-                if self._detail_has("profile_revision"):
-                    detail_exists = self._conn.execute(
-                        "SELECT 1 FROM entity_details WHERE entity_id=?", (entity_id,)
-                    ).fetchone()
-                    if detail_exists is not None:
-                        self._conn.execute(
-                            "UPDATE entity_details SET profile_revision=profile_revision+1 WHERE entity_id=?",
-                            (entity_id,),
-                        )
-                        detail_revision = self._profile_revision(entity_id)
-                    else:
-                        # The core RPC establishes canonical identity while the
-                        # next section owns the first detail insert.  Advance the
-                        # refresh fence through the cursor CAS below.
-                        detail_revision = cursor.profile_revision + 1
+                detail_exists = self._conn.execute(
+                    "SELECT 1 FROM entity_details WHERE entity_id=?", (entity_id,)
+                ).fetchone()
+                if detail_exists is not None:
+                    self._conn.execute(
+                        "UPDATE entity_details SET profile_revision=profile_revision+1 WHERE entity_id=?",
+                        (entity_id,),
+                    )
+                    detail_revision = self._profile_revision(entity_id)
+                else:
+                    # The core RPC establishes canonical identity while the
+                    # next section owns the first detail insert.  Advance the
+                    # refresh fence through the cursor CAS below.
+                    detail_revision = cursor.profile_revision + 1
                 self._publish_dialog_identity(dialog_identity_observation, dialog_identity_baseline_revision)
                 predicate, parameters = self._cursor_predicate(cursor)
                 assignments = (
                     "status='pending', retry_at=NULL, reason='refresh_in_progress', updated_at=?, acquisition_cursor=?"
                 )
                 values: tuple[object, ...] = (now, next_acquisition_cursor)
-                if self._refresh_has("profile_revision"):
-                    assignments += ", profile_revision=?"
-                    values += (detail_revision,)
+                assignments += ", profile_revision=?"
+                values += (detail_revision,)
                 changed = self._conn.execute(
                     "UPDATE entity_profile_refresh_state SET " + assignments + " WHERE " + predicate,
                     (*values, *parameters),
@@ -1658,49 +1656,18 @@ class EntityProfileRepository:
         )
 
     def _profile_revision(self, entity_id: int) -> int:
-        if self._detail_has("profile_revision"):
-            row = self._conn.execute(
-                "SELECT profile_revision FROM entity_details WHERE entity_id=?", (entity_id,)
-            ).fetchone()
-            if row is not None and row[0] is not None:
-                return int(row[0])
-        if self._refresh_has("profile_revision"):
-            row = self._conn.execute(
-                "SELECT profile_revision FROM entity_profile_refresh_state WHERE entity_id=?", (entity_id,)
-            ).fetchone()
-            if row is not None and row[0] is not None:
-                return int(row[0])
-        return 0
+        row = self._conn.execute(
+            "SELECT profile_revision FROM entity_details WHERE entity_id=?", (entity_id,)
+        ).fetchone()
+        if row is not None and row[0] is not None:
+            return int(row[0])
+        row = self._conn.execute(
+            "SELECT profile_revision FROM entity_profile_refresh_state WHERE entity_id=?", (entity_id,)
+        ).fetchone()
+        return int(row[0]) if row is not None and row[0] is not None else 0
 
     def _bump_identity_fence(self, entity_id: int) -> int | None:
-        require_write_transaction(self._conn)
-        if self._detail_has("profile_revision"):
-            changed = self._conn.execute(
-                "UPDATE entity_details SET profile_revision=profile_revision+1 WHERE entity_id=?",
-                (entity_id,),
-            ).rowcount
-            if changed == 1:
-                revision = self._profile_revision(entity_id)
-                self._carry_active_refresh_revision(entity_id, revision)
-                return revision
-        if self._refresh_has("profile_revision"):
-            changed = self._conn.execute(
-                "UPDATE entity_profile_refresh_state SET profile_revision=profile_revision+1 "
-                "WHERE entity_id=? AND status IN ('pending', 'failed')",
-                (entity_id,),
-            ).rowcount
-            if changed == 1:
-                return self._profile_revision(entity_id)
-        return None
-
-    def _carry_active_refresh_revision(self, entity_id: int, revision: int) -> None:
-        require_write_transaction(self._conn)
-        if self._refresh_has("profile_revision"):
-            self._conn.execute(
-                "UPDATE entity_profile_refresh_state SET profile_revision=? "
-                "WHERE entity_id=? AND status IN ('pending', 'failed')",
-                (revision, entity_id),
-            )
+        return advance_identity_revision(self._conn, entity_id)
 
     def _pair_is_eligible(self, entity_id: int, *, now: int) -> bool:
         detail, observed_at, _owner, _scope = self._read_primary_detail(entity_id)
@@ -1960,8 +1927,6 @@ class EntityProfileRepository:
         with write_savepoint(self._conn):
             if not self._cursor_matches(cursor):
                 return False
-            if not self._detail_has("profile_revision") or not self._refresh_has("profile_revision"):
-                return True
             row = self._read_detail_fence(cursor.entity_id)
             if row is None or row[0] == cursor.profile_revision:
                 return self._prepare_self_follow_up(cursor, owner_account_id)
@@ -2376,11 +2341,7 @@ class EntityProfileRepository:
             now=now,
             evidence=commit.evidence,
         )
-        detail_revision = (
-            cursor.profile_revision + 1
-            if self._refresh_has("profile_revision") and self._detail_has("profile_revision")
-            else None
-        )
+        detail_revision = cursor.profile_revision + 1
         changed = self._advance_after_section_write(cursor, now=now, detail_revision=detail_revision)
         if changed != 1:
             raise sqlite3.OperationalError("entity profile cursor advance was rejected")
@@ -2829,14 +2790,7 @@ class EntityProfileRepository:
             ownership_observed=ownership_observed,
         )
         encoded = _EncodedDetail(entity_id, encoded_detail, metadata_columns, metadata_values)
-        if self._detail_has("profile_revision"):
-            changed = self._write_fenced_detail(
-                encoded,
-                now=now,
-                expected_revision=expected_revision,
-            )
-        else:
-            changed = self._write_legacy_detail(entity_id, encoded_detail, metadata_columns, metadata_values, now=now)
+        changed = self._write_fenced_detail(encoded, now=now, expected_revision=expected_revision)
         if changed and identity_patch:
             self._update_canonical_identity(entity_id, identity_patch, now=now, canonical=canonical)
         if changed:
@@ -2890,11 +2844,6 @@ class EntityProfileRepository:
         if exists is not None:
             return False
         columns = ("entity_id", "detail_json", "fetched_at", "profile_revision", *metadata_columns)
-        if not self._refresh_has("profile_revision"):
-            return False
-        refresh_columns = self._columns("entity_profile_refresh_state")
-        if "status" not in refresh_columns:
-            return False
         select_values = (entity_id, encoded_detail, now, *metadata_values)
         metadata_select = ", " + ", ".join("?" for _ in metadata_columns) if metadata_columns else ""
         changed = self._conn.execute(
@@ -2906,28 +2855,6 @@ class EntityProfileRepository:
             (*select_values, entity_id, expected_revision, entity_id),
         ).rowcount
         return changed == 1
-
-    def _write_legacy_detail(
-        self,
-        entity_id: int,
-        encoded_detail: str,
-        metadata_columns: tuple[str, ...],
-        metadata_values: tuple[object, ...],
-        *,
-        now: int,
-    ) -> bool:
-        require_write_transaction(self._conn)
-        columns = ("entity_id", "detail_json", "fetched_at", *metadata_columns)
-        values = (entity_id, encoded_detail, now, *metadata_values)
-        updates = "detail_json=excluded.detail_json, fetched_at=excluded.fetched_at"
-        if metadata_columns:
-            updates += ", " + ", ".join(f"{column}=excluded.{column}" for column in metadata_columns)
-        self._conn.execute(
-            f"INSERT INTO entity_details({', '.join(columns)}) VALUES ({', '.join('?' for _ in columns)}) "
-            "ON CONFLICT(entity_id) DO UPDATE SET " + updates,
-            values,
-        )
-        return True
 
     def _write_section(  # noqa: PLR0913
         self,
@@ -3044,12 +2971,10 @@ class EntityProfileRepository:
                 return False
             self._finish_observed_commit(entity_id, accepted, reset_owner, observation)
             merged = self._store_semantic_commit(commit, history_base, history_evidence)
-            if self._refresh_has("profile_revision") and self._detail_has("profile_revision"):
-                self._conn.execute(
-                    "UPDATE entity_profile_refresh_state SET profile_revision=? "
-                    "WHERE entity_id=? AND profile_revision=?",
-                    (expected_revision + 1, entity_id, expected_revision),
-                )
+            self._conn.execute(
+                "UPDATE entity_profile_refresh_state SET profile_revision=? WHERE entity_id=? AND profile_revision=?",
+                (expected_revision + 1, entity_id, expected_revision),
+            )
             return merged is not None and "full_user.note" in merged.accepted_paths
 
     def commit_full_user_pair(
@@ -3199,9 +3124,8 @@ class EntityProfileRepository:
             "next_section=?, acquisition_cursor=0"
         )
         values: tuple[object, ...] = (now, PROFILE_SECTIONS[2 if contact_overlap_pending else 3])
-        if self._refresh_has("profile_revision") and self._detail_has("profile_revision"):
-            assignments += ", profile_revision=?"
-            values += (cursor.profile_revision + 1,)
+        assignments += ", profile_revision=?"
+        values += (cursor.profile_revision + 1,)
         return (
             self._conn.execute(
                 "UPDATE entity_profile_refresh_state SET " + assignments + " WHERE " + predicate,
@@ -3335,7 +3259,7 @@ class EntityProfileRepository:
     def _advance_full_pair_cursor(self, cursor: EntityRefreshCursor, *, now: int) -> bool:
         require_write_transaction(self._conn)
         if cursor.entity_id == bound_profile_account(self._conn):
-            revision = cursor.profile_revision + 1 if self._refresh_has("profile_revision") else None
+            revision = cursor.profile_revision + 1
             return self._finish_section_generation(cursor, now=now, detail_revision=revision) == 1
         predicate, parameters = self._cursor_predicate(cursor)
         assignments = (
@@ -3343,9 +3267,8 @@ class EntityProfileRepository:
             "next_section=?, acquisition_cursor=0"
         )
         values: tuple[object, ...] = (now, PROFILE_SECTIONS[1])
-        if self._refresh_has("profile_revision") and self._detail_has("profile_revision"):
-            assignments += ", profile_revision=?"
-            values += (cursor.profile_revision + 1,)
+        assignments += ", profile_revision=?"
+        values += (cursor.profile_revision + 1,)
         changed = self._conn.execute(
             "UPDATE entity_profile_refresh_state SET " + assignments + " WHERE " + predicate,
             (*values, *parameters),
@@ -3381,11 +3304,8 @@ class EntityProfileRepository:
                 return True
             # A completed state is retained by v61 so the next demand can
             # start a fresh, never-reused generation immediately.
-            revision_assignment = ""
-            revision_value: tuple[object, ...] = ()
-            if self._refresh_has("profile_revision") and self._detail_has("profile_revision"):
-                revision_assignment = ", profile_revision=?"
-                revision_value = (self._profile_revision(entity_id),)
+            revision_assignment = ", profile_revision=?"
+            revision_value = (self._profile_revision(entity_id),)
             changed = self._conn.execute(
                 "UPDATE entity_profile_refresh_state SET status='pending', retry_at=NULL, "
                 "reason='refresh_follow_up', updated_at=?, follow_up_required=0, "
@@ -3423,11 +3343,7 @@ class EntityProfileRepository:
         predicate, parameters = self._cursor_predicate(cursor)
         revision_assignment = ""
         revision_value: tuple[object, ...] = ()
-        if (
-            profile_revision is not None
-            and self._refresh_has("profile_revision")
-            and self._detail_has("profile_revision")
-        ):
+        if profile_revision is not None:
             revision_assignment = ", profile_revision=?"
             revision_value = (profile_revision,)
         changed = self._conn.execute(
@@ -3506,10 +3422,6 @@ class EntityProfileRepository:
         else:
             assignments = "status='pending', retry_at=NULL, reason='refresh_queued', updated_at=?, next_section=?, acquisition_cursor=0"
             values = (now, next_section)
-        if self._refresh_has("profile_revision") and next_section is not None:
-            # No canonical write happened while reusing same-generation
-            # evidence, so the revision fence remains unchanged.
-            pass
         return (
             self._conn.execute(
                 "UPDATE entity_profile_refresh_state SET " + assignments + " WHERE " + predicate,
@@ -3535,9 +3447,8 @@ class EntityProfileRepository:
         if self._refresh_has("generation"):
             clauses.append("generation=?")
             parameters.append(cursor.generation)
-        if self._refresh_has("profile_revision"):
-            clauses.append("profile_revision=?")
-            parameters.append(cursor.profile_revision)
+        clauses.append("profile_revision=?")
+        parameters.append(cursor.profile_revision)
         if self._refresh_has("page_cursor_json"):
             clauses.append("page_cursor_json IS ?")
             parameters.append(cursor.page_cursor_json)

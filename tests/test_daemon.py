@@ -97,6 +97,7 @@ def _ctx(**overrides: object) -> SimpleNamespace:
         "scheduled_mutation_fence": ScheduledMutationFence(),
         "handler_manager": _HandlerStub(),
         "api_server": _ApiStub(),
+        "profile_owner": SimpleNamespace(shutdown=AsyncMock()),
         "conn": MagicMock(),
         "writer": SimpleNamespace(run=AsyncMock(return_value=0), aclose=AsyncMock()),
         "client": _ClientStub(),
@@ -539,7 +540,10 @@ def test_sync_main_has_one_coordinator_task_and_no_retired_launcher() -> None:
         assert retired not in source
 
 
-def test_ensure_demand_runtime_wires_all_demand_sinks_once(monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: PLR0914
+@pytest.mark.parametrize("already_created", [True, False])
+def test_ensure_demand_runtime_wires_all_demand_sinks_once(  # noqa: PLR0914
+    monkeypatch: pytest.MonkeyPatch, already_created: bool
+) -> None:
     from mcp_telegram import daemon
 
     events: list[str] = []
@@ -569,17 +573,36 @@ def test_ensure_demand_runtime_wires_all_demand_sinks_once(monkeypatch: pytest.M
         coordinator=coordinator, scheduled_reconciler=SimpleNamespace(invalidate_continuity=lambda *_: None)
     )
     entity_service = _Bindable("entity")
-    api_server = SimpleNamespace(
-        _get_entity_info_service=lambda: entity_service,
-        bind_demand_sink=lambda sink: events.append(f"api:{sink!r}"),
-        bind_profile_job_inspector=lambda inspector: events.append(f"inspector:{inspector.__self__!r}"),
-    )
+
+    class _ApiServer:
+        def __init__(self) -> None:
+            self.service = entity_service if already_created else None
+            self.sink: object | None = None
+
+        def bind_demand_sink(self, sink: object) -> None:
+            events.append(f"api:{sink!r}")
+            self.sink = sink
+            if self.service is not None:
+                self.service.bind_demand_sink(sink)
+
+        def bind_profile_job_inspector(self, inspector: object) -> None:
+            events.append("inspector:coordinator")
+
+        def _get_entity_info_service(self) -> _Bindable:
+            if self.service is None:
+                self.service = entity_service
+                assert self.sink is not None
+                self.service.bind_demand_sink(self.sink)
+            return self.service
+
+    api_server = _ApiServer()
     handler = _Bindable("handler")
     owner = _Bindable("draft")
     fact_hydration = _Bindable("fact")
     folder_projection = _Bindable("folder")
     ctx = _typed_ctx(
         api_server=api_server,
+        profile_owner=SimpleNamespace(get=api_server._get_entity_info_service),
         handler_manager=handler,
         draft_owner=owner,
         fact_hydration_worker=fact_hydration,
@@ -617,10 +640,11 @@ def test_ensure_demand_runtime_wires_all_demand_sinks_once(monkeypatch: pytest.M
     assert build_calls[0] == (ctx, history, directory, startup)
     assert events == [
         "api:coordinator",
+        *(["entity:coordinator"] if already_created else []),
         "inspector:coordinator",
         "handler:coordinator",
         "draft:coordinator",
-        "entity:coordinator",
+        *([] if already_created else ["entity:coordinator"]),
         "fact:coordinator",
         "folder:coordinator",
     ]
@@ -1939,7 +1963,7 @@ async def test_default_daemon_composes_current_profile_collection_gateway(
                 shutdown_request=shutdown_request,
             )
             assert isinstance(context.user_profile_port, TelethonUserProfileGateway)
-            assert context.api_server._user_profile_port is context.user_profile_port
+            assert context.profile_owner._deps.user_profile_port is context.user_profile_port
             register = cast(MagicMock, client.register_native_write_domain)
             assert len(register.call_args_list) == 3
             assert cast(tuple[object, ...], register.call_args_list[0].args)[0] == "folder"

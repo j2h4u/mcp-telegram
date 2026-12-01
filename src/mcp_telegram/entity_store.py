@@ -151,7 +151,7 @@ def apply_partial_entity_identity(
         ),
     )
 
-    return _carry_profile_revision(conn, entity_id)
+    return advance_identity_revision(conn, entity_id)
 
 
 def _merge_observed_type(current_type: object, observed_type: str | None) -> str:
@@ -175,29 +175,8 @@ def _optional_int(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
-def _carry_profile_revision(conn: sqlite3.Connection, entity_id: int) -> int | None:
-    if not _has_column(conn, "entity_details", "profile_revision"):
-        return _bump_refresh_if_detail_missing(conn, entity_id)
-    return _bump_existing_detail_revision(conn, entity_id)
-
-
-def _has_column(conn: sqlite3.Connection, table: str, column: str) -> bool:
-    rows = cast(list[tuple[object, ...]], conn.execute(f"PRAGMA table_info({table})").fetchall())
-    return column in {str(row[1]) for row in rows}
-
-
-def _bump_refresh_if_detail_missing(conn: sqlite3.Connection, entity_id: int) -> int | None:
-    try:
-        detail_row = cast(
-            tuple[object, ...] | None,
-            conn.execute("SELECT 1 FROM entity_details WHERE entity_id=?", (entity_id,)).fetchone(),
-        )
-    except sqlite3.OperationalError:
-        return None
-    return None if detail_row is not None else _bump_refresh_revision(conn, entity_id)
-
-
-def _bump_existing_detail_revision(conn: sqlite3.Connection, entity_id: int) -> int | None:
+def advance_identity_revision(conn: sqlite3.Connection, entity_id: int) -> int | None:
+    """Advance identity fencing and carry it to active profile work."""
     require_write_transaction(conn)
     changed = conn.execute(
         "UPDATE entity_details SET profile_revision=profile_revision+1 WHERE entity_id=?", (entity_id,)
@@ -213,22 +192,16 @@ def _bump_existing_detail_revision(conn: sqlite3.Connection, entity_id: int) -> 
     revision = _optional_int(row[0])
     if revision is None:
         return None
-    if _has_column(conn, "entity_profile_refresh_state", "profile_revision"):
-        conn.execute(
-            "UPDATE entity_profile_refresh_state SET profile_revision=? "
-            "WHERE entity_id=? AND status IN ('pending', 'failed')",
-            (revision, entity_id),
-        )
+    conn.execute(
+        "UPDATE entity_profile_refresh_state SET profile_revision=? "
+        "WHERE entity_id=? AND status IN ('pending', 'failed')",
+        (revision, entity_id),
+    )
     return revision
 
 
 def _bump_refresh_revision(conn: sqlite3.Connection, entity_id: int) -> int | None:
     require_write_transaction(conn)
-    refresh_rows = cast(
-        list[tuple[object, ...]], conn.execute("PRAGMA table_info(entity_profile_refresh_state)").fetchall()
-    )
-    if "profile_revision" not in {str(item[1]) for item in refresh_rows}:
-        return None
     changed = conn.execute(
         "UPDATE entity_profile_refresh_state SET profile_revision=profile_revision+1 "
         "WHERE entity_id=? AND status IN ('pending', 'failed')",

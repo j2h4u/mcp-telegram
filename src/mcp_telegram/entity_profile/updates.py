@@ -16,11 +16,9 @@ from .contracts import (
     ProfileFieldState,
 )
 from .full_user_normalization import (
-    _USER_SCALAR_FIELDS,
-    _normalize_names,
-    _normalize_scalar_fields,
-    _normalize_status,
-    _normalize_user_optional,
+    normalize_user_fields,
+    normalize_user_names,
+    normalize_user_status,
 )
 from .semantic_normalization import normalize_collection_item
 
@@ -72,7 +70,7 @@ def _positive_id(value: object) -> bool:
 def _status(value: object) -> tuple[bool, object]:
     if value is None or isinstance(value, types.UserStatusEmpty):
         return True, None
-    normalized = _normalize_status(value)
+    normalized = normalize_user_status(value)
     return normalized is not None, normalized
 
 
@@ -105,15 +103,8 @@ def _aliases(primary: object, usernames: object) -> dict[str, object]:
 
 
 def _user_profile_fields(user: types.User) -> dict[str, object]:
-    fields, _ = _normalize_scalar_fields(user, _USER_SCALAR_FIELDS)
-    names, _ = _normalize_names(user)
-    optional, _ = _normalize_user_optional(user)
-    fields.update(names)
-    fields.update(optional)
+    fields, _ = normalize_user_fields(user, default_unset_flags=not user.min)
     fields.update(_aliases(user.username, user.usernames))
-    for name, kind in _USER_SCALAR_FIELDS:
-        if kind == "bool" and getattr(user, name, None) is None and not user.min:
-            fields[name] = False
     for name, raw, normalize in (
         ("status", user.status, _status),
         ("emoji_status_id", user.emoji_status, _emoji),
@@ -208,7 +199,7 @@ def project_profile_update(update: object) -> ProfilePush | None:
         return None
     fields: dict[str, object] = {}
     if isinstance(update, types.UpdateUserName):
-        fields, _ = _normalize_names(update)
+        fields, _ = normalize_user_names(update)
         fields.update(_aliases(USERNAME_UNOBSERVED, update.usernames))
     elif isinstance(update, types.UpdateUserPhone):
         fields = _phone_fields(update)

@@ -29,11 +29,10 @@ from mcp_telegram.scheduled_messages import (
 from mcp_telegram.sqlite_writer import SQLiteWriter
 from mcp_telegram.sync_db import ensure_sync_schema
 from mcp_telegram.sync_transactions import write_transaction
-from mcp_telegram.telegram_demand import demand_context
+from mcp_telegram.telegram_demand import RpcAttemptBudget, demand_context
 from mcp_telegram.telegram_rpc_consumers import DemandKind
-from mcp_telegram.topics.contracts import TopicBatch, TopicFact
-from mcp_telegram.topics.refresh import TopicRefresher
-from mcp_telegram.topics.sqlite_repository import SQLiteTopicSnapshotRepository
+from mcp_telegram.topics.contracts import TopicCursor, TopicFact, TopicPage
+from mcp_telegram.topics.demand import TopicSnapshotDemandAdapter
 from tests.demand_adapter_helpers import run_ready_slice
 from tests.test_scheduled_messages import _message, _ScheduledSnapshotClient
 from tests.topic_test_helpers import topic_scope
@@ -61,9 +60,12 @@ async def test_topic_snapshot_uses_writer(storage: tuple[sqlite3.Connection, SQL
     reader, writer = storage
 
     class Gateway:
-        async def fetch_topics(self, entity: object) -> TopicBatch:
-            del entity
-            return TopicBatch((TopicFact(topic_id=7, title="Topic"),), ())
+        async def fetch_entity(self, dialog_id: int) -> object:
+            assert dialog_id == 42
+            return SimpleNamespace(forum=True)
+
+        async def fetch_page(self, entity: object, cursor: TopicCursor) -> TopicPage:
+            return TopicPage((TopicFact(topic_id=7, title="Topic"),), 1, True, None)
 
     def seed(conn: sqlite3.Connection) -> None:
         with write_transaction(conn):
@@ -73,14 +75,17 @@ async def test_topic_snapshot_uses_writer(storage: tuple[sqlite3.Connection, SQL
 
     await writer.run(seed)
     scope = topic_scope()
-    refresher = TopicRefresher(
+    refresher = TopicSnapshotDemandAdapter(
         Gateway(),
-        SQLiteTopicSnapshotRepository(reader),
+        reader,
         writer=writer,
+        account_id=1,
         capture_scope=scope.capture,
         claim_scope=scope.claim,
     )
-    assert await refresher.refresh(42, SimpleNamespace(forum=True)) == 1
+    status = refresher.status(1000)
+    assert status is not None and status.selected is not None
+    await refresher.run_slice(RpcAttemptBudget(limit=4, selected=status.selected))
     assert reader.execute("SELECT title FROM topic_metadata WHERE dialog_id=42").fetchone()[0] == "Topic"
 
 

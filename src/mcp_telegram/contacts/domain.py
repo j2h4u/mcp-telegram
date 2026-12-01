@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from telethon.tl import functions, types
 
 from ..auth_scope import TelegramAuthScope
-from ..contact_notes.domain import _drain
 from ..entity_profile.contracts import UserReference
 from ..image_authorization import ScopeToken
 from ..native_write_fence import (
@@ -18,6 +17,7 @@ from ..native_write_fence import (
     NativeWireOutcome,
     NativeWriteDomainOwner,
     NativeWriteReceiptBinding,
+    settle_native_write,
 )
 from ..sqlite_writer import SQLiteWriter
 from . import receipts
@@ -118,18 +118,20 @@ class ContactWriteAuthority:
         )
 
     async def bind_attempt(self, binding: NativeWriteReceiptBinding, attempt: str) -> None:
-        await _drain(self._writer.run(lambda db: receipts.bind_attempt(db, binding, attempt)))
+        await settle_native_write(self._writer.run(lambda db: receipts.bind_attempt(db, binding, attempt)))
 
     async def record_wire_outcome(
         self, binding: NativeWriteReceiptBinding, attempt: str, outcome: NativeWireOutcome
     ) -> None:
-        await _drain(self._writer.run(lambda db: receipts.record_wire_outcome(db, binding, attempt, outcome)))
+        await settle_native_write(
+            self._writer.run(lambda db: receipts.record_wire_outcome(db, binding, attempt, outcome))
+        )
 
     async def validate_binding(self, binding: NativeWriteReceiptBinding, attempt: str) -> bool:
-        return await _drain(self._writer.run(lambda db: receipts.validate_binding(db, binding, attempt)))
+        return await settle_native_write(self._writer.run(lambda db: receipts.validate_binding(db, binding, attempt)))
 
     async def recover_binding(self, binding: NativeWriteReceiptBinding, attempt: str) -> bool:
-        return await _drain(self._writer.run(lambda db: receipts.recover_binding(db, binding, attempt)))
+        return await settle_native_write(self._writer.run(lambda db: receipts.recover_binding(db, binding, attempt)))
 
     async def preclaim(self, binding: NativeWriteReceiptBinding) -> Callable[[], bool]:
         permit = self._permits.get(binding)
@@ -147,7 +149,7 @@ class ContactWriteAuthority:
                 and watch.intake_current()
             )
 
-        if not await _drain(self._writer.run(inspect)):
+        if not await settle_native_write(self._writer.run(inspect)):
             raise ContactWriteRejected("contact_state_changed")
         return lambda: (
             self._permits.get(binding) == permit

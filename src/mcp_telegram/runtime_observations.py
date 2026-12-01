@@ -165,12 +165,30 @@ def record_runtime_observation(  # noqa: PLR0913
     observed_at_ms: int | None = None,
 ) -> int:
     """Append one allowlisted observation without committing the caller's transaction."""
-    if kind not in ALLOWED_KINDS:
-        raise ValueError(f"unsupported runtime event kind: {kind}")
-    if kind == "mcp.call" and tool_name is not None:
-        default_capability, default_contract = tool_telemetry_identity(tool_name)
-        tool_capability = default_capability if tool_capability is None else tool_capability
-        contract_version = default_contract if contract_version is None else contract_version
+    return _insert_observation(
+        conn,
+        _prepare_observation(
+            kind=kind,
+            dialog_id=dialog_id,
+            operation_id=operation_id,
+            outcome=outcome,
+            reason_code=reason_code,
+            duration_ms=duration_ms,
+            tool_name=tool_name,
+            tool_capability=tool_capability,
+            contract_version=contract_version,
+            result_count=result_count,
+            has_cursor=has_cursor,
+            page_depth=page_depth,
+            has_filter=has_filter,
+            error_type=error_type,
+            payload=payload,
+            observed_at_ms=observed_at_ms,
+        ),
+    )
+
+
+def _insert_observation(conn: sqlite3.Connection, job: _ObservationJob) -> int:
     cursor = conn.execute(
         """INSERT INTO runtime_observations(
                observed_at_ms, kind, runtime_instance_id, operation_id, outcome,
@@ -178,23 +196,23 @@ def record_runtime_observation(  # noqa: PLR0913
                has_cursor, page_depth, has_filter, error_type, payload_json
            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
-            int(time.time() * 1000) if observed_at_ms is None else observed_at_ms,
-            kind,
+            job.observed_at_ms,
+            job.kind,
             RUNTIME_INSTANCE_ID,
-            operation_id,
-            outcome,
-            reason_code,
-            dialog_id,
-            duration_ms,
-            tool_name,
-            tool_capability,
-            contract_version,
-            result_count,
-            None if has_cursor is None else int(has_cursor),
-            page_depth,
-            None if has_filter is None else int(has_filter),
-            error_type,
-            encode_payload(payload),
+            job.operation_id,
+            job.outcome,
+            job.reason_code,
+            job.dialog_id,
+            job.duration_ms,
+            job.tool_name,
+            job.tool_capability,
+            job.contract_version,
+            job.result_count,
+            None if job.has_cursor is None else int(job.has_cursor),
+            job.page_depth,
+            None if job.has_filter is None else int(job.has_filter),
+            job.error_type,
+            job.payload_json,
         ),
     )
     if cursor.lastrowid is None:
@@ -222,6 +240,53 @@ class _ObservationJob:
     has_filter: bool | None
     error_type: str | None
     payload_json: str
+
+
+def _prepare_observation(  # noqa: PLR0913
+    *,
+    kind: str,
+    dialog_id: int | None = None,
+    operation_id: str | None = None,
+    outcome: str | None = None,
+    reason_code: str | None = None,
+    duration_ms: float | None = None,
+    tool_name: str | None = None,
+    tool_capability: str | None = None,
+    contract_version: int | None = None,
+    result_count: int | None = None,
+    has_cursor: bool | None = None,
+    page_depth: int | None = None,
+    has_filter: bool | None = None,
+    error_type: str | None = None,
+    payload: Mapping[str, object] | None = None,
+    observed_at_ms: int | None = None,
+) -> _ObservationJob:
+    if kind not in ALLOWED_KINDS:
+        raise ValueError(f"unsupported runtime event kind: {kind}")
+    tool_capability, contract_version = _normalize_tool_identity(
+        kind,
+        tool_name,
+        tool_capability,
+        contract_version,
+    )
+    return _ObservationJob(
+        observed_at_ms=int(time.time() * 1000) if observed_at_ms is None else observed_at_ms,
+        kind=kind,
+        dialog_id=dialog_id,
+        operation_id=operation_id,
+        outcome=outcome,
+        reason_code=reason_code,
+        duration_ms=duration_ms,
+        tool_name=tool_name,
+        tool_capability=tool_capability,
+        contract_version=contract_version,
+        result_count=result_count,
+        has_cursor=has_cursor,
+        page_depth=page_depth,
+        has_filter=has_filter,
+        error_type=error_type,
+        payload_json=encode_payload(payload),
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -400,16 +465,7 @@ class RuntimeObservationSink:
         observed_at_ms: int | None = None,
     ) -> bool:
         """Enqueue one observation without waiting; return whether the queue accepted it."""
-        if kind not in ALLOWED_KINDS:
-            raise ValueError(f"unsupported runtime event kind: {kind}")
-        tool_capability, contract_version = _normalize_tool_identity(
-            kind,
-            tool_name,
-            tool_capability,
-            contract_version,
-        )
-        job = _ObservationJob(
-            observed_at_ms=int(time.time() * 1000) if observed_at_ms is None else observed_at_ms,
+        job = _prepare_observation(
             kind=kind,
             dialog_id=dialog_id,
             operation_id=operation_id,
@@ -424,7 +480,8 @@ class RuntimeObservationSink:
             page_depth=page_depth,
             has_filter=has_filter,
             error_type=error_type,
-            payload_json=encode_payload(payload),
+            payload=payload,
+            observed_at_ms=observed_at_ms,
         )
         with self._state_lock:
             if self._closed or not self._accepting:
@@ -690,25 +747,7 @@ class RuntimeObservationSink:
     def _write_batch(conn: sqlite3.Connection, jobs: list[_ObservationJob]) -> None:
         with write_transaction(conn):
             for job in jobs:
-                record_runtime_observation(
-                    conn,
-                    kind=job.kind,
-                    dialog_id=job.dialog_id,
-                    operation_id=job.operation_id,
-                    outcome=job.outcome,
-                    reason_code=job.reason_code,
-                    duration_ms=job.duration_ms,
-                    tool_name=job.tool_name,
-                    tool_capability=job.tool_capability,
-                    contract_version=job.contract_version,
-                    result_count=job.result_count,
-                    has_cursor=job.has_cursor,
-                    page_depth=job.page_depth,
-                    has_filter=job.has_filter,
-                    error_type=job.error_type,
-                    payload=cast(Mapping[str, object], json.loads(job.payload_json)),
-                    observed_at_ms=job.observed_at_ms,
-                )
+                _insert_observation(conn, job)
 
 
 def _recovery_payload(event: RecoveryObservation) -> dict[str, object]:

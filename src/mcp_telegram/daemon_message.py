@@ -38,57 +38,60 @@ def cached_reaction_freshness(message_count: int) -> ReactionFreshness:
     )
 
 
+def fetch_text_links_by_message(
+    conn: sqlite3.Connection, keys: Sequence[tuple[int, int]]
+) -> dict[tuple[int, int], list[tuple[int, int, str]]]:
+    """Return persisted hidden links for a page of message identities."""
+    if not keys:
+        return {}
+    facts = _batch_message_facts(
+        conn,
+        json.dumps(list(set(keys))),
+        "message_entities",
+        "offset, length, value",
+        "AND type='text_url' AND value IS NOT NULL ORDER BY t.message_id, offset",
+        optional=True,
+    )
+    return {
+        key: [(int(cast(int | str, row[0])), int(cast(int | str, row[1])), str(row[2])) for row in rows]
+        for key, rows in facts.items()
+    }
+
+
+def fetch_reaction_counts_by_message(
+    conn: sqlite3.Connection, keys: Sequence[tuple[int, int]]
+) -> dict[tuple[int, int], list[tuple[str, int]]]:
+    """Return persisted reaction counts for a page of message identities."""
+    if not keys:
+        return {}
+    facts = _batch_message_facts(
+        conn, json.dumps(list(set(keys))), "message_reactions", "emoji, count", "ORDER BY count DESC, emoji"
+    )
+    return {key: [(str(row[0]), int(cast(int | str, row[1]))) for row in rows] for key, rows in facts.items()}
+
+
 def fetch_text_links(
-    conn: sqlite3.Connection,
-    dialog_id: int,
-    message_ids: list[int],
+    conn: sqlite3.Connection, dialog_id: int, message_ids: list[int]
 ) -> dict[int, list[tuple[int, int, str]]]:
     """Return persisted Telegram hidden links for one message page."""
-    if not message_ids:
-        return {}
-    placeholders = ",".join("?" * len(message_ids))
-    try:
-        rows = cast(
-            list[tuple[int | str, int | str, int | str, object]],
-            conn.execute(
-                f"SELECT message_id, offset, length, value FROM message_entities "
-                f"WHERE dialog_id = ? AND message_id IN ({placeholders}) "
-                "AND type = 'text_url' AND value IS NOT NULL ORDER BY message_id, offset",
-                [dialog_id, *message_ids],
-            ).fetchall(),
-        )
-    except sqlite3.OperationalError as exc:
-        if "no such table" not in str(exc).lower():
-            raise
-        return {}
-    result: dict[int, list[tuple[int, int, str]]] = {}
-    for message_id, offset, length, value in rows:
-        result.setdefault(int(message_id), []).append((int(offset), int(length), str(value)))
-    return result
+    return {
+        message_id: links
+        for (_, message_id), links in fetch_text_links_by_message(
+            conn, [(dialog_id, message_id) for message_id in message_ids]
+        ).items()
+    }
 
 
 def fetch_reaction_counts(
-    conn: sqlite3.Connection,
-    dialog_id: int,
-    message_ids: list[int],
+    conn: sqlite3.Connection, dialog_id: int, message_ids: list[int]
 ) -> dict[int, list[tuple[str, int]]]:
-    """Return `{message_id: [(emoji, count), ...]}` for the given page."""
-    if not message_ids:
-        return {}
-    placeholders = ",".join("?" * len(message_ids))
-    rows = cast(
-        list[tuple[int | float | str, object, int | float | str]],
-        conn.execute(
-            f"SELECT message_id, emoji, count FROM message_reactions "
-            f"WHERE dialog_id = ? AND message_id IN ({placeholders}) "
-            f"ORDER BY count DESC, emoji",
-            [dialog_id, *message_ids],
-        ).fetchall(),
-    )
-    result: dict[int, list[tuple[str, int]]] = {}
-    for msg_id, emoji, count in rows:
-        result.setdefault(int(msg_id), []).append((str(emoji), int(count)))
-    return result
+    """Return persisted reaction counts for one message page."""
+    return {
+        message_id: counts
+        for (_, message_id), counts in fetch_reaction_counts_by_message(
+            conn, [(dialog_id, message_id) for message_id in message_ids]
+        ).items()
+    }
 
 
 def project_cached_message_facts(
@@ -153,16 +156,10 @@ def project_cached_message_facts_by_dialog(
     """Attach cached facts to a cross-dialog message list while preserving order."""
     if not messages:
         return []
-    keys = json.dumps(list({(message.dialog_id, message.message_id) for message in messages}))
-    reactions = _batch_message_facts(conn, keys, "message_reactions", "emoji, count", "ORDER BY count DESC, emoji")
-    links = _batch_message_facts(
-        conn,
-        keys,
-        "message_entities",
-        "offset, length, value",
-        "AND type='text_url' AND value IS NOT NULL ORDER BY t.message_id, offset",
-        optional=True,
-    )
+    message_keys = [(message.dialog_id, message.message_id) for message in messages]
+    keys = json.dumps(list(set(message_keys)))
+    reactions = fetch_reaction_counts_by_message(conn, message_keys)
+    links = fetch_text_links_by_message(conn, message_keys)
     dates = _batch_message_facts(conn, keys, "message_read_facts", "read_at", "")
     events, statuses = reaction_event_projection_by_message(conn, keys)
     result = []
@@ -170,12 +167,8 @@ def project_cached_message_facts_by_dialog(
         key = (message.dialog_id, message.message_id)
         projected = _project_cached_message(
             message,
-            text_links=[
-                (int(cast(int | str, row[0])), int(cast(int | str, row[1])), str(row[2])) for row in links.get(key, [])
-            ],
-            reactions_display=format_reaction_counts(
-                [(str(row[0]), int(cast(int | str, row[1]))) for row in reactions.get(key, [])]
-            ),
+            text_links=links.get(key, []),
+            reactions_display=format_reaction_counts(reactions.get(key, [])),
         )
         date_rows = dates.get(key, [])
         read_at = None if not date_rows or date_rows[0][0] is None else int(cast(int | str, date_rows[0][0]))

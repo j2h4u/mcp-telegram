@@ -9,7 +9,7 @@ from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from telethon.errors import ChannelPrivateError, PeerIdInvalidError
@@ -23,9 +23,6 @@ from mcp_telegram.dialog_sync import (
 from mcp_telegram.flood import TelegramRpcThrottled
 from mcp_telegram.sync_db import _open_sync_db, ensure_sync_schema
 from mcp_telegram.telegram_demand import RpcAttemptBudget
-from mcp_telegram.topics.refresh import TopicRefresher
-from mcp_telegram.topics.sqlite_repository import SQLiteTopicSnapshotRepository
-from mcp_telegram.topics.telegram_adapter import TelethonTelegramTopicGateway
 from sqlite_writer_helpers import inline_writer
 from tests.topic_test_helpers import seed_topic_account, topic_scope
 
@@ -374,65 +371,6 @@ async def test_recon_light_pass_emits_complete_log(
 
 
 @pytest.mark.asyncio
-async def test_refresh_forum_topics_upserts(sync_db: sqlite3.Connection, shutdown_event: asyncio.Event) -> None:
-    entity = MagicMock(forum=True)
-    topic = SimpleNamespace(id=1, title="General", icon_emoji_id=None, date=None)
-    topic_client = AsyncMock(return_value=SimpleNamespace(topics=[topic]))
-    seed_topic_account(sync_db, 999)
-    scope = topic_scope()
-    worker = DialogReconciliationWorker(
-        topic_client,
-        sync_db,
-        shutdown_event,
-        TopicRefresher(
-            TelethonTelegramTopicGateway(topic_client),
-            SQLiteTopicSnapshotRepository(sync_db),
-            writer=inline_writer(sync_db),
-            capture_scope=scope.capture,
-            claim_scope=scope.claim,
-        ),
-        writer=inline_writer(sync_db),
-    )
-
-    assert await worker._refresh_forum_topics(999, entity) == 1
-    assert sync_db.execute("SELECT title FROM topic_metadata WHERE dialog_id=999 AND topic_id=1").fetchone() == (
-        "General",
-    )
-
-
-@pytest.mark.asyncio
-async def test_light_pass_refreshes_forum_topics(
-    sync_db: sqlite3.Connection, mock_client: _MockClient, shutdown_event: asyncio.Event
-) -> None:
-    _seed_dialog(sync_db, 777, needs_refresh=1)
-    entity = MagicMock(forum=True, first_name=None, last_name=None, title="Forum Group")
-    entity.username = None
-    entity.participants_count = None
-    entity.date = None
-    mock_client.get_entity.return_value = entity
-    topic_client = AsyncMock(return_value=SimpleNamespace(topics=[]))
-    seed_topic_account(sync_db, 777)
-    scope = topic_scope()
-    worker = DialogReconciliationWorker(
-        mock_client,
-        sync_db,
-        shutdown_event,
-        TopicRefresher(
-            TelethonTelegramTopicGateway(topic_client),
-            SQLiteTopicSnapshotRepository(sync_db),
-            writer=inline_writer(sync_db),
-            capture_scope=scope.capture,
-            claim_scope=scope.claim,
-        ),
-        writer=inline_writer(sync_db),
-    )
-    with patch.object(worker, "_refresh_forum_topics", wraps=worker._refresh_forum_topics) as refresh:
-        await worker.run_light_pass()
-
-    refresh.assert_called_once_with(777, entity)
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["user", "chat", "channel", "min_channel"])
 async def test_light_reconciliation_publishes_identity_from_actual_fetched_entity(
     sync_db: sqlite3.Connection, mock_client: _MockClient, shutdown_event: asyncio.Event, kind: str
@@ -469,7 +407,7 @@ async def test_light_reconciliation_publishes_identity_from_actual_fetched_entit
     assert (
         await DialogReconciliationWorker(
             mock_client, sync_db, shutdown_event, writer=inline_writer(sync_db)
-        ).run_light_pass(refresh_topics=False)
+        ).run_light_pass()
         == 1
     )
     identity = read_dialog_identities(sync_db, [peer])[peer]

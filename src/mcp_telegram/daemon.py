@@ -72,7 +72,8 @@ from .contacts.commands import ContactCommandOwner
 from .contacts.domain import ContactWriteAuthority
 from .contacts.guard import ContactPeerGuard
 from .contacts.refresh import ContactCatalogueClient, ContactCatalogueRefresher
-from .daemon_api import DaemonApiPolicy, DaemonAPIServer, DaemonClientLike, DaemonHealthStatus
+from .daemon_api import DaemonApiPolicy, DaemonAPIServer, DaemonClientLike, DaemonHealthStatus, request_log_suffix
+from .daemon_ipc import REQUEST_LIMIT
 from .delta_sync import (
     AccessProbe,
     AccessProbePolicy,
@@ -141,6 +142,7 @@ from .models import DialogType
 from .native_write_fence import NativeWriteDomain, NativeWriteDomainOwner
 from .observation_order import allocate_observation_order
 from .peer_access import PeerAccess
+from .profile_service_owner import ProfileIdentity, ProfileServiceOwner
 from .reactions import ReactionDetailPolicy, ReactionDetailRefresher
 from .reactions.contracts import ReactionAggregateSource, ReactionObservationBoundary
 from .reactions.persistence import allocate_observation_boundary
@@ -207,9 +209,6 @@ from .telegram_rpc_scheduler import (
 )
 from .telethon_dialog import classify_dialog_type
 from .topics.catalog import TopicCatalogRepository
-from .topics.refresh import TopicRefresher
-from .topics.sqlite_repository import SQLiteTopicSnapshotRepository
-from .topics.telegram_adapter import TelethonTelegramTopicGateway, TopicClient
 from .transcription_hydration import TranscriptionHydrationHandler
 from .update_delivery import UpdateDeliveryRepository
 
@@ -547,8 +546,8 @@ class _SyncMainContext:
     client: _DaemonClient
     message_fact_refresh_policy: MessageFactRefreshPolicy
     api_server: DaemonAPIServer
+    profile_owner: ProfileServiceOwner
     user_profile_port: UserProfilePort
-    topic_refresher: TopicRefresher
     folder_projection_worker: FolderProjectionWorker
     fact_hydration_worker: MessageFactHydrationWorker
     socket_path: Path
@@ -1068,7 +1067,7 @@ async def _run_daemon_lifetime(ctx: _SyncMainContext) -> None:
         if ctx.handler_manager is not None:
             ctx.handler_manager.refresh_synced_dialogs()
         if ctx.coordinator is not None and not ctx.shutdown_event.is_set():
-            await ctx.api_server._get_entity_info_service().reconcile_history_profiles()
+            await ctx.profile_owner.get().reconcile_history_profiles()
         shutdown_wait = asyncio.create_task(ctx.shutdown_event.wait())
         heartbeat_wait = asyncio.create_task(asyncio.sleep(HEARTBEAT_INTERVAL_S))
         try:
@@ -1104,7 +1103,7 @@ async def _reconcile_initial_profile_history(ctx: _SyncMainContext) -> None:
     if ctx.coordinator is None:
         return
     while not ctx.shutdown_event.is_set():
-        if not await ctx.api_server._get_entity_info_service().reconcile_history_profiles():
+        if not await ctx.profile_owner.get().reconcile_history_profiles():
             return
         await asyncio.sleep(0)
 
@@ -1463,13 +1462,6 @@ async def _compose_sync_main_context(  # noqa: PLR0913, PLR0914, PLR0915 - compo
             return _RpcSchedulerFailureStatus(str(safety["reason"]))
         return flood_wait_kill_switch_status()
 
-    topic_refresher = TopicRefresher(
-        TelethonTelegramTopicGateway(cast(TopicClient, client)),
-        SQLiteTopicSnapshotRepository(conn),
-        writer=writer,
-        capture_scope=client.capture_image_scope,
-        claim_scope=client.claim_image_scope,
-    )
     folder_repository = SQLiteFolderSnapshotRepository(conn)
     folder_refresher = FolderRefresher(
         TelethonTelegramFolderGateway(cast(FolderClient, client)),
@@ -1540,6 +1532,43 @@ async def _compose_sync_main_context(  # noqa: PLR0913, PLR0914, PLR0915 - compo
                 api_server.self_profile = None
                 await api_server._publish_auth_scope(None)
 
+    api_policy = DaemonApiPolicy(
+        read_at_ttl_seconds=config.freshness.read_receipts.read_at_ttl_seconds,
+        deleted_message_visibility_seconds=config.freshness.inbox.deleted_message_visibility_seconds,
+        entity_detail_ttl_seconds=config.freshness.entities.detail_ttl_seconds,
+        user_directory_ttl_seconds=config.freshness.entities.user_directory_ttl_seconds,
+        group_directory_ttl_seconds=config.freshness.entities.group_directory_ttl_seconds,
+        resolver_enrichment_ttl_seconds=config.freshness.entities.resolver_enrichment_ttl_seconds,
+        folder_snapshot_stale_after_seconds=config.scheduling.folder_projection.stale_threshold_seconds,
+        telemetry=config.telemetry,
+        slow_request_seconds=config.logging.daemon_api_slow_request_seconds,
+        draft_response_budget_bytes=config.response.draft_response_budget_bytes,
+        entity_profile=RefreshLimits(
+            foreground_resolve_seconds=config.entity_profile.foreground_resolve_seconds,
+            foreground_refresh_wait_seconds=config.entity_profile.foreground_refresh_wait_seconds,
+            per_rpc_seconds=config.entity_profile.rpc_timeout_seconds,
+            whole_refresh_seconds=config.entity_profile.refresh_timeout_seconds,
+        ),
+        full_user_pair_enabled=config.entity_profile.full_user_pair_enabled,
+        automatic_group_history=config.scheduling.automatic_group_history,
+    )
+    profile_owner = ProfileServiceOwner(
+        conn,
+        writer,
+        client,
+        ProfileIdentity(),
+        request_log_suffix,
+        telethon_utils.get_peer_id,
+        api_policy.entity_detail_ttl_seconds,
+        api_policy.entity_profile,
+        api_policy.full_user_pair_enabled,
+        group_profile_port,
+        user_profile_port,
+        channel_profile_port,
+        user_avatar_history_port,
+        chat_avatar_history_port,
+    )
+
     api_server = DaemonAPIServer(
         conn,
         cast(DaemonClientLike, client),
@@ -1560,31 +1589,14 @@ async def _compose_sync_main_context(  # noqa: PLR0913, PLR0914, PLR0915 - compo
         channel_profile_port=channel_profile_port,
         user_avatar_history_port=user_avatar_history_port,
         chat_avatar_history_port=chat_avatar_history_port,
-        policy=DaemonApiPolicy(
-            read_at_ttl_seconds=config.freshness.read_receipts.read_at_ttl_seconds,
-            deleted_message_visibility_seconds=config.freshness.inbox.deleted_message_visibility_seconds,
-            entity_detail_ttl_seconds=config.freshness.entities.detail_ttl_seconds,
-            user_directory_ttl_seconds=config.freshness.entities.user_directory_ttl_seconds,
-            group_directory_ttl_seconds=config.freshness.entities.group_directory_ttl_seconds,
-            resolver_enrichment_ttl_seconds=config.freshness.entities.resolver_enrichment_ttl_seconds,
-            folder_snapshot_stale_after_seconds=config.scheduling.folder_projection.stale_threshold_seconds,
-            telemetry=config.telemetry,
-            slow_request_seconds=config.logging.daemon_api_slow_request_seconds,
-            draft_response_budget_bytes=config.response.draft_response_budget_bytes,
-            entity_profile=RefreshLimits(
-                foreground_resolve_seconds=config.entity_profile.foreground_resolve_seconds,
-                foreground_refresh_wait_seconds=config.entity_profile.foreground_refresh_wait_seconds,
-                per_rpc_seconds=config.entity_profile.rpc_timeout_seconds,
-                whole_refresh_seconds=config.entity_profile.refresh_timeout_seconds,
-            ),
-            full_user_pair_enabled=config.entity_profile.full_user_pair_enabled,
-            automatic_group_history=config.scheduling.automatic_group_history,
-        ),
+        policy=api_policy,
+        profile_owner=profile_owner,
         health_status=health_status,
         account_safety_status=client.account_safety_status,
         account_recovery=client.authorize_account_recovery,
         account_logout=logout_account,
     )
+    cleanup.push_async_callback(profile_owner.shutdown)
     cleanup.push_async_callback(api_server.shutdown)
     socket_path = state_paths.daemon_socket_path
     socket_path.unlink(missing_ok=True)
@@ -1593,7 +1605,7 @@ async def _compose_sync_main_context(  # noqa: PLR0913, PLR0914, PLR0915 - compo
         unix_server = await asyncio.start_unix_server(
             api_server.handle_client,
             path=str(socket_path),
-            limit=2 * 1024 * 1024,
+            limit=REQUEST_LIMIT,
         )
     finally:
         os.umask(old_umask)
@@ -1626,8 +1638,8 @@ async def _compose_sync_main_context(  # noqa: PLR0913, PLR0914, PLR0915 - compo
         client=client,
         message_fact_refresh_policy=_message_fact_refresh_policy_from_config(config, scheduling=scheduling),
         api_server=api_server,
+        profile_owner=profile_owner,
         user_profile_port=user_profile_port,
-        topic_refresher=topic_refresher,
         folder_projection_worker=FolderProjectionWorker(
             folder_refresher,
             folder_repository,
@@ -2031,7 +2043,7 @@ def _build_demand_runtime(
     """Build the exhaustive durable coordinator after event handlers exist."""
     if ctx.handler_manager is None:
         raise RuntimeError("event handlers must be constructed before demand composition")
-    entity_service = ctx.api_server._get_entity_info_service()
+    entity_service = ctx.profile_owner.get()
     entity_refresh_coordinator = entity_service.refresh_coordinator
     if entity_refresh_coordinator is None:
         raise RuntimeError("entity profile refresh coordinator is unavailable")
@@ -2053,7 +2065,6 @@ def _build_demand_runtime(
         ctx.client,
         ctx.conn,
         ctx.shutdown_event,
-        ctx.topic_refresher,
         writer=ctx.writer,
         profile_owner_account_id=ctx.api_server.self_id,
         access_loss_observer=partial(_observe_access_loss, ctx.rpc_admission_observer),
@@ -2192,8 +2203,7 @@ def _ensure_demand_runtime(
         ctx.handler_manager.bind_demand_sink(demand_runtime.coordinator)
     if ctx.draft_owner is not None:
         ctx.draft_owner.bind_demand_sink(demand_runtime.coordinator)
-    entity_service = ctx.api_server._get_entity_info_service()
-    entity_service.bind_demand_sink(demand_runtime.coordinator)
+    ctx.profile_owner.get()
     for producer in (ctx.fact_hydration_worker, ctx.folder_projection_worker):
         bind = getattr(producer, "bind_demand_sink", None)
         if callable(bind):
@@ -2210,6 +2220,7 @@ async def _stop_daemon_api(ctx: _SyncMainContext) -> None:
     shutdown = getattr(ctx.api_server, "shutdown", None)
     if shutdown is not None:
         await shutdown()
+    await ctx.profile_owner.shutdown()
     if ctx.unix_server is not None:
         await ctx.unix_server.wait_closed()
     ctx.socket_path.unlink(missing_ok=True)
@@ -2733,7 +2744,7 @@ async def _reconcile_note_receipts(ctx: _SyncMainContext, token: ScopeToken) -> 
     if upper is None:
         return
     after = 0
-    service = ctx.api_server._get_entity_info_service()
+    service = ctx.profile_owner.get()
     while ctx.client.claim_image_scope(token) and not ctx.shutdown_event.is_set():
         rows = await ctx.writer.run(partial(_unresolved_note_batch, account_id=account_id, after=after, upper=upper))
         if not rows:
@@ -2777,7 +2788,7 @@ def _compose_note_command_owner(ctx: _SyncMainContext) -> ContactNoteCommandOwne
     gateway = cast(TelethonUserProfileGateway, ctx.user_profile_port)
     if ctx.note_write_authority is None:
         raise RuntimeError("note write authority unavailable during command composition")
-    entity_service = ctx.api_server._get_entity_info_service()
+    entity_service = ctx.profile_owner.get()
 
     async def request_reconciliation(entity_id: int) -> bool:
         try:
@@ -2813,7 +2824,7 @@ def _compose_contact_command_owner(ctx: _SyncMainContext) -> ContactCommandOwner
     authority = ctx.contact_write_authority
     if authority is None:
         raise RuntimeError("contact write authority unavailable during command composition")
-    service = ctx.api_server._get_entity_info_service()
+    service = ctx.profile_owner.get()
 
     async def reconcile(entity_id: int) -> bool:
         try:
