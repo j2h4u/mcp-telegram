@@ -930,6 +930,21 @@ def _overlay_message_transcriptions(
 def _preserve_forward_names(
     conn: sqlite3.Connection, extracted: Sequence[_message_contracts.ExtractedMessage]
 ) -> list[_message_contracts.ExtractedMessage]:
+    names = _retained_forward_names(conn, extracted)
+    result = []
+    for item in extracted:
+        fwd = item.forward
+        if fwd is not None and fwd.fwd_from_name is None and fwd.fwd_from_peer_id is not None:
+            name = names.get((fwd.dialog_id, fwd.message_id, fwd.fwd_from_peer_id))
+            if name is not None:
+                item = replace(item, forward=replace(fwd, fwd_from_name=name))
+        result.append(item)
+    return result
+
+
+def _retained_forward_names(
+    conn: sqlite3.Connection, extracted: Sequence[_message_contracts.ExtractedMessage]
+) -> dict[tuple[int, int, int], str]:
     names: dict[tuple[int, int, int], str] = {}
     candidates = [
         item.forward
@@ -948,15 +963,7 @@ def _preserve_forward_names(
             params,
         )
         names.update({(row[0], row[1], row[2]): row[3] for row in rows})
-    result = []
-    for item in extracted:
-        fwd = item.forward
-        if fwd is not None and fwd.fwd_from_name is None and fwd.fwd_from_peer_id is not None:
-            name = names.get((fwd.dialog_id, fwd.message_id, fwd.fwd_from_peer_id))
-            if name is not None:
-                item = replace(item, forward=replace(fwd, fwd_from_name=name))
-        result.append(item)
-    return result
+    return names
 
 
 def _delete_entity_and_forward_projections(
