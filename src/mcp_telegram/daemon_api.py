@@ -146,14 +146,6 @@ from .telegram_rpc_scheduler import (
 )
 from .topics.catalog import TopicCatalogRepository
 
-_NATIVE_WRITE_HANDLERS = {
-    "manage_draft": "_manage_draft",
-    "manage_scheduled_message": "_manage_scheduled_message",
-    "manage_folder": "_manage_folder",
-    "manage_contact_note": "_manage_contact_note",
-    "manage_contact": "_manage_contact",
-}
-
 _CHANNEL_MARK_OFFSET = 1_000_000_000_000
 _MAX_DELETION_TARGETS = 99
 
@@ -563,6 +555,14 @@ type _DispatchHandler = Callable[
     [dict[str, object]],
     Awaitable[dict[str, object]] | dict[str, object],
 ]
+
+_NATIVE_WRITE_HANDLERS: dict[str, Callable[[DaemonAPIServer], _DispatchHandler]] = {
+    "manage_draft": lambda api: api._manage_draft,
+    "manage_scheduled_message": lambda api: api._manage_scheduled_message,
+    "manage_folder": lambda api: api._manage_folder,
+    "manage_contact_note": lambda api: api._manage_contact_note,
+    "manage_contact": lambda api: api._manage_contact,
+}
 
 
 if TYPE_CHECKING:
@@ -1496,7 +1496,7 @@ class DaemonAPIServer:
 
     def _dispatch_handlers(self) -> dict[str, _DispatchHandler]:
         return {
-            **{method: getattr(self, handler) for method, handler in _NATIVE_WRITE_HANDLERS.items()},
+            **{method: handler(self) for method, handler in _NATIVE_WRITE_HANDLERS.items()},
             "export_chat": self._export_chat,
             "verify_channel_deletions": self._verify_channel_deletions,
             "list_messages": self._list_messages,
