@@ -90,6 +90,19 @@ def test_registered_output_schemas_do_not_advertise_null() -> None:
         _assert_registered_null_boundary(name, schema)
 
 
+def test_common_chats_page_schema_keeps_generic_null_omission() -> None:
+    from mcp_telegram.temporal import normalize_temporal_output_schema
+    from mcp_telegram.tools.entity_info import GET_ENTITY_INFO_OUTPUT_SCHEMA
+
+    original = normalize_temporal_output_schema(GET_ENTITY_INFO_OUTPUT_SCHEMA)
+    normalized = normalize_output_schema(original)
+    registered = tools.TOOL_REGISTRY["get_entity_info"].output_schema
+    assert normalized is not None and registered is not None
+    expected = cast(dict[str, object], normalized["properties"])["common_chats_page"]
+    actual = cast(dict[str, object], registered["properties"])["common_chats_page"]
+    assert actual == expected
+
+
 def _assert_registered_null_boundary(name: str, schema: dict[str, object]) -> None:
     definitions = cast(dict[str, object], schema.get("$defs", {}))
     visited: set[tuple[str, bool]] = set()

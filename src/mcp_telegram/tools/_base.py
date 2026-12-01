@@ -318,16 +318,16 @@ def normalize_output_schema(schema: dict[str, object] | None) -> dict[str, objec
     return normalized
 
 
-# Each path controls schema restoration, payload restoration, and requiredness.
-_MEANINGFUL_NULLS: dict[str, tuple[tuple[tuple[str, ...], bool, bool], ...]] = {
-    "get_entity_info": ((("semantic",), True, False), (("page",), True, False), (("common_chats_page",), False, False)),
+# Each path controls schema and payload restoration, plus requiredness.
+_MEANINGFUL_NULLS: dict[str, tuple[tuple[tuple[str, ...], bool], ...]] = {
+    "get_entity_info": ((("semantic",), False), (("page",), False)),
     "get_sync_status": (
-        (("enrollment_enabled",), True, True),
-        (("latest_retained_message",), True, True),
-        (("message_delivery",), True, False),
+        (("enrollment_enabled",), True),
+        (("latest_retained_message",), True),
+        (("message_delivery",), False),
     ),
-    "list_topics": ((("topics", "*", "title"), True, True),),
-    "get_folder": ((("definition", "source_position"), True, True),),
+    "list_topics": ((("topics", "*", "title"), True),),
+    "get_folder": ((("definition", "source_position"), True),),
 }
 
 
@@ -367,17 +367,17 @@ def _restore_payload_path(target: object, source: object, path: tuple[str, ...])
 
 def preserve_meaningful_nulls(name: str, original: dict[str, object], output: dict[str, object]) -> None:
     """Restore explicitly supplied semantic nulls after generic payload cleanup."""
-    for path, preserve_payload, _ in _MEANINGFUL_NULLS.get(name, ()):
-        if preserve_payload:
-            _restore_payload_path(output, original, path)
+    for path, _ in _MEANINGFUL_NULLS.get(name, ()):
+        _restore_payload_path(output, original, path)
 
 
 def _registered_output_schema(name: str, schema: dict[str, object] | None) -> dict[str, object] | None:
     temporal = normalize_temporal_output_schema(schema)
     normalized = normalize_output_schema(temporal)
     if normalized is not None and temporal is not None:
-        for path, _, required in _MEANINGFUL_NULLS.get(name, ()):
-            _restore_schema_path(normalized, temporal, path, required)
+        for path, required in _MEANINGFUL_NULLS.get(name, ()):
+            if name != "get_entity_info" or path[0] in t.cast(dict[str, object], temporal["properties"]):
+                _restore_schema_path(normalized, temporal, path, required)
         if name == "get_entity_info" and "$defs" in temporal:
             normalized["$defs"] = deepcopy(temporal["$defs"])
     if name in ASSESSMENT_TOOLS and normalized is not None:

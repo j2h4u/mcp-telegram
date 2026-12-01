@@ -398,6 +398,16 @@ def make_server(
     return server
 
 
+def test_profile_demand_sink_is_bound_when_service_is_created_lazily() -> None:
+    server = make_server()
+    sink = MagicMock()
+    assert server._entity_info_service is None
+    server.bind_demand_sink(sink)
+    assert server._entity_info_service is None
+    service = server._get_entity_info_service()
+    assert service._demand_sink is sink
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("protected", "stored_owner", "expected_error"),
