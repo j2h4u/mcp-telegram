@@ -676,7 +676,7 @@ class DaemonConnection:
         context: int | None = None,
         include_replies_outside_window: bool = False,
     ) -> dict:
-        """Return recent activity_comments with scan_status from the daemon.
+        """Return recent locally retained activity from the daemon.
 
         Args:
             since_hours: Look-back window in hours (clamped 1–8760 server-side).

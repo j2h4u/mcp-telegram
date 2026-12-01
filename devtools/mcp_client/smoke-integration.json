@@ -233,7 +233,7 @@
           "content": []
         },
         "path_exists": [
-          "structuredContent.scan_status",
+          "structuredContent.has_more_local_matches",
           "structuredContent.comments",
           "structuredContent.count"
         ],

@@ -30,8 +30,7 @@ GET_MY_RECENT_ACTIVITY_OUTPUT_SCHEMA = {
         "sent_after": {"type": ["string", "null"]},
         "sent_before": {"type": ["string", "null"]},
         "text_query": {"type": ["string", "null"]},
-        "scan_status": {"type": "string"},
-        "scanned_at": {"type": ["integer", "null"]},
+        "has_more_local_matches": {"type": "boolean"},
         "comments": {
             "type": "array",
             "items": {
@@ -128,8 +127,7 @@ GET_MY_RECENT_ACTIVITY_OUTPUT_SCHEMA = {
         "sent_after",
         "sent_before",
         "text_query",
-        "scan_status",
-        "scanned_at",
+        "has_more_local_matches",
         "comments",
         "count",
         "result_count_semantics",
@@ -146,11 +144,11 @@ class _ContextOptions(TypedDict, total=False):
 class GetMyRecentActivity(ToolArgs):
     """Show messages the connected account sent in recent non-DM chats by default.
 
-    Reads the local own-message archive, not Telegram. Returns one block per
-    sent message with dialog kind/category, reply_count, reactions, and
+    Searches locally retained messages. Coverage of the full period is unknown.
+    Returns one block per sent message with dialog kind/category, reply_count, reactions, and
     navigation arguments for list_messages. Default dialog_kinds=["group",
     "forum"] excludes DMs; pass ["user","bot"], ["channel"], or ["all"] when
-    needed. Use scan_status to distinguish an empty archive from no activity.
+    needed. has_more_local_matches is true when the limit omitted at least one matching local message.
     """
 
     since_hours: int = Field(
@@ -328,8 +326,6 @@ async def get_my_recent_activity(args: GetMyRecentActivity) -> ToolResult:
     data = response.get("data") or {}
     comments = data.get("comments") or []
     dialog_kinds = data.get("dialog_kinds") or args.dialog_kinds
-    scan_status = data.get("scan_status") or "never_run"
-    scanned_at = data.get("scanned_at")
     structured_comments = [_structured_comment(comment) for comment in _chronological_comments(comments)]
     structured_content = {
         "since_hours": args.since_hours,
@@ -338,8 +334,7 @@ async def get_my_recent_activity(args: GetMyRecentActivity) -> ToolResult:
         "sent_after": data.get("sent_after", args.sent_after),
         "sent_before": data.get("sent_before", args.sent_before),
         "text_query": data.get("text_query", args.text_query),
-        "scan_status": scan_status,
-        "scanned_at": scanned_at,
+        "has_more_local_matches": data["has_more_local_matches"],
         "comments": structured_comments,
         "count": len(structured_comments),
         "result_count_semantics": "count is the number of own-message activity rows returned in this response",

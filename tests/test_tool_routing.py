@@ -871,8 +871,7 @@ STRUCTURED_TOOL_CASES = {
                         "reactions": [{"emoji": "🔥", "count": 1}],
                     }
                 ],
-                "scan_status": "complete",
-                "scanned_at": 1_700_003_600,
+                "has_more_local_matches": False,
             },
         },
     ),
@@ -4082,8 +4081,7 @@ async def test_get_my_recent_activity_routes_primary():
                         "dialog_category": "group",
                     },
                 ],
-                "scan_status": "complete",
-                "scanned_at": 1_700_003_600,
+                "has_more_local_matches": False,
             },
         }
     )
@@ -4099,8 +4097,8 @@ async def test_get_my_recent_activity_routes_primary():
     assert payload["sent_after"] is None
     assert payload["sent_before"] is None
     assert payload["text_query"] is None
-    assert payload["scan_status"] == "complete"
-    assert payload["scanned_at"] == "2023-11-14T23:13:20+00:00"
+    assert payload["has_more_local_matches"] is False
+    assert "scan_status" not in payload and "scanned_at" not in payload
     assert payload["time_context"] == {
         "timezone": "UTC",
         "canonical": "UTC",
@@ -4150,8 +4148,7 @@ async def test_get_my_recent_activity_serializes_media_only_and_empty_body() -> 
                     },
                     {"dialog_id": 42, "message_id": 2, "sent_at": 2, "text": None, "media_description": None},
                 ],
-                "scan_status": "complete",
-                "scanned_at": 3,
+                "has_more_local_matches": False,
             },
         }
     )
@@ -4187,8 +4184,7 @@ async def test_get_my_recent_activity_projects_contact_attachment_without_duplic
                         "media_kind": "contact",
                     }
                 ],
-                "scan_status": "complete",
-                "scanned_at": 4,
+                "has_more_local_matches": False,
             },
         }
     )
@@ -4208,7 +4204,7 @@ async def test_get_my_recent_activity_passes_filter_args():
     conn = _make_daemon_conn(
         {
             "ok": True,
-            "data": {"comments": [], "scan_status": "complete", "scanned_at": None},
+            "data": {"comments": [], "has_more_local_matches": False},
         }
     )
     with _patch_daemon(conn):
@@ -4242,7 +4238,7 @@ async def test_get_my_recent_activity_accepts_dm_alias():
     conn = _make_daemon_conn(
         {
             "ok": True,
-            "data": {"comments": [], "scan_status": "complete", "scanned_at": None},
+            "data": {"comments": [], "has_more_local_matches": False},
         }
     )
     with _patch_daemon(conn):
@@ -4278,8 +4274,7 @@ async def test_get_my_recent_activity_frames_adversarial_text():
                         "dialog_name": "MyGroup",
                     },
                 ],
-                "scan_status": "complete",
-                "scanned_at": 1_700_003_600,
+                "has_more_local_matches": False,
             },
         }
     )
@@ -4298,45 +4293,17 @@ async def test_get_my_recent_activity_frames_adversarial_text():
     assert navigation["arguments"] == {"exact_dialog_id": 42, "anchor_message_id": 100, "message_state": "sent"}
 
 
-async def test_get_my_recent_activity_never_run_header():
-    """GetMyRecentActivity with scan_status='never_run' includes the expected header line."""
+async def test_get_my_recent_activity_empty_local_matches():
     from mcp_telegram.tools.activity import GetMyRecentActivity, get_my_recent_activity
 
-    conn = _make_daemon_conn(
-        {
-            "ok": True,
-            "data": {"comments": [], "scan_status": "never_run", "scanned_at": None},
-        }
-    )
+    conn = _make_daemon_conn({"ok": True, "data": {"comments": [], "has_more_local_matches": False}})
     with _patch_daemon(conn):
         result = await get_my_recent_activity(GetMyRecentActivity())
-    assert result.content == ()
     assert result.structured_content is not None
     payload = _json_dict(result.structured_content)
-    assert payload["scan_status"] == "never_run"
+    assert payload["has_more_local_matches"] is False
     assert payload["comments"] == []
     assert payload["count"] == 0
-
-
-async def test_get_my_recent_activity_in_progress_header():
-    """GetMyRecentActivity with scan_status='in_progress' includes the expected header line."""
-    from mcp_telegram.tools.activity import GetMyRecentActivity, get_my_recent_activity
-
-    conn = _make_daemon_conn(
-        {
-            "ok": True,
-            "data": {
-                "comments": [],
-                "scan_status": "in_progress",
-                "scanned_at": 1_700_000_000,
-            },
-        }
-    )
-    with _patch_daemon(conn):
-        result = await get_my_recent_activity(GetMyRecentActivity())
-    assert result.content == ()
-    assert result.structured_content is not None
-    assert _json_dict(result.structured_content)["scan_status"] == "in_progress"
 
 
 async def test_get_my_recent_activity_formats_comment_block():
@@ -4356,8 +4323,7 @@ async def test_get_my_recent_activity_formats_comment_block():
                         "dialog_name": "X",
                     },
                 ],
-                "scan_status": "complete",
-                "scanned_at": 1_700_003_600,
+                "has_more_local_matches": False,
             },
         }
     )
@@ -4394,8 +4360,7 @@ async def test_get_my_recent_activity_renders_reactions():
                         ],
                     },
                 ],
-                "scan_status": "complete",
-                "scanned_at": 1_700_003_600,
+                "has_more_local_matches": False,
             },
         }
     )

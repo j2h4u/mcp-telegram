@@ -8064,35 +8064,20 @@ async def test_archived_dotmd_dispatch_does_not_affect_active_daemon_api() -> No
 
 @pytest.mark.asyncio
 async def test_get_my_recent_activity_never_run() -> None:
-    """Empty DB with last_sync_at=NULL → scan_status='never_run', empty comments."""
+    """An empty local archive has no more matches."""
     server = make_server(_make_db_with_activity())
     req = {"method": "get_my_recent_activity", "since_hours": 168, "limit": 100}
     resp = await server._dispatch(req)
     assert resp["ok"] is True
     data = _activity_data(resp)
     assert data["comments"] == []
-    assert data["scan_status"] == "never_run"
-    assert data["scanned_at"] is None
-
-
-@pytest.mark.asyncio
-async def test_get_my_recent_activity_in_progress() -> None:
-    """backfill_started_at set but backfill_complete='0' → scan_status='in_progress'."""
-    server = make_server(_make_db_with_activity())
-    with server._conn:
-        server._conn.execute(
-            "INSERT OR IGNORE INTO activity_sync_state (key, value) VALUES ('backfill_started_at', '1700000000')"
-        )
-        # backfill_complete stays '0', last_sync_at stays NULL
-    resp = await server._dispatch({"method": "get_my_recent_activity"})
-    data = _activity_data(resp)
-    assert data["scan_status"] == "in_progress"
-    assert data["scanned_at"] is None
+    assert data["has_more_local_matches"] is False
+    assert "scan_status" not in data and "scanned_at" not in data
 
 
 @pytest.mark.asyncio
 async def test_get_my_recent_activity_filters_by_since_hours() -> None:
-    """since_hours=1 returns only the recent row; scan_status='complete'."""
+    """since_hours=1 returns only the recent row."""
     server = make_server(_make_db_with_activity())
     now = int(time.time())
     with server._conn:
@@ -8113,7 +8098,7 @@ async def test_get_my_recent_activity_filters_by_since_hours() -> None:
     resp = await server._dispatch({"method": "get_my_recent_activity", "since_hours": 1, "dialog_kinds": ["all"]})
     texts = [c["text"] for c in cast(list[dict[str, object]], _activity_data(resp)["comments"])]
     assert texts == ["recent"]
-    assert _activity_data(resp)["scan_status"] == "complete"
+    assert _activity_data(resp)["has_more_local_matches"] is False
 
 
 @pytest.mark.asyncio
@@ -8173,6 +8158,11 @@ async def test_get_my_recent_activity_returns_latest_page_chronologically() -> N
         2,
         3,
     ]
+    assert _activity_data(resp)["has_more_local_matches"] is True
+    exact = await server._dispatch(
+        {"method": "get_my_recent_activity", "since_hours": 1, "limit": 3, "dialog_kinds": ["all"]}
+    )
+    assert _activity_data(exact)["has_more_local_matches"] is False
 
 
 @pytest.mark.asyncio
@@ -8240,6 +8230,7 @@ async def test_get_my_recent_activity_filters_kinds_time_and_text_together() -> 
         {
             "method": "get_my_recent_activity",
             "dialog_kinds": ["group"],
+            "limit": 1,
             "sent_after": before,
             "sent_before": after,
             "text_query": "keep",
@@ -8249,6 +8240,7 @@ async def test_get_my_recent_activity_filters_kinds_time_and_text_together() -> 
     assert [comment["message_id"] for comment in comments] == [1]
     assert [comment["dialog_id"] for comment in comments] == [42]
     assert [comment["text"] for comment in comments] == ["keep group row"]
+    assert _activity_data(resp)["has_more_local_matches"] is False
 
 
 @pytest.mark.asyncio
@@ -8414,14 +8406,14 @@ async def test_get_my_recent_activity_default_filters_dms_before_limit() -> None
         (c["dialog_id"], c["dialog_category"], c["text"])
         for c in cast(list[dict[str, object]], _activity_data(resp)["comments"])
     ] == [(-1002, "forum", "historical-forum"), (-1001, "group", "group-older")]
-    assert any("json_each(" in statement and "LIMIT 2" in statement for statement in sql)
+    assert any("json_each(" in statement and "LIMIT 3" in statement for statement in sql)
 
     empty = await server._dispatch(
         {"method": "get_my_recent_activity", "since_hours": 1, "limit": 2, "dialog_kinds": ["channel"]}
     )
     empty_data = _activity_data(empty)
     assert empty_data["comments"] == []
-    assert empty_data["scan_status"] == "complete"
+    assert empty_data["has_more_local_matches"] is False
 
 
 @pytest.mark.asyncio
@@ -8543,7 +8535,7 @@ async def test_get_my_recent_activity_clamps_since_hours() -> None:
     # Request wildly out-of-range since_hours — must not crash or error out
     resp = await server._dispatch({"method": "get_my_recent_activity", "since_hours": 999_999})
     assert resp["ok"] is True
-    assert _activity_data(resp)["scan_status"] == "never_run"
+    assert _activity_data(resp)["has_more_local_matches"] is False
 
 
 @pytest.mark.asyncio
@@ -9891,6 +9883,7 @@ async def test_recent_activity_context_limits_and_missing_parent(tmp_path: Path)
     response = await server._dispatch(req)
     comment = cast(list[dict[str, object]], _activity_data(response)["comments"])[0]
     assert comment["context_truncated"] is True
+    assert _activity_data(response)["has_more_local_matches"] is False
     assert [(x["message_id"], x["available"]) for x in cast(list[dict[str, object]], comment["context"])] == [
         (9999, False),
         (504, True),
