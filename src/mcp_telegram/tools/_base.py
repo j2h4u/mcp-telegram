@@ -318,61 +318,72 @@ def normalize_output_schema(schema: dict[str, object] | None) -> dict[str, objec
     return normalized
 
 
+# Each path controls schema restoration, payload restoration, and requiredness.
+_MEANINGFUL_NULLS: dict[str, tuple[tuple[tuple[str, ...], bool, bool], ...]] = {
+    "get_entity_info": ((("semantic",), True, False), (("page",), True, False), (("common_chats_page",), False, False)),
+    "get_sync_status": (
+        (("enrollment_enabled",), True, True),
+        (("latest_retained_message",), True, True),
+        (("message_delivery",), True, False),
+    ),
+    "list_topics": ((("topics", "*", "title"), True, True),),
+    "get_folder": ((("definition", "source_position"), True, True),),
+}
+
+
+def _restore_schema_path(
+    target: dict[str, object], source: dict[str, object], path: tuple[str, ...], required: bool
+) -> None:
+    for part in path[:-1]:
+        if part == "*":
+            target = t.cast(dict[str, object], target["items"])
+            source = t.cast(dict[str, object], source["items"])
+        else:
+            target = t.cast(dict[str, object], t.cast(dict[str, object], target["properties"])[part])
+            source = t.cast(dict[str, object], t.cast(dict[str, object], source["properties"])[part])
+    key = path[-1]
+    t.cast(dict[str, object], target["properties"])[key] = deepcopy(
+        t.cast(dict[str, object], source["properties"])[key]
+    )
+    if required:
+        fields = t.cast(list[str], target["required"])
+        if key not in fields:
+            fields.append(key)
+
+
+def _restore_payload_path(target: object, source: object, path: tuple[str, ...]) -> None:
+    if path[0] == "*":
+        if isinstance(target, list) and isinstance(source, list):
+            for dst, src in zip(target, source, strict=True):
+                _restore_payload_path(dst, src, path[1:])
+    elif isinstance(target, dict) and isinstance(source, dict):
+        key = path[0]
+        if key in source:
+            if len(path) == 1:
+                target[key] = deepcopy(source[key])
+            elif key in target:
+                _restore_payload_path(target[key], source[key], path[1:])
+
+
+def preserve_meaningful_nulls(name: str, original: dict[str, object], output: dict[str, object]) -> None:
+    """Restore explicitly supplied semantic nulls after generic payload cleanup."""
+    for path, preserve_payload, _ in _MEANINGFUL_NULLS.get(name, ()):
+        if preserve_payload:
+            _restore_payload_path(output, original, path)
+
+
 def _registered_output_schema(name: str, schema: dict[str, object] | None) -> dict[str, object] | None:
     temporal = normalize_temporal_output_schema(schema)
     normalized = normalize_output_schema(temporal)
-    if name == "get_entity_info" and normalized is not None and temporal is not None:
-        properties = t.cast(dict[str, object], normalized["properties"])
-        original = t.cast(dict[str, object], temporal["properties"])
-        for key in ("semantic", "page"):
-            if key in original:
-                properties[key] = deepcopy(original[key])
-        if "$defs" in temporal:
+    if normalized is not None and temporal is not None:
+        for path, _, required in _MEANINGFUL_NULLS.get(name, ()):
+            _restore_schema_path(normalized, temporal, path, required)
+        if name == "get_entity_info" and "$defs" in temporal:
             normalized["$defs"] = deepcopy(temporal["$defs"])
-    _restore_sync_status_schema(name, normalized, temporal)
-    _restore_topic_and_folder_schema(name, normalized, temporal)
     if name in ASSESSMENT_TOOLS and normalized is not None:
         properties = t.cast(dict[str, object], normalized["properties"])
         properties["assessment"] = deepcopy(ASSESSMENT_SCHEMA)
     return _protection_output_schema(normalized)
-
-
-def _restore_topic_and_folder_schema(
-    name: str, normalized: dict[str, object] | None, temporal: dict[str, object] | None
-) -> None:
-    """Preserve semantic null at the exact topic and folder property paths."""
-    if normalized is not None and temporal is not None and name in {"list_topics", "get_folder"}:
-        target = t.cast(dict[str, object], normalized["properties"])
-        original = t.cast(dict[str, object], temporal["properties"])
-        if name == "list_topics":
-            target_node = t.cast(dict[str, object], t.cast(dict[str, object], target["topics"])["items"])
-            original_node = t.cast(dict[str, object], t.cast(dict[str, object], original["topics"])["items"])
-            key = "title"
-        else:
-            target_node = t.cast(dict[str, object], target["definition"])
-            original_node = t.cast(dict[str, object], original["definition"])
-            key = "source_position"
-        t.cast(dict[str, object], target_node["properties"])[key] = deepcopy(
-            t.cast(dict[str, object], original_node["properties"])[key]
-        )
-        required = t.cast(list[str], target_node["required"])
-        if key not in required:
-            required.append(key)
-
-
-def _restore_sync_status_schema(
-    name: str, normalized: dict[str, object] | None, temporal: dict[str, object] | None
-) -> None:
-    if name != "get_sync_status" or normalized is None or temporal is None:
-        return
-    properties = t.cast(dict[str, object], normalized["properties"])
-    original = t.cast(dict[str, object], temporal["properties"])
-    for key in ("enrollment_enabled", "latest_retained_message", "message_delivery"):
-        properties[key] = deepcopy(original[key])
-    required = t.cast(list[str], normalized["required"])
-    for key in ("enrollment_enabled", "latest_retained_message"):
-        if key not in required:
-            required.append(key)
 
 
 def _protection_output_schema(schema: dict[str, object] | None) -> dict[str, object] | None:

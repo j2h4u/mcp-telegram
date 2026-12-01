@@ -2180,8 +2180,7 @@ def _ensure_demand_runtime(
         ctx.handler_manager.bind_demand_sink(demand_runtime.coordinator)
     if ctx.draft_owner is not None:
         ctx.draft_owner.bind_demand_sink(demand_runtime.coordinator)
-    entity_service = ctx.api_server._get_entity_info_service()
-    entity_service.bind_demand_sink(demand_runtime.coordinator)
+    ctx.api_server._get_entity_info_service()
     for producer in (ctx.fact_hydration_worker, ctx.folder_projection_worker):
         bind = getattr(producer, "bind_demand_sink", None)
         if callable(bind):
