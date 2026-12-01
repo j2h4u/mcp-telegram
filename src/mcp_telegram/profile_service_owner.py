@@ -63,9 +63,12 @@ class ProfileServiceOwner:
             client=client,
             dm_peer_ids=lambda: {
                 row[0]
-                for row in conn.execute(
-                    "SELECT dialog_id FROM synced_dialogs WHERE dialog_id > 0 AND status != 'access_lost'"
-                ).fetchall()
+                for row in cast(
+                    list[tuple[int]],
+                    conn.execute(
+                        "SELECT dialog_id FROM synced_dialogs WHERE dialog_id > 0 AND status != 'access_lost'"
+                    ).fetchall(),
+                )
             },
             self_id=None,
             self_profile=None,

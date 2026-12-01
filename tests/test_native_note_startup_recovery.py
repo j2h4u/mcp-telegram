@@ -197,8 +197,8 @@ async def test_recovery_offer_failure_routes_to_critical_shutdown() -> None:
     async def fail(_entity_id: int) -> bool:
         raise OSError("storage unavailable")
 
+    service = SimpleNamespace(request_note_reconciliation=fail)
     server = SimpleNamespace(
-        _get_entity_info_service=lambda: SimpleNamespace(request_note_reconciliation=fail),
         _ready=True,
         startup_detail="",
     )
@@ -212,7 +212,7 @@ async def test_recovery_offer_failure_routes_to_critical_shutdown() -> None:
         shutdown_event=asyncio.Event(),
         writer=Writer(),
         api_server=server,
-        profile_owner=SimpleNamespace(get=server._get_entity_info_service),
+        profile_owner=SimpleNamespace(get=lambda: service),
         shutdown_request=shutdown,
         rpc_observation_sink=None,
     )
