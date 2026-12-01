@@ -16,5 +16,3 @@ def has_unresolved_peer_operation(
         ).fetchone()
         is not None
     )
-
-
