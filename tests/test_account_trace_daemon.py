@@ -174,6 +174,40 @@ async def test_rich_evidence_budget_continues_after_last_emitted_message(
 
 
 @pytest.mark.asyncio
+async def test_trace_composition_evidence_preserves_captured_and_unknown_facts(
+    trace_server: tuple[DaemonAPIServer, sqlite3.Connection, AsyncMock],
+    trace_service: DaemonAccountTraceService,
+) -> None:
+    _, conn, client = trace_server
+    _forbid_trace_acquisition(client)
+    seed_entity(conn, entity_id=101, name="Alice")
+    seed_dialog(conn, dialog_id=-100123, name="Channel", dialog_type="Channel")
+    seed_synced_dialog(conn, dialog_id=-100123)
+    for message_id in (1, 2, 3):
+        seed_message(conn, dialog_id=-100123, message_id=message_id, sent_at=message_id, sender_id=101)
+    conn.execute(
+        "UPDATE messages SET rich_message=?, formatting_text=?, formatting_entities=? WHERE message_id=2",
+        ('{"_":"RichMessage","blocks":[]}', "😀", '[{"_":"MessageEntityBold","offset":0,"length":2}]'),
+    )
+    conn.execute("UPDATE messages SET rich_message='null', formatting_entities='[]' WHERE message_id=3")
+    conn.commit()
+    page = _dict((await trace_service._trace_account_messages(
+        {"exact_account_id": 101, "exact_dialog_id": -100123, "limit": 3}
+    ))["data"])
+    items = {item["message_id"]: item for group in cast(list[dict], page["groups"]) for item in group["evidence"]}
+    assert items[1]["rich_message_status"] == "unknown"
+    assert "rich_media_reference_gaps" not in items[1]
+    assert items[1]["formatting_entities"] is None
+    assert items[2]["rich_message_status"] == "complete"
+    assert items[2]["rich_media_reference_gaps"] == {"missing_photo_ids": [], "missing_document_ids": []}
+    assert items[2]["formatting_text"] == "😀"
+    assert items[2]["formatting_entities"][0]["length"] == 2
+    assert items[3]["rich_message_status"] == "absent"
+    assert "rich_media_reference_gaps" not in items[3]
+    assert items[3]["formatting_entities"] == []
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("navigation", ["", 0, False, [], {}])
 @pytest.mark.parametrize("goal", ["observed", "best_effort_visible"])
 async def test_trace_rejects_invalid_navigation_before_resolution(

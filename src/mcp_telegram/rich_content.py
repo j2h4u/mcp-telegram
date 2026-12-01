@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Literal, cast
 
-from .message_composition import normalize_telegram_fact
+from .message_composition import decode_formatting_entities, normalize_telegram_fact
 
 RichStatus = Literal["unknown", "absent", "complete", "partial"]
 RichTextStatus = Literal["complete", "unsupported"]
@@ -202,4 +202,19 @@ def rich_media_reference_gaps(tree: dict[str, object]) -> dict[str, list[int]]:
     return {
         "missing_photo_ids": sorted(missing["photos"]),
         "missing_document_ids": sorted(missing["documents"]),
+    }
+
+
+def composition_evidence(
+    rich_payload: str | None, formatting_text: object, formatting_payload: str | None
+) -> dict[str, object]:
+    """Project stored composition facts into evidence for local readers."""
+    rich, status, text_status = decode_rich_message(rich_payload)
+    return {
+        "rich_message": rich,
+        **({"rich_media_reference_gaps": rich_media_reference_gaps(rich)} if rich is not None else {}),
+        "rich_message_status": status,
+        "rich_text_status": text_status,
+        "formatting_text": formatting_text,
+        "formatting_entities": decode_formatting_entities(formatting_payload),
     }

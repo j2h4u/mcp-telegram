@@ -291,18 +291,9 @@ def _text_evidence(row: tuple[object, ...]) -> dict[str, object] | None:
 
 
 def _composition_evidence(values: tuple[object, ...]) -> dict[str, object]:
-    from .message_composition import decode_formatting_entities
-    from .rich_content import decode_rich_message, rich_media_reference_gaps
+    from .rich_content import composition_evidence
 
-    rich, status, text_status = decode_rich_message(cast(str | None, values[0]))
-    return {
-        "rich_message": rich,
-        **({"rich_media_reference_gaps": rich_media_reference_gaps(rich)} if rich is not None else {}),
-        "rich_message_status": status,
-        "rich_text_status": text_status,
-        "formatting_text": values[1],
-        "formatting_entities": decode_formatting_entities(cast(str | None, values[2])),
-    }
+    return composition_evidence(cast(str | None, values[0]), values[1], cast(str | None, values[2]))
 
 
 def _summary(kind: object) -> str:
