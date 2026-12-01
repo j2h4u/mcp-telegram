@@ -56,7 +56,6 @@ class TelethonTelegramTopicGateway:
 
     def __init__(self, client: TopicClient) -> None:
         self._client = client
-        self._emoji_alt_by_id: dict[int, str] = {}
 
     async def fetch_entity(self, dialog_id: int) -> object:
         try:
@@ -102,7 +101,7 @@ class TelethonTelegramTopicGateway:
         page = result.topics
         if any(not isinstance(topic, (ForumTopic, ForumTopicDeleted)) for topic in page):
             raise TopicSourceUnavailableError("topic_constructor_unknown")
-        topics = tuple(_topic_fact(topic, self._emoji_alt_by_id) for topic in page if isinstance(topic, ForumTopic))
+        topics = tuple(_topic_fact(topic) for topic in page if isinstance(topic, ForumTopic))
         deleted = tuple(int(topic.id) for topic in page if isinstance(topic, ForumTopicDeleted))
         return TopicPage(
             topics,
@@ -127,12 +126,11 @@ def _page_cursor(result: _TopicsResultLike, cursor: TopicCursor, count: int) -> 
     return TopicCursor(_timestamp(date), offset_id, offset_topic)
 
 
-def _topic_fact(topic: _TopicLike, emoji_by_id: dict[int, str]) -> TopicFact:
+def _topic_fact(topic: _TopicLike) -> TopicFact:
     return TopicFact(
         topic_id=int(topic.id),
         title=topic.title or "",
         icon_emoji_id=topic.icon_emoji_id,
-        icon_emoji=emoji_by_id.get(topic.icon_emoji_id) if topic.icon_emoji_id is not None else None,
         icon_color=_optional_int(getattr(topic, "icon_color", None)),
         date=_timestamp(topic.date),
         is_general=_is_general(topic),

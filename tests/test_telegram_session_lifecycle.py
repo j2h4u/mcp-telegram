@@ -154,6 +154,7 @@ async def test_composition_failure_closes_client_before_releasing_session_lease(
         close_rpc_scheduler=close_scheduler,
         bind_session_lease=bind_lease,
         set_shutdown_requested=bind_shutdown,
+        retained_auth_scope=lambda: None,
         capture_image_scope=scope.capture,
         claim_image_scope=scope.claim,
     )
