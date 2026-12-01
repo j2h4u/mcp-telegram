@@ -191,9 +191,13 @@ async def test_trace_composition_evidence_preserves_captured_and_unknown_facts(
     )
     conn.execute("UPDATE messages SET rich_message='null', formatting_entities='[]' WHERE message_id=3")
     conn.commit()
-    page = _dict((await trace_service._trace_account_messages(
-        {"exact_account_id": 101, "exact_dialog_id": -100123, "limit": 3}
-    ))["data"])
+    page = _dict(
+        (
+            await trace_service._trace_account_messages(
+                {"exact_account_id": 101, "exact_dialog_id": -100123, "limit": 3}
+            )
+        )["data"]
+    )
     items = {item["message_id"]: item for group in cast(list[dict], page["groups"]) for item in group["evidence"]}
     assert items[1]["rich_message_status"] == "unknown"
     assert "rich_media_reference_gaps" not in items[1]
