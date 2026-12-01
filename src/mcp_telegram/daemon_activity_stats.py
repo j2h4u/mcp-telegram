@@ -491,7 +491,9 @@ def _matching_activity_dialog_ids(
     return [int(cast(int | str, row[0])) for row in rows]
 
 
-def _query_activity_rows(conn: sqlite3.Connection, request: _RecentActivityRequest) -> list[tuple[object, ...]]:
+def _query_activity_rows(
+    conn: sqlite3.Connection, request: _RecentActivityRequest
+) -> tuple[list[tuple[object, ...]], bool]:
     topic_rows = cast(
         list[tuple[object, ...]],
         conn.execute("SELECT DISTINCT dialog_id FROM topic_metadata").fetchall(),
@@ -515,11 +517,11 @@ def _query_activity_rows(conn: sqlite3.Connection, request: _RecentActivityReque
             in request.dialog_kinds
         ]
         if not allowed_ids:
-            return []
+            return [], False
         filters += " AND m.dialog_id IN (SELECT CAST(value AS INTEGER) FROM json_each(?))"
         params.append(json.dumps(allowed_ids))
 
-    params.append(request.limit)
+    params.append(request.limit + 1)
     rows = cast(
         list[tuple[object, ...]],
         conn.execute(
@@ -527,9 +529,12 @@ def _query_activity_rows(conn: sqlite3.Connection, request: _RecentActivityReque
             params,
         ).fetchall(),
     )
+    has_more = len(rows) > request.limit
+    if has_more:
+        rows = rows[1:]
     if request.dialog_kinds == ["all"]:
         identities = read_dialog_identities(conn, (int(cast(int | str, row[0])) for row in rows))
-    return _project_activity_rows(rows, identities, topic_dialogs)
+    return _project_activity_rows(rows, identities, topic_dialogs), has_more
 
 
 def _activity_text_links(
@@ -870,22 +875,7 @@ class DaemonActivityStatsService:
 
     @staticmethod
     def _recent_activity_sync(conn: sqlite3.Connection, parsed: _RecentActivityRequest) -> dict[str, object]:
-        rows = _query_activity_rows(conn, parsed)
-
-        state_rows = dict(
-            cast(list[tuple[str, str]], conn.execute("SELECT key, value FROM activity_sync_state").fetchall())
-        )
-        backfill_complete = state_rows.get("backfill_complete") == "1"
-        backfill_started = state_rows.get("backfill_started_at") is not None
-        last_sync_at_str = state_rows.get("last_sync_at")
-        last_sync_at: int | None = _coerce_int(last_sync_at_str, 0) if last_sync_at_str else None
-
-        if backfill_complete:
-            scan_status = "complete"
-        elif backfill_started:
-            scan_status = "in_progress"
-        else:
-            scan_status = "never_run"
+        rows, has_more = _query_activity_rows(conn, parsed)
 
         links_by_msg = _activity_text_links(conn, rows)
 
@@ -903,7 +893,6 @@ class DaemonActivityStatsService:
                 "sent_after": parsed.sent_after,
                 "sent_before": parsed.sent_before,
                 "text_query": parsed.text_query,
-                "scan_status": scan_status,
-                "scanned_at": last_sync_at,
+                "has_more_local_matches": has_more,
             },
         }
