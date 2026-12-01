@@ -190,20 +190,23 @@ def test_snapshot_absence_preserves_inaccessible_draft_and_realtime_clear_applie
 
 def test_authoritative_absence_is_revision_idempotent(
     projection: tuple[sqlite3.Connection, SQLiteDraftProjection],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     conn, repository = projection
     scope = DraftScope(100, 200)
     repository.apply_realtime(_present(scope, 1, "body", source=DraftObservationSource.REALTIME))
     first_claim_token = _claim(repository, 2)
+    monkeypatch.setattr("mcp_telegram.drafts.sqlite_projection.time.time", lambda: _at(4).timestamp())
     first = repository.apply_snapshot(
         [],
         _coverage(0),
         claim_token=first_claim_token,
     )
     assert first.revision is not None
-    first_current = _current_row(conn, scope)
+    first_current = _current(conn, scope)
 
     second_claim_token = _claim(repository, 3)
+    monkeypatch.setattr("mcp_telegram.drafts.sqlite_projection.time.time", lambda: _at(5).timestamp())
     second = repository.apply_snapshot(
         [],
         _coverage(0),
@@ -211,7 +214,9 @@ def test_authoritative_absence_is_revision_idempotent(
     )
 
     assert second.revision is None
-    assert _current_row(conn, scope) == first_current
+    second_current = _current(conn, scope)
+    assert first_current == ("cleared", None, "snapshot_absence", int(_at(4).timestamp()), first.revision, None)
+    assert second_current == ("cleared", None, "snapshot_absence", int(_at(5).timestamp()), first.revision, None)
 
 
 def test_conflicting_snapshot_observations_preserve_claim_for_due_restore(
