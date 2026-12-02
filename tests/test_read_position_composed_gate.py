@@ -56,7 +56,10 @@ async def test_composed_read_position_dispatches_and_persists(wire: _WireHarness
     path = tmp_path / "sync.db"
     with closing(_open_sync_db(path)) as seed:
         seed.execute("UPDATE dialog_directory_state SET account_id=42 WHERE singleton=1")
+        _insert_synced_dialog(seed, 54, status="synced", enrollment_enabled=True)
         _insert_synced_dialog(seed, 55, status="synced", enrollment_enabled=True)
+        seed.execute("UPDATE synced_dialogs SET read_position_attempt_count=1 WHERE dialog_id=54")
+        seed.commit()
     conn = open_sync_db_reader(path)
     feedback = sqlite3.connect(":memory:")
     writer = await SQLiteWriter.open(path)
@@ -71,12 +74,13 @@ async def test_composed_read_position_dispatches_and_persists(wire: _WireHarness
 
             async def run(selected: WorkRevision) -> SliceOutcome:
                 return await _initialize_read_positions(
-                    cast(_DaemonClient, gate), conn, asyncio.Event(), writer=writer, max_dialogs=100, selected=selected
+                    cast(_DaemonClient, gate), conn, asyncio.Event(), writer=writer, max_dialogs=1, selected=selected
                 )
 
             adapter = ReadReceiptDemandAdapter(conn, run, account_id=42, writer=writer)
             status = adapter.status(time.time())
             assert status is not None and status.selected is not None
+            assert status.selected.key.target == "dialog:55"
             task = asyncio.create_task(adapter.run_slice(RpcAttemptBudget(limit=1, selected=status.selected)))
             dialog = _dialog(55, 7)
             dialog.read_inbox_max_id = 7

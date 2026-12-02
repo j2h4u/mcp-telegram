@@ -634,7 +634,8 @@ def _read_receipt_status_rows(conn: sqlite3.Connection, target_id: int | None, l
             "OR EXISTS (SELECT 1 FROM messages m WHERE m.dialog_id=sd.dialog_id "
             "AND m.is_deleted=0 AND m.is_service=0 AND m.out=0 "
             "AND m.message_id>COALESCE(sd.read_inbox_max_id,-1))) "
-            f"{where_target}ORDER BY COALESCE(sd.read_position_next_attempt_at,0), sd.dialog_id LIMIT ?",
+            f"{where_target}ORDER BY COALESCE(sd.read_position_next_attempt_at,0), "
+            "COALESCE(sd.read_position_attempt_count,0), sd.dialog_id LIMIT ?",
             params,
         ).fetchall(),
     )
