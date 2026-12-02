@@ -1568,6 +1568,7 @@ async def _compose_sync_main_context(  # noqa: PLR0913, PLR0914, PLR0915 - compo
         chat_avatar_history_port,
     )
 
+    folder_read_lock = asyncio.Lock()
     api_server = DaemonAPIServer(
         conn,
         cast(DaemonClientLike, client),
@@ -1582,7 +1583,7 @@ async def _compose_sync_main_context(  # noqa: PLR0913, PLR0914, PLR0915 - compo
             due_at=due_at,
             priority=HydrationPriority.BACKFILL,
         ),
-        folder_projection_reproject=lambda: _ensure_folder_projection(folder_repository, writer),
+        folder_projection_reproject=lambda: _ensure_folder_projection(db_path, writer, folder_read_lock),
         group_profile_port=group_profile_port,
         user_profile_port=user_profile_port,
         channel_profile_port=channel_profile_port,
@@ -1703,8 +1704,24 @@ async def _compose_sync_main_context(  # noqa: PLR0913, PLR0914, PLR0915 - compo
     return ctx
 
 
-async def _ensure_folder_projection(repository: SQLiteFolderSnapshotRepository, writer: SQLiteWriter) -> int | None:
-    expiry = repository.next_mute_expiry()
+async def _ensure_folder_projection(db_path: Path, writer: SQLiteWriter, read_lock: asyncio.Lock) -> int | None:
+    def read_expiry() -> int | None:
+        with closing(open_sync_db_reader(db_path)) as reader:
+            return SQLiteFolderSnapshotRepository(reader).next_mute_expiry()
+
+    async with read_lock:
+        task = asyncio.create_task(asyncio.to_thread(read_expiry))
+        try:
+            expiry = await asyncio.shield(task)
+        except asyncio.CancelledError:
+            while not task.done():
+                try:
+                    await asyncio.wait({task})
+                except asyncio.CancelledError:
+                    continue
+            if not task.cancelled():
+                task.exception()
+            raise
     now = int(time.time())
     if expiry is None or now < expiry:
         return None
