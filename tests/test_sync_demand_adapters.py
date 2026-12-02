@@ -1546,6 +1546,7 @@ async def test_access_probe_adapter_persists_probe_to_gap_fill_handoff(conn: sql
         dialog_id: int,
         *,
         expected_completion_generation: int | None = None,
+        expected_revision: str | None = None,
         profile_owner_account_id: int | None = None,
         membership_observer: Callable[[MembershipSignalCounts], None] | None = None,
         access_loss_observer: Callable[[MembershipSignalCounts], None] | None = None,
@@ -1555,6 +1556,7 @@ async def test_access_probe_adapter_persists_probe_to_gap_fill_handoff(conn: sql
         result = await original_gap_slice(
             dialog_id,
             expected_completion_generation=expected_completion_generation,
+            expected_revision=expected_revision,
             profile_owner_account_id=profile_owner_account_id,
             membership_observer=membership_observer,
             access_loss_observer=access_loss_observer,
@@ -2295,3 +2297,43 @@ async def test_delayed_access_loss_persists_rpc_error_time(conn: sqlite3.Connect
     assert conn.execute(
         "SELECT occurred_at FROM conversation_history_events WHERE dialog_id=? AND kind='access_lost'", (dialog_id,)
     ).fetchone() == (1001,)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["status", "account", "generation"])
+async def test_delta_rechecks_selected_scope_before_rpc(conn: sqlite3.Connection, change: str) -> None:
+    dialog_id = 299
+    _seed_history_dialog(conn, dialog_id, status="synced", last_delta_checked_at=100)
+    conn.execute("UPDATE synced_dialogs SET delta_message_id=10 WHERE dialog_id=?", (dialog_id,))
+    conn.commit()
+
+    async def forbidden_rpc(request: GetHistoryRequest) -> object:
+        raise AssertionError(f"stale selection dispatched {request}")
+
+    worker = DeltaSyncWorker(
+        TelethonForwardGapPageAdapter(_ForwardHistoryClient(forbidden_rpc)),
+        conn,
+        asyncio.Event(),
+        writer=inline_writer(conn),
+    )
+    adapter = DeltaGapFillDemandAdapter(worker, account_id=123)
+    selected = _selected_budget(adapter)
+    persist = adapter._persist_peer_cursor
+
+    def change_after_validation(db: sqlite3.Connection, peer: int) -> None:
+        persist(db, peer)
+        if change == "status":
+            db.execute("UPDATE synced_dialogs SET status='access_lost' WHERE dialog_id=?", (peer,))
+        elif change == "account":
+            db.execute("UPDATE dialog_directory_state SET account_id=456 WHERE singleton=1")
+        else:
+            db.execute(
+                "UPDATE synced_dialogs SET delta_refresh_generation=delta_refresh_generation+1 WHERE dialog_id=?",
+                (peer,),
+            )
+        db.commit()
+
+    with patch.object(adapter, "_persist_peer_cursor", side_effect=change_after_validation):
+        with patch("mcp_telegram.delta_sync.time.time", return_value=10_000):
+            outcome = await adapter.run_slice(selected)
+    assert outcome.kind is SliceOutcomeKind.STALE

@@ -56,7 +56,6 @@ from .messages.sqlite_bundle import (
 from .observation_order import allocate_observation_order
 from .reactions.contracts import ReactionAggregateSource, ReactionObservationBoundary
 from .reactions.persistence import allocate_observation_boundary
-from .sqlite_values import row_first_int
 from .sqlite_writer import SQLiteWriter
 from .sync_read_model import (
     DM_DELETION_POLICY_VERSION,
@@ -173,17 +172,14 @@ _DM_GAP_SCAN_STATE_KEY = DM_DELETION_RECONCILIATION_STATE_KEY
 _DM_GAP_SCAN_POLICY_VERSION = DM_DELETION_POLICY_VERSION
 
 _SELECT_SYNCED_DIALOGS_FOR_DELTA_SQL = """
-SELECT sd.dialog_id, sd.last_synced_at, sd.last_delta_checked_at, sd.delta_refresh_requested_at, sd.delta_message_id, sd.delta_retry_at
+SELECT sd.dialog_id, sd.last_synced_at, sd.last_delta_checked_at, sd.delta_refresh_requested_at, sd.delta_message_id, sd.delta_retry_at, sd.delta_refresh_generation,
+       COALESCE(g.value, 0), COALESCE(pc.value, 0)
 FROM synced_dialogs sd
+LEFT JOIN daemon_state g ON g.key = 'delta_completion_generation:' || sd.dialog_id
+LEFT JOIN daemon_state pc ON pc.key = 'delta_peer_cursor'
 JOIN full_history_enrollment fhe ON fhe.dialog_id = sd.dialog_id AND fhe.enabled = 1
 WHERE sd.status = 'synced'
-
-ORDER BY
-    CASE WHEN sd.delta_refresh_requested_at IS NULL THEN 1 ELSE 0 END,
-    COALESCE(sd.delta_refresh_requested_at, sd.last_delta_checked_at, sd.last_synced_at, 0),
-    sd.dialog_id
 """
-_SELECT_DELTA_MESSAGE_ID_SQL = "SELECT COALESCE(delta_message_id, 0) FROM synced_dialogs WHERE dialog_id = ?"
 
 
 def _delta_completion_generation_key(dialog_id: int) -> str:
@@ -488,6 +484,7 @@ class DeltaSyncWorker:
         dialog_id: int,
         *,
         expected_completion_generation: int | None = None,
+        expected_revision: str | None = None,
         profile_owner_account_id: int | None = None,
         membership_observer: Callable[[MembershipSignalCounts], None] | None = None,
         access_loss_observer: Callable[[MembershipSignalCounts], None] | None = None,
@@ -495,18 +492,38 @@ class DeltaSyncWorker:
     ) -> int:
         """Fetch and commit one resumable forward-history page."""
         self._reset_delta_slice_state()
-        if not full_history_enabled(self._conn, dialog_id):
+
+        def read_start(conn: sqlite3.Connection) -> tuple[int, int] | None:
+            if not full_history_enabled(conn, dialog_id):
+                return None
+            row = cast(
+                tuple[int, int | None] | None,
+                conn.execute(
+                    "SELECT COALESCE(delta_message_id,0),delta_refresh_generation FROM synced_dialogs WHERE dialog_id=?",
+                    (dialog_id,),
+                ).fetchone(),
+            )
+            if row is None:
+                return None
+            cursor, generation = int(row[0]), int(row[1] or 0)
+            if expected_revision is not None and expected_revision != (
+                f"{cursor}:{generation}:{_delta_completion_generation(conn, dialog_id)}"
+            ):
+                return None
+            return cursor, generation
+
+        start = await self._writer.run(read_start)
+        if start is None:
+            self._last_delta_slice_stale = True
             return 0
-        cursor = self._delta_message_id(dialog_id)
-        generation_row = cast(
-            tuple[int],
-            self._conn.execute(
-                "SELECT delta_refresh_generation FROM synced_dialogs WHERE dialog_id=?", (dialog_id,)
-            ).fetchone(),
-        )
-        generation = generation_row[0]
+        cursor, generation = start
         outcome = await self._collect_delta_slice(
-            dialog_id, cursor, generation, profile_owner_account_id, access_loss_observer
+            dialog_id,
+            cursor,
+            generation,
+            profile_owner_account_id,
+            access_loss_observer,
+            expected_completion_generation=expected_completion_generation,
         )
         if outcome.result is not None:
             return outcome.result
@@ -532,27 +549,57 @@ class DeltaSyncWorker:
         self._last_delta_slice_skipped = False
         self._last_delta_page_metrics = {}
 
-    def _delta_message_id(self, dialog_id: int) -> int:
-        row = cast(
-            tuple[object | None, ...] | None,
-            self._conn.execute(_SELECT_DELTA_MESSAGE_ID_SQL, (dialog_id,)).fetchone(),
-        )
-        return row_first_int(row)
-
-    async def _collect_delta_slice(
+    async def _collect_delta_slice(  # noqa: PLR0913
         self,
         dialog_id: int,
         max_known_id: int,
         generation: int,
         owner: int | None,
         observer: Callable[[MembershipSignalCounts], None] | None,
+        *,
+        expected_completion_generation: int | None = None,
     ) -> _DeltaFetchOutcome:
         scope = self._history_port.capture_scope()
-        if scope is None:
+        if scope is None or (owner is not None and scope.scope.account_id != owner):
             self._last_delta_slice_stale = True
             return _DeltaFetchOutcome([], 0)
 
-        return await self._collect_delta_slice_scoped(dialog_id, max_known_id, generation, owner, observer, scope)
+        observation = await self._writer.run(
+            lambda conn: self._prepare_delta_observation(
+                conn, dialog_id, max_known_id, generation, scope, expected_completion_generation
+            )
+        )
+        if observation is None or not self._history_port.claim_scope(scope):
+            self._last_delta_slice_stale = True
+            return _DeltaFetchOutcome([], 0)
+        return await self._collect_delta_slice_scoped(
+            dialog_id, max_known_id, generation, owner, observer, scope, observation
+        )
+
+    @staticmethod
+    def _prepare_delta_observation(  # noqa: PLR0913, PLR0917
+        conn: sqlite3.Connection,
+        dialog_id: int,
+        max_known_id: int,
+        generation: int,
+        scope: ScopeToken,
+        expected_completion_generation: int | None,
+    ) -> tuple[int, int, int] | None:
+        with write_transaction(conn):
+            if expected_completion_generation is not None and (
+                not full_history_enabled(conn, dialog_id)
+                or bound_profile_account(conn) != scope.scope.account_id
+                or conn.execute(
+                    "SELECT 1 FROM synced_dialogs WHERE dialog_id=? AND status='synced'", (dialog_id,)
+                ).fetchone()
+                is None
+                or not _delta_selection_is_current(
+                    conn, dialog_id, max_known_id, generation, expected_completion_generation
+                )
+            ):
+                return None
+            identity_revision = ensure_dialog_identity_baseline(conn, dialog_id)
+            return identity_revision, int(time.time()), allocate_observation_order(conn)
 
     async def _collect_delta_slice_scoped(  # noqa: PLR0911, PLR0913, PLR0917 - distinct RPC outcomes
         self,
@@ -562,14 +609,9 @@ class DeltaSyncWorker:
         owner: int | None,
         observer: Callable[[MembershipSignalCounts], None] | None,
         scope: ScopeToken,
+        observation: tuple[int, int, int],
     ) -> _DeltaFetchOutcome:
-        def prepare_observation(conn: sqlite3.Connection) -> tuple[int, int, int]:
-            with write_transaction(conn):
-                identity_revision = ensure_dialog_identity_baseline(conn, dialog_id)
-                reaction_observed_at = int(time.time())
-                return identity_revision, reaction_observed_at, allocate_observation_order(conn)
-
-        identity_revision, reaction_observed_at, observation_order = await self._writer.run(prepare_observation)
+        identity_revision, reaction_observed_at, observation_order = observation
         try:
             page = await self._history_port.fetch_page(
                 dialog_id,
@@ -955,6 +997,7 @@ class DeltaGapFillDemandAdapter:
             await self._worker.fetch_delta_slice_for_dialog(
                 dialog_id,
                 expected_completion_generation=expected_completion_generation,
+                expected_revision=budget.selected.revision if budget.selected is not None else None,
                 profile_owner_account_id=self._account_id,
                 membership_observer=self._membership_observer,
                 access_loss_observer=self._access_loss_observer,
@@ -978,11 +1021,18 @@ class DeltaGapFillDemandAdapter:
 
     def status(self, now: float, *, excluded: frozenset[WorkRevision] = frozenset()) -> DemandStatus | None:
         """Report the oldest local delta release boundary without writes."""
+        return self.snapshot_status(self._worker._conn, now, excluded)
+
+    def snapshot_status(
+        self, conn: sqlite3.Connection, now: float, excluded: frozenset[WorkRevision]
+    ) -> DemandStatus | None:
         rows = cast(
-            list[tuple[int, int | None, int | None, int | None, int | None, int | None]],
-            self._worker._conn.execute(_SELECT_SYNCED_DIALOGS_FOR_DELTA_SQL).fetchall(),
+            list[
+                tuple[int, int | None, int | None, int | None, int | None, int | None, int | None, str | int, str | int]
+            ],
+            conn.execute(_SELECT_SYNCED_DIALOGS_FOR_DELTA_SQL).fetchall(),
         )
-        peer_cursor = self._peer_cursor()
+        peer_cursor = int(rows[0][8]) if rows else 0
         candidates = [self._candidate(row, excluded) for row in rows]
         usable = [candidate for candidate in candidates if candidate is not None]
         if not usable:
@@ -991,30 +1041,16 @@ class DeltaGapFillDemandAdapter:
         release, _, selected = min(ready or usable, key=lambda item: (item[1] <= peer_cursor, item[1]))
         return DemandStatus(release_at=release, selected=selected)
 
-    def _peer_cursor(self) -> int:
-        row = cast(
-            tuple[str] | None,
-            self._worker._conn.execute("SELECT value FROM daemon_state WHERE key='delta_peer_cursor'").fetchone(),
-        )
-        return int(row[0]) if row else 0
-
     def _candidate(
         self,
-        row: tuple[int, int | None, int | None, int | None, int | None, int | None],
+        row: tuple[int, int | None, int | None, int | None, int | None, int | None, int | None, str | int, str | int],
         excluded: frozenset[WorkRevision],
     ) -> tuple[float, int, WorkRevision] | None:
-        dialog_id, last_synced, last_checked, requested, cursor, retry = row
+        dialog_id, last_synced, last_checked, requested, cursor, retry, generation, completion, _ = row
         dialog_id = int(dialog_id)
-        generation_row = cast(
-            tuple[int | None] | None,
-            self._worker._conn.execute(
-                "SELECT delta_refresh_generation FROM synced_dialogs WHERE dialog_id=?", (dialog_id,)
-            ).fetchone(),
-        )
-        generation = int(generation_row[0] or 0) if generation_row else 0
         selected = WorkRevision(
             WorkKey(self.demand_kind, self._account_id, f"dialog:{dialog_id}"),
-            f"{int(cursor or 0)}:{generation}:{_delta_completion_generation(self._worker._conn, dialog_id)}",
+            f"{int(cursor or 0)}:{int(generation or 0)}:{int(completion or 0)}",
         )
         if selected in excluded:
             return None
@@ -1029,24 +1065,25 @@ class DeltaGapFillDemandAdapter:
         if selected is None:
             raise RuntimeError("delta gap slice requires an owner-selected revision")
         now = time.time()
-        validation = self._validate_selected(selected, now)
+        validation = await self._worker._writer.run(lambda conn: self._validate_selected(conn, selected, now))
         if validation is not None:
             return validation
         dialog_id = int(selected.key.target.split(":", 1)[1])
         await self._dispatch_slice(selected, budget, dialog_id)
         return self._slice_outcome(selected)
 
-    def _validate_selected(self, selected: WorkRevision, now: float) -> SliceOutcome | None:
+    def _validate_selected(self, conn: sqlite3.Connection, selected: WorkRevision, now: float) -> SliceOutcome | None:
         if selected.key.account_id != self._account_id or selected.key.demand_kind is not self.demand_kind:
             return SliceOutcome(selected, SliceOutcomeKind.STALE)
         dialog_id = _target_dialog_id(selected.key.target, "dialog")
         if dialog_id is None:
             return SliceOutcome(selected, SliceOutcomeKind.STALE)
-        rows = cast(
-            list[tuple[int, int | None, int | None, int | None, int | None, int | None]],
-            self._worker._conn.execute(_SELECT_SYNCED_DIALOGS_FOR_DELTA_SQL).fetchall(),
+        row = cast(
+            tuple[int, int | None, int | None, int | None, int | None, int | None, int | None, str | int, str | int]
+            | None,
+            conn.execute(_SELECT_SYNCED_DIALOGS_FOR_DELTA_SQL + " AND sd.dialog_id = ?", (dialog_id,)).fetchone(),
         )
-        candidate = next((self._candidate(row, frozenset()) for row in rows if row[0] == dialog_id), None)
+        candidate = self._candidate(row, frozenset()) if row else None
         if candidate is None or candidate[2] != selected:
             return SliceOutcome(selected, SliceOutcomeKind.STALE)
         if candidate[0] > now:

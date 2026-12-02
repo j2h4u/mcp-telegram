@@ -397,6 +397,12 @@ def build_durable_coordinator(
         with closing(open_sync_db_reader(dependencies.db_path)) as conn:
             return full_sync.snapshot_status(conn, now, excluded)
 
+    delta = cast(DeltaGapFillDemandAdapter, adapters[DemandKind.DELTA_GAP_FILL])
+
+    def read_delta_status(now: float, excluded: frozenset[WorkRevision]) -> DemandStatus | None:
+        with closing(open_sync_db_reader(dependencies.db_path)) as conn:
+            return delta.snapshot_status(conn, now, excluded)
+
     coordinator = TelegramDemandCoordinator(
         adapters,
         dependencies.shutdown_event,
@@ -405,6 +411,7 @@ def build_durable_coordinator(
         rpc_eligibility=dependencies.client.rpc_eligibility,
         prepare_durable_retry=dependencies.client.prepare_durable_retry,
         full_sync_status_reader=read_full_sync_status,
+        delta_status_reader=read_delta_status,
     )
     dependencies.client.set_rpc_eligibility_observer(coordinator.eligibility_changed)
     return coordinator
