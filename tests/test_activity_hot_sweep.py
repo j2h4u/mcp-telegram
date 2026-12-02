@@ -337,6 +337,63 @@ async def test_hot_activity_adapter_access_skip_preserves_cursor(monkeypatch: py
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("defect", [None, "gap", "delta", "account", "own_only", "scope", "revoked", "stale"])
+async def test_local_coverage_completes_only_proved_window(monkeypatch: pytest.MonkeyPatch, defect: str | None) -> None:
+    with _make_db() as conn:
+        dialog_id = -100100000131
+        _enroll(conn, dialog_id, hot_cursor=10)
+        conn.execute(
+            "UPDATE activity_dialog_state SET hot_page_offset_id=13,hot_window_max_id=15 WHERE dialog_id=?",
+            (dialog_id,),
+        )
+        conn.execute(
+            "UPDATE synced_dialogs SET status='synced',history_depth_complete=1,last_synced_at=1,delta_message_id=15 WHERE dialog_id=?",
+            (dialog_id,),
+        )
+        conn.executemany(
+            "INSERT INTO messages(dialog_id,message_id,sent_at) VALUES(?,?,1)",
+            [(dialog_id, i) for i in range(11, 16) if defect != "gap" or i != 14],
+        )
+        if defect == "delta":
+            conn.execute("UPDATE synced_dialogs SET delta_message_id=14 WHERE dialog_id=?", (dialog_id,))
+        if defect == "account":
+            conn.execute("UPDATE dialog_directory_state SET account_id=124")
+        if defect == "own_only":
+            conn.execute("UPDATE synced_dialogs SET status='own_only' WHERE dialog_id=?", (dialog_id,))
+        conn.commit()
+        calls = _patch_sweep(
+            monkeypatch, {dialog_id: [SweepResult(0, None, None, skip_reason=SkipReason.INCONCLUSIVE)]}
+        )
+        client = _FakeClient()
+        if defect == "scope":
+            client.cell.begin_change()
+        if defect == "revoked":
+            monkeypatch.setattr(client, "claim_image_scope", lambda token: False)
+        if defect == "stale":
+            capture = client.capture_image_scope
+
+            def mutate_window() -> object:
+                conn.execute("UPDATE activity_dialog_state SET hot_window_max_id=16 WHERE dialog_id=?", (dialog_id,))
+                conn.commit()
+                return capture()
+
+            monkeypatch.setattr(client, "capture_image_scope", mutate_window)
+        adapter = HotActivityDemandAdapter(
+            client, conn, asyncio.Event(), _POLICY, _TEST_TIMEOUT_S, writer=inline_writer(conn), account_id=123
+        )
+        result = await adapter.run_slice(_selected_budget(adapter))
+        if defect is None:
+            assert result.kind.value == "terminal"
+            assert not calls
+            assert _get_state(conn, dialog_id)["hot_cursor"] == 15
+            assert _get_state(conn, dialog_id)["hot_last_sync_at"] is None
+        else:
+            assert result.kind.value == ("stale" if defect == "stale" else "no_progress")
+            assert len(calls[dialog_id]) == 1
+            assert _get_state(conn, dialog_id)["hot_cursor"] == 10
+
+
+@pytest.mark.asyncio
 async def test_inconclusive_page_is_held_across_restart_and_time(monkeypatch: pytest.MonkeyPatch) -> None:
     with _make_db() as conn:
         dialog_id = -100100000018

@@ -32,6 +32,7 @@ from .activity_peer_sweep import (
 from .activity_substrate import ActivityClient
 from .entity_profile.membership import MembershipSignalCounts
 from .hydration_queue import HydrationPriority
+from .image_authorization import ScopeToken
 from .sqlite_writer import SQLiteWriter
 from .sync_transactions import write_transaction
 from .telegram_demand import (
@@ -54,6 +55,8 @@ from .telegram_rpc_scheduler import (
 logger = logging.getLogger(__name__)
 
 _BACKFILL_BATCH_LIMIT = 100
+# shortcut: larger ranges remain for normal search, raise only with bounded-cost evidence.
+_LOCAL_PROOF_MAX_IDS = 10_000
 # Short transient backoff for ACCESS_SKIP (peer unresolved / timeout).
 _ACCESS_SKIP_RETRY_S = 300  # 5 minutes
 
@@ -447,6 +450,11 @@ class HotActivityDemandAdapter(DurableDemandAdapter):
                 if isinstance(prepared, SliceOutcome):
                     return prepared
                 state = prepared
+                scope = self.client.capture_image_scope() if state.page_offset_id else None
+                if scope is not None and scope.scope.account_id == self.account_id:
+                    successor = await self.writer.run(lambda db: self._complete_covered_window(db, state, scope))
+                    if successor is not None:
+                        return SliceOutcome(selected, SliceOutcomeKind.TERMINAL, successor)
                 result = await self._fetch_hot_page(state, budget)
                 if result is None or not result.accepted or result.flood_wait_seconds is not None:
                     return self._hot_fetch_outcome(selected, result)
@@ -454,6 +462,42 @@ class HotActivityDemandAdapter(DurableDemandAdapter):
         if stopped and _is_hot_page_drained(result):
             return SliceOutcome(selected, SliceOutcomeKind.DEFERRED)
         return await self._commit_hot_slice(selected, state, _normalize_hot_page(state, result), stopped)
+
+    def _complete_covered_window(
+        self, conn: sqlite3.Connection, state: _HotWindowState, scope: ScopeToken
+    ) -> str | None:
+        """Commit only an unchanged window proved complete by bounded local facts."""
+        width = state.window_max_id - state.committed_cursor
+        if width <= 0 or width > _LOCAL_PROOF_MAX_IDS:
+            return None
+        with write_transaction(conn):
+            covered = conn.execute(
+                "SELECT 1 FROM synced_dialogs sd JOIN dialog_directory_state ds ON ds.singleton=1 "
+                "WHERE sd.dialog_id=? AND ds.account_id=? AND sd.status='synced' "
+                "AND sd.history_depth_complete=1 AND sd.last_synced_at IS NOT NULL "
+                "AND COALESCE(sd.delta_message_id,0)>=? "
+                "AND NOT EXISTS (SELECT 1 FROM delta_access_recovery_state r WHERE r.dialog_id=sd.dialog_id) "
+                "AND (SELECT COUNT(*) FROM messages m WHERE m.dialog_id=sd.dialog_id "
+                "AND m.message_id>? AND m.message_id<=?)=?",
+                (
+                    state.dialog_id,
+                    self.account_id,
+                    state.window_max_id,
+                    state.committed_cursor,
+                    state.window_max_id,
+                    width,
+                ),
+            ).fetchone()
+            if not covered or self.shutdown_event.is_set() or not _hot_state_matches(conn, state):
+                return None
+            if not self.client.claim_image_scope(scope):
+                return None
+            conn.execute(
+                "UPDATE activity_dialog_state SET hot_cursor=?, hot_page_offset_id=NULL, hot_window_max_id=NULL, "
+                "hot_window_had_new=0, hot_next_retry_at=NULL, hot_next_due_at=0, updated_at=? WHERE dialog_id=?",
+                (state.window_max_id, int(time.time()), state.dialog_id),
+            )
+            return _hot_committed_revision(conn, state.dialog_id, self.account_id)
 
     async def _commit_hot_slice(
         self, selected: WorkRevision, state: _HotWindowState, result: SweepResult, stopped: bool
