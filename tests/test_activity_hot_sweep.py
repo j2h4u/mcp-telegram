@@ -16,6 +16,7 @@ from mcp_telegram.activity_hot_sweep import HotActivityDemandAdapter
 from mcp_telegram.activity_peer_sweep import (
     SkipReason,
     SweepResult,
+    WorkingSetEnrollmentSliceResult,
     _load_dialog_state,
     _save_dialog_state,
     enroll_activity_dialog,
@@ -228,12 +229,14 @@ async def test_hot_adapter_runs_exact_excluded_page_when_enrollment_is_held(
             _FakeClient(), conn, asyncio.Event(), _POLICY, _TEST_TIMEOUT_S, writer=inline_writer(conn), account_id=123
         )
 
-        enrollment = adapter.status(float(time.time()))
-        assert enrollment is not None and enrollment.selected is not None
-        assert enrollment.selected.key.target == "enrollment"
-        first_page = adapter.status(float(time.time()), excluded=frozenset({enrollment.selected}))
+        first_page = adapter.status(float(time.time()))
         assert first_page is not None and first_page.selected is not None
         assert first_page.selected.key.target == f"peer:{first_id}"
+        second_page = adapter.status(float(time.time()), excluded=frozenset({first_page.selected}))
+        assert second_page is not None and second_page.selected is not None
+        enrollment = adapter.status(float(time.time()), excluded=frozenset({first_page.selected, second_page.selected}))
+        assert enrollment is not None and enrollment.selected is not None
+        assert enrollment.selected.key.target == "enrollment"
         second_page = adapter.status(float(time.time()), excluded=frozenset({enrollment.selected, first_page.selected}))
         assert second_page is not None and second_page.selected is not None
         assert second_page.selected.key.target == f"peer:{second_id}"
@@ -241,6 +244,46 @@ async def test_hot_adapter_runs_exact_excluded_page_when_enrollment_is_held(
         await adapter.run_slice(RpcAttemptBudget(limit=1, selected=second_page.selected))
 
         assert call_log == {second_id: [(0, 20)]}
+
+
+@pytest.mark.asyncio
+async def test_enrollment_and_ready_pages_both_progress_after_restart(monkeypatch: pytest.MonkeyPatch) -> None:
+    with _make_db() as conn:
+        first_id, second_id = 100140, 100141
+        _enroll(conn, first_id, hot_cursor=10)
+        _enroll(conn, second_id, hot_cursor=20)
+        conn.execute(
+            "INSERT OR REPLACE INTO activity_sync_state(key,value) VALUES('activity_working_set_phase','supergroups')"
+        )
+        conn.execute("INSERT OR REPLACE INTO activity_sync_state(key,value) VALUES('activity_working_set_cursor','')")
+        conn.commit()
+        calls = _patch_sweep(monkeypatch, {first_id: [_make_sweep_result([])], second_id: [_make_sweep_result([])]})
+        enrollments = 0
+
+        async def enroll(*args: object, **kwargs: object) -> WorkingSetEnrollmentSliceResult:
+            nonlocal enrollments
+            enrollments += 1
+            return WorkingSetEnrollmentSliceResult(consumed=True)
+
+        monkeypatch.setattr("mcp_telegram.activity_hot_sweep.run_working_set_enrollment_slice", enroll)
+        adapter = HotActivityDemandAdapter(
+            _FakeClient(), conn, asyncio.Event(), _POLICY, _TEST_TIMEOUT_S, writer=inline_writer(conn), account_id=123
+        )
+        await adapter.run_slice(_selected_budget(adapter))
+        assert list(calls) == [first_id]
+        selected = _selected_budget(adapter).selected
+        assert selected is not None and selected.key.target == "enrollment"
+        await adapter.run_slice(_selected_budget(adapter))
+        assert enrollments == 1
+        selected = _selected_budget(adapter).selected
+        assert selected is not None and selected.key.target == f"peer:{second_id}"
+        restarted = HotActivityDemandAdapter(
+            _FakeClient(), conn, asyncio.Event(), _POLICY, _TEST_TIMEOUT_S, writer=inline_writer(conn), account_id=123
+        )
+        await restarted.run_slice(_selected_budget(restarted))
+        assert list(calls) == [first_id, second_id]
+        selected = _selected_budget(restarted).selected
+        assert selected is not None and selected.key.target == "enrollment"
 
 
 @pytest.mark.asyncio
@@ -294,6 +337,94 @@ async def test_hot_activity_adapter_access_skip_preserves_cursor(monkeypatch: py
         assert cast(int, state["hot_next_retry_at"]) > int(time.time())
         assert state["cold_status"] == "pending"
         assert state["cold_next_retry_at"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "defect", [None, "gap", "delta", "account", "own_only", "scope", "revoked", "stale", "shutdown", "postawait"]
+)
+async def test_local_coverage_completes_only_proved_window(  # noqa: PLR0915
+    monkeypatch: pytest.MonkeyPatch, defect: str | None
+) -> None:
+    with _make_db() as conn:
+        dialog_id = -100100000131
+        _enroll(conn, dialog_id, hot_cursor=10)
+        conn.execute(
+            "UPDATE activity_dialog_state SET hot_page_offset_id=13,hot_window_max_id=15 WHERE dialog_id=?",
+            (dialog_id,),
+        )
+        conn.execute(
+            "UPDATE synced_dialogs SET status='synced',history_depth_complete=1,last_synced_at=1,delta_message_id=15 WHERE dialog_id=?",
+            (dialog_id,),
+        )
+        conn.executemany(
+            "INSERT INTO messages(dialog_id,message_id,sent_at) VALUES(?,?,1)",
+            [(dialog_id, i) for i in range(11, 16) if defect not in {"gap", "postawait"} or i != 14],
+        )
+        if defect == "delta":
+            conn.execute("UPDATE synced_dialogs SET delta_message_id=14 WHERE dialog_id=?", (dialog_id,))
+        if defect == "account":
+            conn.execute("UPDATE dialog_directory_state SET account_id=124")
+        if defect == "own_only":
+            conn.execute("UPDATE synced_dialogs SET status='own_only' WHERE dialog_id=?", (dialog_id,))
+        conn.commit()
+        calls = _patch_sweep(
+            monkeypatch, {dialog_id: [SweepResult(0, None, None, skip_reason=SkipReason.INCONCLUSIVE)]}
+        )
+        client = _FakeClient()
+        shutdown = asyncio.Event()
+        if defect == "scope":
+            client.cell.begin_change()
+        if defect == "revoked":
+            monkeypatch.setattr(client, "claim_image_scope", lambda token: False)
+        if defect in {"stale", "shutdown"}:
+            capture = client.capture_image_scope
+
+            def mutate_window() -> object:
+                if defect == "stale":
+                    conn.execute(
+                        "UPDATE activity_dialog_state SET hot_window_max_id=16 WHERE dialog_id=?", (dialog_id,)
+                    )
+                    conn.commit()
+                else:
+                    shutdown.set()
+                return capture()
+
+            monkeypatch.setattr(client, "capture_image_scope", mutate_window)
+        writer = inline_writer(conn)
+        if defect == "postawait":
+            run = writer.run
+            count = 0
+
+            async def mutate_after_preflight(operation: object) -> object:
+                nonlocal count
+                result = await run(operation)  # type: ignore[arg-type]
+                count += 1
+                if count == 3:
+                    conn.execute(
+                        "UPDATE activity_dialog_state SET hot_window_max_id=16 WHERE dialog_id=?", (dialog_id,)
+                    )
+                    conn.commit()
+                return result
+
+            monkeypatch.setattr(writer, "run", mutate_after_preflight)
+        adapter = HotActivityDemandAdapter(
+            client, conn, shutdown, _POLICY, _TEST_TIMEOUT_S, writer=writer, account_id=123
+        )
+        result = await adapter.run_slice(_selected_budget(adapter))
+        if defect is None:
+            assert result.kind.value == "terminal"
+            assert not calls
+            assert _get_state(conn, dialog_id)["hot_cursor"] == 15
+            assert _get_state(conn, dialog_id)["hot_last_sync_at"] is None
+        elif defect in {"stale", "scope", "revoked", "shutdown", "postawait"}:
+            assert result.kind.value == ("stale" if defect in {"stale", "postawait"} else "deferred")
+            assert not calls
+            assert _get_state(conn, dialog_id)["hot_cursor"] == 10
+        else:
+            assert result.kind.value == "no_progress"
+            assert len(calls[dialog_id]) == 1
+            assert _get_state(conn, dialog_id)["hot_cursor"] == 10
 
 
 @pytest.mark.asyncio

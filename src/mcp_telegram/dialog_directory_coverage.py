@@ -7,6 +7,8 @@ import time
 from dataclasses import dataclass
 from typing import Literal, cast
 
+from .dialog_identity import read_dialog_identity_coverage_aggregate
+
 DirectoryCoverageStatus = Literal["never", "in_progress", "stale", "complete"]
 DirectoryDiagnostic = Literal["incomplete", "stale", "complete"]
 _STALE_AFTER_SECONDS = 900
@@ -74,23 +76,6 @@ def _read_coverage_sources(
     return publication, state
 
 
-def _read_identity_aggregate(
-    conn: sqlite3.Connection,
-) -> tuple[object, object, object, object] | None:
-    return cast(
-        tuple[object, object, object, object] | None,
-        conn.execute(
-            "SELECT COUNT(*), "
-            "SUM(CASE WHEN COALESCE(d.identity_complete, 0) <> 1 THEN 1 ELSE 0 END), "
-            "MIN(CASE WHEN COALESCE(d.identity_complete, 0) = 1 THEN d.identity_observed_at END), "
-            "MIN(d.identity_observed_at) "
-            "FROM dialogs d WHERE NOT EXISTS (SELECT 1 FROM dialog_listing_observations l "
-            "JOIN dialog_directory_state s ON s.singleton=1 AND s.account_id=l.account_id "
-            "WHERE l.dialog_id=d.dialog_id AND l.state='not_returned')"
-        ).fetchone(),
-    )
-
-
 def _lookup_coverage(
     identity_row: tuple[object, object, object, object] | None, published_started: int | None
 ) -> tuple[bool, bool]:
@@ -148,7 +133,7 @@ def read_dialog_directory_coverage(
     acquisition_started = _int_or_none(state[2]) if state is not None else None
     observation_started_at = published_started
 
-    lookup_complete, lookup_fresh = _lookup_coverage(_read_identity_aggregate(conn), published_started)
+    lookup_complete, lookup_fresh = _lookup_coverage(read_dialog_identity_coverage_aggregate(conn), published_started)
     status, age_seconds = _coverage_status(published_started, acquisition_started, refresh_status, current)
 
     return DialogDirectoryCoverage(

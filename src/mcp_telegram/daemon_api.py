@@ -130,7 +130,7 @@ from .sync_read_model import (
     dm_deletion_reconciliation_is_blocked,
     history_sync_state,
 )
-from .sync_transactions import write_transaction
+from .sync_transactions import read_snapshot, write_transaction
 from .telegram_demand import AcquisitionKind, RpcAttemptBudget, demand_context
 from .telegram_demand_progress import WorkRevision
 from .telegram_rpc_consumers import DemandKind
@@ -604,7 +604,6 @@ type _DialogDirectoryResult = tuple[
     dict[int, str],
     dict[int, str],
     set[int],
-    DialogDirectoryCoverage,
 ]
 
 
@@ -678,8 +677,6 @@ class _LocalDialogDirectory:
             self.fuzzy_normalized,
             self.entity_types,
             self.ineligible_ids,
-            # Filled by the server after the candidate snapshot is assembled.
-            DialogDirectoryCoverage("never", None, None, None, None, False, False),
         )
 
 
@@ -940,6 +937,8 @@ class DaemonAPIServer:
         self._runtime_observation_sink: RuntimeObservationSink | None = None
         self._closing_clients = False
         self._status_read_task: asyncio.Task[tuple[dict, int | None, int]] | None = None
+        self._selector_read_slots = asyncio.Semaphore(4)
+        self._selector_read_tasks: set[asyncio.Task[int | dict]] = set()
         self._client_handlers: dict[asyncio.Task[object], asyncio.StreamWriter] = {}
         self._draft_commands: DraftCommands | None = None
         self._scheduled_commands: DraftCommands | None = None
@@ -1613,10 +1612,11 @@ class DaemonAPIServer:
     # Dialog name resolution
     # ------------------------------------------------------------------
 
-    def _local_dialog_eligibility(self) -> dict[int, bool]:
+    def _local_dialog_eligibility(self, conn: sqlite3.Connection | None = None) -> dict[int, bool]:
+        conn = self._conn if conn is None else conn
         rows = cast(
             list[tuple[int]],
-            self._conn.execute(
+            conn.execute(
                 "SELECT d.dialog_id FROM dialogs d WHERE NOT EXISTS (SELECT 1 FROM dialog_listing_observations lo JOIN dialog_directory_publication p ON p.singleton=1 AND p.account_id=lo.account_id WHERE lo.dialog_id=d.dialog_id AND lo.state='not_returned')"
             ).fetchall(),
         )
@@ -1624,10 +1624,12 @@ class DaemonAPIServer:
 
     def _local_dialog_directory(
         self,
+        conn: sqlite3.Connection | None = None,
     ) -> _DialogDirectoryResult:
         """Return exact-name cache entries and fuzzy-eligible dialog entries."""
-        dialog_metadata = self._local_dialog_eligibility()
-        identities = read_local_dialog_identities(self._conn)
+        conn = self._conn if conn is None else conn
+        dialog_metadata = self._local_dialog_eligibility(conn)
+        identities = read_local_dialog_identities(conn)
         directory = _LocalDialogDirectory.from_metadata(dialog_metadata)
         for entity_id, identity in identities.items():
             if identity.display_name_source == "numeric":
@@ -1638,9 +1640,7 @@ class DaemonAPIServer:
                 stored_type=identity.dialog_type.value if identity.dialog_type.value != "unknown" else None,
                 dialog_metadata=dialog_metadata,
             )
-        names, normalized, fuzzy_names, fuzzy_normalized, entity_types, ineligible_ids, _ = directory.result()
-        coverage = read_dialog_directory_coverage(self._conn)
-        return names, normalized, fuzzy_names, fuzzy_normalized, entity_types, ineligible_ids, coverage
+        return directory.result()
 
     @staticmethod
     def _resolve_exact_natural_name(
@@ -1684,10 +1684,13 @@ class DaemonAPIServer:
             return Candidates(query=query, matches=matches)
         return NotFound(query=query)
 
-    def _resolve_local_dialog_username(self, username: str, query: str) -> Resolved | Candidates | NotFound:
-        eligible = self._local_dialog_eligibility()
+    def _resolve_local_dialog_username(
+        self, username: str, query: str, conn: sqlite3.Connection | None = None
+    ) -> Resolved | Candidates | NotFound:
+        conn = self._conn if conn is None else conn
+        eligible = self._local_dialog_eligibility(conn)
         matches: list[MatchInfo] = []
-        for dialog_id, identity in read_local_dialog_identities(self._conn).items():
+        for dialog_id, identity in read_local_dialog_identities(conn).items():
             if not eligible.get(dialog_id, False) or identity.username is None:
                 continue
             if identity.username.casefold().removeprefix("@") != username.casefold().removeprefix("@"):
@@ -1720,10 +1723,13 @@ class DaemonAPIServer:
         self,
         dialog: str,
         username: str,
+        conn: sqlite3.Connection | None = None,
     ) -> Resolved | Candidates | NotFound:
-        return self._resolve_local_dialog_username(username, dialog)
+        return self._resolve_local_dialog_username(username, dialog, conn)
 
-    def _resolve_non_username_dialog_name(self, dialog: str) -> Resolved | Candidates | NotFound:
+    def _resolve_non_username_dialog_name(
+        self, dialog: str, conn: sqlite3.Connection | None = None
+    ) -> Resolved | Candidates | NotFound:
         (
             local_names,
             local_normalized,
@@ -1731,8 +1737,7 @@ class DaemonAPIServer:
             fuzzy_normalized,
             entity_types,
             _ineligible_ids,
-            _coverage,
-        ) = self._local_dialog_directory()
+        ) = self._local_dialog_directory(conn)
         if not latinize(dialog):
             return NotFound(query=dialog)
         exact_result = self._resolve_exact_natural_name(dialog, local_names, local_normalized, entity_types)
@@ -1742,12 +1747,14 @@ class DaemonAPIServer:
         self._apply_dialog_candidate_types(local_result, entity_types)
         return local_result
 
-    def _resolve_dialog_name(self, dialog: str) -> Resolved | Candidates | NotFound:
+    def _resolve_dialog_name(
+        self, dialog: str, conn: sqlite3.Connection | None = None
+    ) -> Resolved | Candidates | NotFound:
         """Resolve a dialog selector using only the current local identity snapshot."""
         username = self._natural_username(dialog)
         if username is not None:
-            return self._resolve_username_dialog_name(dialog, username)
-        return self._resolve_non_username_dialog_name(dialog)
+            return self._resolve_username_dialog_name(dialog, username, conn)
+        return self._resolve_non_username_dialog_name(dialog, conn)
 
     @classmethod
     def _dialog_resolution_candidates_response(
@@ -1803,20 +1810,64 @@ class DaemonAPIServer:
             "required_action": "Call list_dialogs, then retry with an exact dialog id or full dialog name.",
         }
 
-    async def _resolve_dialog_id(
+    async def _resolve_dialog_id(self, selector: DialogSelector) -> int | dict:
+        scope, account_id = self._auth_scope, self.self_id
+        if self._sync_db_path is None:
+            return self._resolve_dialog_id_from_conn(selector, self._conn, account_id)
+        await self._selector_read_slots.acquire()
+        if self._closing_clients:
+            self._selector_read_slots.release()
+            raise RuntimeError("daemon is shutting down")
+        task = asyncio.create_task(
+            asyncio.to_thread(self._read_dialog_selector, selector, account_id, scope is not None)
+        )
+        self._selector_read_tasks.add(task)
+
+        def finish(completed: asyncio.Task[int | dict]) -> None:
+            self._selector_read_tasks.discard(completed)
+            self._selector_read_slots.release()
+            if not completed.cancelled():
+                completed.exception()
+
+        task.add_done_callback(finish)
+        result = await asyncio.shield(task)
+        if self._auth_scope != scope or self.self_id != account_id:
+            return self._directory_account_unverified("The verified account changed during the read.")
+        return result
+
+    def _read_dialog_selector(
+        self, selector: DialogSelector, account_id: int | None, verify_account: bool
+    ) -> int | dict:
+        from .entity_profile.repository import bound_profile_account
+
+        assert self._sync_db_path is not None
+        conn = open_sync_db_reader(self._sync_db_path)
+        try:
+            with read_snapshot(conn):
+                if verify_account and bound_profile_account(conn) != account_id:
+                    return self._directory_account_unverified(
+                        "The retained dialog directory belongs to a different account."
+                    )
+                return self._resolve_dialog_id_from_conn(selector, conn, account_id)
+        finally:
+            conn.close()
+
+    def _resolve_dialog_id_from_conn(
         self,
         selector: DialogSelector,
+        conn: sqlite3.Connection,
+        self_id: int | None,
     ) -> int | dict:
         """Resolve a validated selector to one id or a stable failure response."""
         if selector.exact_id is not None:
-            return ResolvedDialogId(selector.exact_id, read_dialog_directory_coverage(self._conn))
+            return ResolvedDialogId(selector.exact_id, read_dialog_directory_coverage(conn))
         assert selector.query is not None
         if selector.query.strip().casefold() in SELF_DIALOG_ALIASES:
-            if type(self.self_id) is not int or self.self_id <= 0:
+            if type(self_id) is not int or self_id <= 0:
                 return {"ok": False, "error": "daemon_not_ready", "message": "Account identity is not ready."}
-            return ResolvedDialogId(self.self_id, read_dialog_directory_coverage(self._conn))
-        directory_coverage = read_dialog_directory_coverage(self._conn)
-        result = self._resolve_dialog_name(selector.query)
+            return ResolvedDialogId(self_id, read_dialog_directory_coverage(conn))
+        directory_coverage = read_dialog_directory_coverage(conn)
+        result = self._resolve_dialog_name(selector.query, conn)
         if isinstance(result, Resolved):
             return ResolvedDialogId(result.entity_id, directory_coverage)
         if isinstance(result, Candidates):
@@ -2552,12 +2603,16 @@ class DaemonAPIServer:
         await asyncio.gather(*handlers, return_exceptions=True)
         if self._status_read_task is not None:
             await asyncio.gather(self._status_read_task, return_exceptions=True)
+        if self._selector_read_tasks:
+            await asyncio.gather(*self._selector_read_tasks, return_exceptions=True)
 
     async def shutdown(self) -> None:
         """Stop profile refresh tasks before the daemon closes SQLite."""
         self._closing_clients = True
         if self._status_read_task is not None:
             await asyncio.gather(self._status_read_task, return_exceptions=True)
+        if self._selector_read_tasks:
+            await asyncio.gather(*self._selector_read_tasks, return_exceptions=True)
         if self._owns_profile_service:
             await self._profile_owner.shutdown()
 

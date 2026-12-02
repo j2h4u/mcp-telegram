@@ -75,9 +75,14 @@ def test_coverage_identity_column_fault_propagates() -> None:
             "CREATE TABLE dialog_directory_state ("
             "singleton INTEGER PRIMARY KEY, status TEXT, reason TEXT, observation_started_at INTEGER)"
         )
-        conn.execute("CREATE TABLE dialogs (dialog_id INTEGER, identity_complete INTEGER)")
+        conn.execute("CREATE TABLE dialogs (dialog_id INTEGER, identity_complete INTEGER, name TEXT, username TEXT)")
         conn.execute("CREATE TABLE dialog_listing_observations (dialog_id INTEGER, account_id INTEGER, state TEXT)")
         conn.execute("ALTER TABLE dialog_directory_state ADD COLUMN account_id INTEGER")
+        conn.execute("ALTER TABLE dialog_directory_publication ADD COLUMN account_id INTEGER")
+        conn.execute("CREATE TABLE dialog_fact_observations (dialog_id INTEGER, field TEXT, observation_order INTEGER)")
+        conn.execute(
+            "CREATE TABLE entity_profile_semantic_snapshots (owner_account_id INTEGER, entity_id INTEGER, fields_json TEXT, coverage_json TEXT, provenance_json TEXT)"
+        )
         with pytest.raises(sqlite3.OperationalError, match="no such column: d.identity_observed_at"):
             read_dialog_directory_coverage(conn)
     finally:
@@ -144,5 +149,55 @@ def test_lookup_coverage_uses_only_visible_published_candidates_and_exposes_reas
         assert coverage.lookup_complete is True
         assert coverage.lookup_fresh is True
         assert coverage.to_wire()["reason"] == "ordinary:TimeoutError"
+    finally:
+        conn.close()
+
+
+def test_deleted_identity_requires_authoritative_account_scoped_evidence(tmp_path: Path) -> None:
+    import json
+
+    path = tmp_path / "sync.db"
+    ensure_sync_schema(path)
+    conn = sqlite3.connect(path)
+    try:
+        conn.execute("UPDATE dialog_directory_publication SET account_id=10,generation=1,observation_started_at=100")
+        conn.execute("UPDATE dialog_directory_state SET account_id=10")
+        conn.execute("INSERT INTO dialogs(dialog_id,type,identity_complete) VALUES (1,'user',0)")
+        conn.execute("INSERT INTO entities(id,type,updated_at) VALUES (1,'user',1)")
+        conn.execute(
+            "INSERT INTO entity_profile_semantic_snapshots(owner_account_id,entity_id,normalization_version,fields_json,coverage_json,provenance_json,source) VALUES (?,?,?,?,?,?,?)",
+            (
+                10,
+                1,
+                "current",
+                json.dumps({"user.deleted": True}),
+                json.dumps({"user.deleted": {"state": "present", "authoritative": True}}),
+                json.dumps({"fields": {"user.deleted": {"source": "update", "observed_at": 99, "order": 10}}}),
+                "update",
+            ),
+        )
+        old = read_dialog_directory_coverage(conn, now=101)
+        assert old.lookup_complete and old.lookup_fresh
+        conn.execute(
+            "UPDATE entity_profile_semantic_snapshots SET provenance_json=?",
+            (json.dumps({"fields": {"user.deleted": {"source": "update", "observed_at": 100, "order": 10}}}),),
+        )
+        coverage = read_dialog_directory_coverage(conn, now=101)
+        assert coverage.lookup_complete and coverage.lookup_fresh
+        conn.execute("INSERT INTO dialog_fact_observations(dialog_id,field,observation_order) VALUES (1,'name',11)")
+        assert read_dialog_directory_coverage(conn, now=101).lookup_complete
+        conn.execute("DELETE FROM dialog_fact_observations WHERE dialog_id=1")
+        conn.execute("UPDATE dialogs SET name='Newer name' WHERE dialog_id=1")
+        assert not read_dialog_directory_coverage(conn, now=101).lookup_complete
+        conn.execute("UPDATE dialogs SET name=NULL WHERE dialog_id=1")
+        conn.execute(
+            "UPDATE entity_profile_semantic_snapshots SET fields_json=?", (json.dumps({"user.deleted": False}),)
+        )
+        assert not read_dialog_directory_coverage(conn, now=101).lookup_complete
+        conn.execute(
+            "UPDATE entity_profile_semantic_snapshots SET fields_json=?", (json.dumps({"user.deleted": True}),)
+        )
+        conn.execute("UPDATE dialog_directory_publication SET account_id=11")
+        assert not read_dialog_directory_coverage(conn, now=101).lookup_complete
     finally:
         conn.close()

@@ -278,3 +278,25 @@ def test_supported_groups_channels_and_bots_keep_classification(tmp_path: Path) 
             "Restricted",
             "channel",
         )
+
+
+def test_deleted_user_directory_coverage_uses_real_observation(tmp_path: Path) -> None:
+    from mcp_telegram.dialog_directory_coverage import read_dialog_directory_coverage
+    from mcp_telegram.dialog_identity import ensure_dialog_identity_baseline
+
+    path = tmp_path / "deleted-coverage.db"
+    ensure_sync_schema(path)
+    with closing(sqlite3.connect(path)) as conn, write_transaction(conn):
+        conn.execute("UPDATE dialog_directory_state SET account_id=42 WHERE singleton=1")
+        conn.execute("UPDATE dialog_directory_publication SET account_id=42,generation=1,observation_started_at=100")
+        ensure_dialog_identity_baseline(conn, 55)
+        identities = observe_referenced_dialog_identities(
+            [types.User(55, deleted=True)], {55}, source="directory", observed_at=100
+        )
+        publish_supplied_identities(conn, identities, observation_order=10, owner_account_id=42)
+        observe_identity_deletions(conn, 42, identities, 10)
+        coverage = read_dialog_directory_coverage(conn, now=101)
+        assert coverage.lookup_complete and coverage.lookup_fresh
+        conn.execute("UPDATE dialog_directory_publication SET observation_started_at=200")
+        coverage = read_dialog_directory_coverage(conn, now=201)
+        assert coverage.lookup_complete and coverage.lookup_fresh

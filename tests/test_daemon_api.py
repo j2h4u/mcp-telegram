@@ -588,17 +588,10 @@ def test_daemon_api_server_uses_explicit_sync_db_path(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_get_entity_info_uses_startup_snapshot_for_self_id() -> None:
-    conn = _make_db_with_dialogs()
-    conn.execute(
-        """
-        CREATE TABLE entity_details (
-            entity_id INTEGER PRIMARY KEY,
-            detail_json TEXT NOT NULL,
-            fetched_at INTEGER NOT NULL
-        ) WITHOUT ROWID
-        """
-    )
+async def test_get_entity_info_uses_startup_snapshot_for_self_id(tmp_path: Path) -> None:
+    path = tmp_path / "sync.db"
+    ensure_sync_schema(path)
+    conn = _register_sqlite_connection(sqlite3.connect(path))
     client = _TestClient()
     client.get_me = AsyncMock()
     client.get_entity = AsyncMock(side_effect=AssertionError("self id must not use get_entity"))
