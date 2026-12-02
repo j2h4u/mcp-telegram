@@ -84,7 +84,7 @@ DIALOG_IDENTITY_ROLE_FUNCTIONS: Mapping[str, Mapping[str, frozenset[str]]] = {
         for name in (
             "DialogReconciliationWorker._persist_light_dialog",
             "DialogReconciliationWorker._refresh_light_dialog",
-            "DialogLightReconciliationDemandAdapter.status",
+            "DialogLightReconciliationDemandAdapter.snapshot_status",
             "DialogLightReconciliationDemandAdapter._selected_for",
         )
     },

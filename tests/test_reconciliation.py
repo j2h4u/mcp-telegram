@@ -468,3 +468,25 @@ async def test_denied_profile_lookup_retries_without_revoking_history(
     assert outcome.kind.value == "retryable_failure"
     assert sync_db.execute("SELECT status FROM synced_dialogs WHERE dialog_id=100").fetchone() == ("syncing",)
     assert sync_db.execute("SELECT needs_refresh FROM dialogs WHERE dialog_id=100").fetchone() == (1,)
+
+
+@pytest.mark.asyncio
+async def test_light_snapshot_exclusion_and_writer_revalidation(
+    sync_db: sqlite3.Connection, mock_client: _MockClient, shutdown_event: asyncio.Event
+) -> None:
+    _seed_dialog(sync_db, 100, needs_refresh=1)
+    _seed_dialog(sync_db, 101, needs_refresh=1)
+    sync_db.commit()
+    adapter = DialogLightReconciliationDemandAdapter(
+        DialogReconciliationWorker(mock_client, sync_db, shutdown_event, writer=inline_writer(sync_db)), account_id=123
+    )
+    first = adapter.snapshot_status(sync_db, 0, frozenset())
+    assert first is not None and first.selected is not None
+    second = adapter.snapshot_status(sync_db, 0, frozenset({first.selected}))
+    assert second is not None and second.selected is not None
+    assert second.selected.key.target == "101"
+    sync_db.execute("UPDATE dialogs SET needs_refresh=0 WHERE dialog_id=100")
+    sync_db.commit()
+    outcome = await adapter.run_slice(RpcAttemptBudget(limit=1, selected=first.selected))
+    assert outcome.kind.value == "stale"
+    mock_client.get_entity.assert_not_awaited()

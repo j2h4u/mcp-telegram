@@ -1131,15 +1131,28 @@ async def test_contact_catalogue_coordinator_uses_current_revision_and_publishes
 
 
 @pytest.mark.asyncio
-async def test_composed_delta_snapshot_is_bounded_and_shutdown_waits(
+@pytest.mark.parametrize(
+    "kind",
+    [
+        DemandKind.DELTA_GAP_FILL,
+        DemandKind.DELTA_ACCESS_PROBE,
+        DemandKind.DM_DELETION_RECONCILIATION,
+        DemandKind.DIALOG_LIGHT_RECONCILIATION,
+    ],
+)
+async def test_composed_delta_snapshot_is_bounded_and_shutdown_waits(  # noqa: PLR0915
+    kind: DemandKind,
     composition_dependencies: tuple[DemandCompositionDependencies, dict[str, object]],
 ) -> None:
-    dependencies, _ = composition_dependencies
+    dependencies, objects = composition_dependencies
+    cast(MagicMock, objects["access_policy"]).cooldown_seconds = 60
     dependencies.conn.execute("INSERT INTO synced_dialogs(dialog_id,status) VALUES (10,'synced')")
     dependencies.conn.execute("INSERT INTO full_history_enrollment(dialog_id,enabled,updated_at) VALUES (10,1,0)")
+    dependencies.conn.execute("INSERT INTO synced_dialogs(dialog_id,status) VALUES (11,'not_synced')")
+    dependencies.conn.execute("INSERT INTO full_history_enrollment(dialog_id,enabled,updated_at) VALUES (11,1,0)")
     dependencies.conn.commit()
     coordinator = build_durable_coordinator(dependencies)
-    read = coordinator._snapshot_readers[DemandKind.DELTA_GAP_FILL]
+    read = coordinator._snapshot_readers[kind]
     started, release = threading.Event(), threading.Event()
     calls = 0
 
@@ -1150,32 +1163,40 @@ async def test_composed_delta_snapshot_is_bounded_and_shutdown_waits(
         release.wait()
         return read(now, excluded)
 
-    coordinator._snapshot_readers[DemandKind.DELTA_GAP_FILL] = blocked
+    coordinator._snapshot_readers[kind] = blocked
     coordinator._state = CoordinatorState.RUNNING
     coordinator.scan(now=1000)
+    other_task = coordinator._snapshot_tasks[DemandKind.FULL_SYNC_PAGE]
+    stopping: asyncio.Task[None] | None = None
     try:
         assert await asyncio.to_thread(started.wait, 3)
+        other_status = await asyncio.wait_for(other_task, 3)
+        assert other_status is not None and other_status.selected is not None
+        assert other_status.selected.key.target == "dialog:11"
         for _ in range(3):
             coordinator.scan(now=1000)
         assert calls == 1
         unrelated = asyncio.Event()
         asyncio.get_running_loop().call_soon(unrelated.set)
         await asyncio.wait_for(unrelated.wait(), 1)
-        coordinator.offer(DemandKind.DELTA_GAP_FILL)
-        old_task = coordinator._snapshot_tasks[DemandKind.DELTA_GAP_FILL]
+        coordinator.offer(kind)
+        old_task = coordinator._snapshot_tasks[kind]
         release.set()
         await old_task
         release.clear()
         started.clear()
         coordinator.scan(now=1000)
-        assert DemandKind.DELTA_GAP_FILL not in coordinator.ready_kinds
+        assert kind not in coordinator.ready_kinds
         assert await asyncio.to_thread(started.wait, 3)
         stopping = asyncio.create_task(coordinator._stop_snapshot())
         await asyncio.sleep(0.01)
         assert not stopping.done()
     finally:
         release.set()
-    await stopping
+        if stopping is None:
+            await coordinator._stop_snapshot()
+        else:
+            await stopping
     assert calls == 2
     assert not coordinator._snapshot_tasks
 
