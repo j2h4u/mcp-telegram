@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import dataclasses
+import sqlite3
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from mcp_telegram.daemon_api import ResolvedDialogId
 from mcp_telegram.dialog_directory_coverage import DialogDirectoryCoverage
-from mcp_telegram.dialog_selector import required_dialog_selector
+from mcp_telegram.dialog_selector import DialogSelector, required_dialog_selector
 from test_daemon_api import _make_db_with_dialogs, _seed_dialog_row, _TestClient, make_server
 
 
@@ -89,9 +91,10 @@ async def test_complete_canonical_absence_defeats_stale_entity_name() -> None:
 
 
 @pytest.mark.asyncio
-async def test_selector_reader_survives_cancellation_and_rechecks_account(tmp_path, monkeypatch) -> None:
+async def test_selector_reader_survives_cancellation_and_rechecks_account(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import asyncio
-    import sqlite3
     import threading
 
     from mcp_telegram.sync_db import ensure_sync_schema
@@ -104,11 +107,12 @@ async def test_selector_reader_survives_cancellation_and_rechecks_account(tmp_pa
     started, release = threading.Event(), threading.Event()
     original = server._read_dialog_selector
 
-    def blocked(*args):
+    def blocked(selector: DialogSelector, account_id: int | None, verify_account: bool) -> int | dict:
+
         if not started.is_set():
             started.set()
             assert release.wait(10)
-        return original(*args)
+        return original(selector, account_id, verify_account)
 
     monkeypatch.setattr(server, "_read_dialog_selector", blocked)
     selector = required_dialog_selector(exact_id=1)
@@ -129,8 +133,9 @@ async def test_selector_reader_survives_cancellation_and_rechecks_account(tmp_pa
 
 
 @pytest.mark.asyncio
-async def test_selector_uses_one_snapshot_for_coverage_and_name(tmp_path, monkeypatch) -> None:
-    import sqlite3
+async def test_selector_uses_one_snapshot_for_coverage_and_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
 
     import mcp_telegram.daemon_api as daemon_api
     from mcp_telegram.sync_db import ensure_sync_schema
@@ -147,7 +152,7 @@ async def test_selector_uses_one_snapshot_for_coverage_and_name(tmp_path, monkey
     original = daemon_api.read_dialog_directory_coverage
     changed = False
 
-    def change_after_coverage(reader):
+    def change_after_coverage(reader: sqlite3.Connection) -> DialogDirectoryCoverage:
         nonlocal changed
         coverage = original(reader)
         if not changed:
@@ -170,9 +175,10 @@ async def test_selector_uses_one_snapshot_for_coverage_and_name(tmp_path, monkey
 
 
 @pytest.mark.asyncio
-async def test_selector_rejects_account_change_while_reader_waits(tmp_path, monkeypatch) -> None:
+async def test_selector_rejects_account_change_while_reader_waits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import asyncio
-    import sqlite3
     import threading
 
     from mcp_telegram.sync_db import ensure_sync_schema
@@ -185,10 +191,11 @@ async def test_selector_rejects_account_change_while_reader_waits(tmp_path, monk
     started, release = threading.Event(), threading.Event()
     original = server._read_dialog_selector
 
-    def blocked(*args):
+    def blocked(selector: DialogSelector, account_id: int | None, verify_account: bool) -> int | dict:
+
         started.set()
         assert release.wait(10)
-        return original(*args)
+        return original(selector, account_id, verify_account)
 
     monkeypatch.setattr(server, "_read_dialog_selector", blocked)
     request = asyncio.create_task(server._resolve_dialog_id(required_dialog_selector(exact_id=1)))
