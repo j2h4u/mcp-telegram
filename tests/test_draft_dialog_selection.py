@@ -161,7 +161,7 @@ async def test_draft_request_resolves_local_name_and_returns_plain_int() -> None
 async def test_reserved_aliases_do_not_capture_username_or_link_selectors(selector: str) -> None:
     server = make_server(_make_db_with_dialogs())
     server.self_id = 42
-    server._resolve_dialog_name = lambda _query: Resolved(500, "Other")  # type: ignore[method-assign]
+    server._resolve_dialog_name = lambda _query, _conn=None: Resolved(500, "Other")  # type: ignore[method-assign]
 
     result = await server._draft_request({"dialog": selector})
 
@@ -186,7 +186,7 @@ async def test_operation_key_replay_uses_resolved_target_and_retargeting_conflic
     server = make_server(harness.conn)
     server.self_id = 100
     server.bind_draft_commands(harness.owner)
-    server._resolve_dialog_name = lambda query: Resolved(200 if query == "Alice" else 201, query)  # type: ignore[method-assign]
+    server._resolve_dialog_name = lambda query, _conn=None: Resolved(200 if query == "Alice" else 201, query)  # type: ignore[method-assign]
     by_name: dict[str, object] = {
         "method": "manage_draft",
         "dialog": "Alice",
@@ -253,7 +253,7 @@ async def test_draft_ambiguity_keeps_candidates_and_trust_envelope(monkeypatch: 
 async def test_daemon_ambiguity_preserves_candidates_and_skips_command(method: str) -> None:
     server = make_server(_make_db_with_dialogs())
     server.self_id = 42
-    server._resolve_dialog_name = lambda query: Candidates(
+    server._resolve_dialog_name = lambda query, _conn=None: Candidates(
         query,
         [
             {

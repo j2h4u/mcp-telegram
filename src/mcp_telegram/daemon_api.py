@@ -604,7 +604,6 @@ type _DialogDirectoryResult = tuple[
     dict[int, str],
     dict[int, str],
     set[int],
-    DialogDirectoryCoverage,
 ]
 
 
@@ -678,8 +677,6 @@ class _LocalDialogDirectory:
             self.fuzzy_normalized,
             self.entity_types,
             self.ineligible_ids,
-            # Filled by the server after the candidate snapshot is assembled.
-            DialogDirectoryCoverage("never", None, None, None, None, False, False),
         )
 
 
@@ -1643,9 +1640,7 @@ class DaemonAPIServer:
                 stored_type=identity.dialog_type.value if identity.dialog_type.value != "unknown" else None,
                 dialog_metadata=dialog_metadata,
             )
-        names, normalized, fuzzy_names, fuzzy_normalized, entity_types, ineligible_ids, _ = directory.result()
-        coverage = read_dialog_directory_coverage(conn)
-        return names, normalized, fuzzy_names, fuzzy_normalized, entity_types, ineligible_ids, coverage
+        return directory.result()
 
     @staticmethod
     def _resolve_exact_natural_name(
@@ -1742,7 +1737,6 @@ class DaemonAPIServer:
             fuzzy_normalized,
             entity_types,
             _ineligible_ids,
-            _coverage,
         ) = self._local_dialog_directory(conn)
         if not latinize(dialog):
             return NotFound(query=dialog)
