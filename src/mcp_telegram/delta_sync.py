@@ -1147,17 +1147,16 @@ class DmDeletionReconciliationDemandAdapter:
 
     def status(self, now: float, *, excluded: frozenset[WorkRevision] = frozenset()) -> DemandStatus | None:
         """Project local scan state to coordinator readiness without writes."""
-        release_at = _dm_gap_scan_release_at(self._conn, now)
+        return self.snapshot_status(self._conn, now, excluded)
+
+    def snapshot_status(
+        self, conn: sqlite3.Connection, now: float, excluded: frozenset[WorkRevision]
+    ) -> DemandStatus | None:
+        release_at = _dm_gap_scan_release_at(conn, now)
         if release_at is None:
             return None
-        state = _load_dm_gap_scan_state(self._conn)
-        revision = (
-            "idle"
-            if state is None
-            else repr(
-                (state.generation, state.dialog_id_cursor, state.message_cursor, state.policy_version, state.status)
-            )
-        )
+        state = _load_dm_gap_scan_state(conn)
+        revision = _dm_gap_scan_revision(state)
         selected = WorkRevision(WorkKey(self.demand_kind, self._account_id, "dm-gap-scan"), revision)
         return None if selected in excluded else DemandStatus(release_at=release_at, selected=selected)
 
@@ -1331,6 +1330,18 @@ class DmDeletionReconciliationDemandAdapter:
             return None
         return state, dialog_id, page
 
+    def _select_current_page(
+        self, conn: sqlite3.Connection, selected: WorkRevision, now: int
+    ) -> SliceOutcome | tuple[_DmGapScanState, int, tuple[int, ...]] | None:
+        if selected.key != WorkKey(self.demand_kind, self._account_id, "dm-gap-scan"):
+            return SliceOutcome(selected, SliceOutcomeKind.STALE)
+        status = self.snapshot_status(conn, now, frozenset())
+        if status is None or status.selected != selected:
+            return SliceOutcome(selected, SliceOutcomeKind.STALE)
+        if status.release_at > now:
+            return SliceOutcome(selected, SliceOutcomeKind.DEFERRED)
+        return self._select_page(conn, now)
+
     async def _handle_zero_dispatch_deferral(
         self, state: _DmGapScanState, budget: RpcAttemptBudget, token: DemandToken | None
     ) -> None:
@@ -1394,12 +1405,12 @@ class DmDeletionReconciliationDemandAdapter:
         selected_revision = budget.selected
         if selected_revision is None:
             raise RuntimeError("DM deletion slice requires an owner-selected revision")
-        state = _load_dm_gap_scan_state(self._conn)
-        revision = _dm_gap_scan_revision(state)
-        if selected_revision.key.account_id != self._account_id or selected_revision.revision != revision:
-            return SliceOutcome(selected_revision, SliceOutcomeKind.STALE)
         try:
-            selected = await self._writer.run(lambda conn: self._select_page(conn, int(time.time())))
+            selected = await self._writer.run(
+                lambda conn: self._select_current_page(conn, selected_revision, int(time.time()))
+            )
+            if isinstance(selected, SliceOutcome):
+                return selected
             if selected is None:
                 return SliceOutcome(selected_revision, SliceOutcomeKind.NO_PROGRESS)
             state, dialog_id, page = selected
