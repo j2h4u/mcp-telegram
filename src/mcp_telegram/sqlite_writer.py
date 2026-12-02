@@ -185,11 +185,7 @@ class SQLiteWriter:
                     callback = _timed_callback(callback, timing)
                 if queue_wait >= _SLOW_QUEUE_SECONDS:
                     logger.warning("sqlite_writer_queue_slow queue_wait_seconds=%.3f", queue_wait)
-                with collect_activity_fact_changes() as changes:
-                    fatal = self._execute(conn, callback, context, result)
-                observer = self.activity_fact_observer
-                if changes and observer is not None:
-                    self._loop.call_soon_threadsafe(observer, changes)
+                fatal = self._execute_with_activity_changes(conn, callback, context, result)
                 self._loop.call_soon_threadsafe(self._slots.release)
                 item = None
                 if fatal:
@@ -204,6 +200,20 @@ class SQLiteWriter:
                 self._fail_pending(error)
         finally:
             self._finish_worker(conn, shutdown_error, item[1] if item is not None else None)
+
+    def _execute_with_activity_changes(
+        self,
+        conn: sqlite3.Connection,
+        callback: Callable[[sqlite3.Connection], object],
+        context: contextvars.Context,
+        result: Future[object],
+    ) -> bool:
+        with collect_activity_fact_changes() as changes:
+            fatal = self._execute(conn, callback, context, result)
+        observer = self.activity_fact_observer
+        if changes and observer is not None:
+            self._loop.call_soon_threadsafe(observer, changes)
+        return fatal
 
     def _finish_worker(
         self, conn: sqlite3.Connection | None, error: BaseException | None, result: Future[object] | None
