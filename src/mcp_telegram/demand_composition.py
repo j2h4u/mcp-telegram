@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import closing
@@ -391,18 +392,30 @@ def build_durable_coordinator(
 ) -> TelegramDemandCoordinator:
     """Construct the sole durable executor over the exhaustive adapter map."""
     adapters = build_durable_adapter_map(dependencies, observer=observer)
-    full_sync = cast(FullSyncDemandAdapter, adapters[DemandKind.FULL_SYNC_PAGE])
 
-    def read_full_sync_status(now: float, excluded: frozenset[WorkRevision]) -> DemandStatus | None:
-        with closing(open_sync_db_reader(dependencies.db_path)) as conn:
-            return full_sync.snapshot_status(conn, now, excluded)
+    def snapshot_reader(
+        snapshot: Callable[[sqlite3.Connection, float, frozenset[WorkRevision]], DemandStatus | None],
+    ) -> Callable[[float, frozenset[WorkRevision]], DemandStatus | None]:
+        def read(now: float, excluded: frozenset[WorkRevision]) -> DemandStatus | None:
+            with closing(open_sync_db_reader(dependencies.db_path)) as conn:
+                return snapshot(conn, now, excluded)
 
-    delta = cast(DeltaGapFillDemandAdapter, adapters[DemandKind.DELTA_GAP_FILL])
+        return read
 
-    def read_delta_status(now: float, excluded: frozenset[WorkRevision]) -> DemandStatus | None:
-        with closing(open_sync_db_reader(dependencies.db_path)) as conn:
-            return delta.snapshot_status(conn, now, excluded)
-
+    status_readers = {
+        DemandKind.FULL_SYNC_PAGE: snapshot_reader(
+            cast(FullSyncDemandAdapter, adapters[DemandKind.FULL_SYNC_PAGE]).snapshot_status
+        ),
+        DemandKind.DELTA_GAP_FILL: snapshot_reader(
+            cast(DeltaGapFillDemandAdapter, adapters[DemandKind.DELTA_GAP_FILL]).snapshot_status
+        ),
+        DemandKind.DELTA_ACCESS_PROBE: snapshot_reader(
+            cast(DeltaAccessProbeDemandAdapter, adapters[DemandKind.DELTA_ACCESS_PROBE]).snapshot_status
+        ),
+        DemandKind.DM_DELETION_RECONCILIATION: snapshot_reader(
+            cast(DmDeletionReconciliationDemandAdapter, adapters[DemandKind.DM_DELETION_RECONCILIATION]).snapshot_status
+        ),
+    }
     coordinator = TelegramDemandCoordinator(
         adapters,
         dependencies.shutdown_event,
@@ -410,8 +423,7 @@ def build_durable_coordinator(
         observer=observer,
         rpc_eligibility=dependencies.client.rpc_eligibility,
         prepare_durable_retry=dependencies.client.prepare_durable_retry,
-        full_sync_status_reader=read_full_sync_status,
-        delta_status_reader=read_delta_status,
+        status_readers=status_readers,
     )
     dependencies.client.set_rpc_eligibility_observer(coordinator.eligibility_changed)
     return coordinator

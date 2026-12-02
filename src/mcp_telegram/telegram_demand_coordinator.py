@@ -143,8 +143,8 @@ class TelegramDemandCoordinator:
         rpc_eligibility: Callable[[str | None], TelegramRpcThrottled | TelegramRpcMethodRecoveryPending | None]
         | None = None,
         prepare_durable_retry: Callable[[RpcAttemptBudget, str | None], RpcRetryAuthorization | None] | None = None,
-        full_sync_status_reader: Callable[[float, frozenset[WorkRevision]], DemandStatus | None] | None = None,
-        delta_status_reader: Callable[[float, frozenset[WorkRevision]], DemandStatus | None] | None = None,
+        status_readers: Mapping[DemandKind, Callable[[float, frozenset[WorkRevision]], DemandStatus | None]]
+        | None = None,
     ) -> None:
         validate_durable_adapters(adapters)
         if not math.isfinite(safety_scan_seconds) or safety_scan_seconds <= 0:
@@ -185,14 +185,7 @@ class TelegramDemandCoordinator:
         self._revision_methods: dict[WorkRevision, str] = {}
         self._eligibility_generation = 0
         self._snapshot_generation: dict[DemandKind, int] = {}
-        self._snapshot_readers = {
-            kind: reader
-            for kind, reader in (
-                (DemandKind.FULL_SYNC_PAGE, full_sync_status_reader),
-                (DemandKind.DELTA_GAP_FILL, delta_status_reader),
-            )
-            if reader is not None
-        }
+        self._snapshot_readers = dict(status_readers or {})
         self._snapshot_tasks: dict[DemandKind, asyncio.Task[DemandStatus | None]] = {}
         self._snapshot_inputs: dict[DemandKind, tuple[int, frozenset[WorkRevision]]] = {}
         self._applied_snapshot: dict[DemandKind, tuple[int, frozenset[WorkRevision]]] = {}

@@ -1131,7 +1131,11 @@ async def test_contact_catalogue_coordinator_uses_current_revision_and_publishes
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "kind", [DemandKind.DELTA_GAP_FILL, DemandKind.DELTA_ACCESS_PROBE, DemandKind.DM_DELETION_RECONCILIATION]
+)
 async def test_composed_delta_snapshot_is_bounded_and_shutdown_waits(
+    kind: DemandKind,
     composition_dependencies: tuple[DemandCompositionDependencies, dict[str, object]],
 ) -> None:
     dependencies, _ = composition_dependencies
@@ -1139,7 +1143,7 @@ async def test_composed_delta_snapshot_is_bounded_and_shutdown_waits(
     dependencies.conn.execute("INSERT INTO full_history_enrollment(dialog_id,enabled,updated_at) VALUES (10,1,0)")
     dependencies.conn.commit()
     coordinator = build_durable_coordinator(dependencies)
-    read = coordinator._snapshot_readers[DemandKind.DELTA_GAP_FILL]
+    read = coordinator._snapshot_readers[kind]
     started, release = threading.Event(), threading.Event()
     calls = 0
 
@@ -1150,25 +1154,27 @@ async def test_composed_delta_snapshot_is_bounded_and_shutdown_waits(
         release.wait()
         return read(now, excluded)
 
-    coordinator._snapshot_readers[DemandKind.DELTA_GAP_FILL] = blocked
+    coordinator._snapshot_readers[kind] = blocked
     coordinator._state = CoordinatorState.RUNNING
     coordinator.scan(now=1000)
+    other_task = coordinator._snapshot_tasks[DemandKind.FULL_SYNC_PAGE]
     try:
         assert await asyncio.to_thread(started.wait, 3)
+        await asyncio.wait_for(other_task, 3)
         for _ in range(3):
             coordinator.scan(now=1000)
         assert calls == 1
         unrelated = asyncio.Event()
         asyncio.get_running_loop().call_soon(unrelated.set)
         await asyncio.wait_for(unrelated.wait(), 1)
-        coordinator.offer(DemandKind.DELTA_GAP_FILL)
-        old_task = coordinator._snapshot_tasks[DemandKind.DELTA_GAP_FILL]
+        coordinator.offer(kind)
+        old_task = coordinator._snapshot_tasks[kind]
         release.set()
         await old_task
         release.clear()
         started.clear()
         coordinator.scan(now=1000)
-        assert DemandKind.DELTA_GAP_FILL not in coordinator.ready_kinds
+        assert kind not in coordinator.ready_kinds
         assert await asyncio.to_thread(started.wait, 3)
         stopping = asyncio.create_task(coordinator._stop_snapshot())
         await asyncio.sleep(0.01)

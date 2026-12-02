@@ -84,7 +84,7 @@ async def test_blocked_full_sync_snapshot_keeps_pump_live_and_owned(tmp_path: Pa
         with closing(open_sync_db_reader(db)) as reader:
             return adapter.snapshot_status(reader, now, excluded)
 
-    coordinator = TelegramDemandCoordinator(adapters, stop, full_sync_status_reader=read)
+    coordinator = TelegramDemandCoordinator(adapters, stop, status_readers={DemandKind.FULL_SYNC_PAGE: read})
     task = asyncio.create_task(coordinator.run())
     try:
         assert await asyncio.to_thread(started.wait, 3)
@@ -117,7 +117,7 @@ async def test_ready_full_sync_snapshot_remains_queued_while_other_work_is_ready
 
     adapters: dict[DemandKind, DurableDemandAdapter] = {kind: IdleAdapter() for kind in DURABLE_DEMAND_ORDER}
     adapters[DemandKind.DELTA_GAP_FILL] = OtherAdapter()
-    coordinator = TelegramDemandCoordinator(adapters, full_sync_status_reader=read)
+    coordinator = TelegramDemandCoordinator(adapters, status_readers={DemandKind.FULL_SYNC_PAGE: read})
     from mcp_telegram.telegram_demand_coordinator import CoordinatorState
 
     coordinator._state = CoordinatorState.RUNNING
@@ -158,7 +158,7 @@ async def test_offer_during_snapshot_discards_obsolete_selection() -> None:
         return None
 
     adapters: dict[DemandKind, DurableDemandAdapter] = {kind: IdleAdapter() for kind in DURABLE_DEMAND_ORDER}
-    coordinator = TelegramDemandCoordinator(adapters, full_sync_status_reader=read)
+    coordinator = TelegramDemandCoordinator(adapters, status_readers={DemandKind.FULL_SYNC_PAGE: read})
     from mcp_telegram.telegram_demand_coordinator import CoordinatorState
 
     coordinator._state = CoordinatorState.RUNNING
