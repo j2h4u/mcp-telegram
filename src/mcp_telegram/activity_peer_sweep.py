@@ -61,11 +61,12 @@ HOT_PAGE_HELD = "inconclusive_page"
 
 
 def rearm_hot_head_from_new_message(conn: sqlite3.Connection, dialog_id: int, message_id: int) -> bool:
-    """Wake only a held head window with a newly persisted own message."""
+    """Record new own evidence for an active head window, including a held one."""
     return (
         conn.execute(
             "UPDATE activity_dialog_state SET hot_last_error=NULL, hot_window_max_id=?, hot_window_had_new=1 "
-            "WHERE dialog_id=? AND hot_last_error=? AND hot_page_offset_id=0 AND ?>COALESCE(hot_window_max_id,0)",
+            "WHERE dialog_id=? AND (hot_last_error IS NULL OR hot_last_error=?) "
+            "AND hot_page_offset_id=0 AND ?>COALESCE(hot_window_max_id,0)",
             (message_id, dialog_id, HOT_PAGE_HELD, message_id),
         ).rowcount
         > 0

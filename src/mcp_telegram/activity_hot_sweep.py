@@ -430,15 +430,24 @@ class HotActivityDemandAdapter(DurableDemandAdapter):
                 if result is None or not result.accepted or result.flood_wait_seconds is not None:
                     return self._hot_fetch_outcome(selected, result)
                 stopped = self.shutdown_event.is_set()
+        if stopped and _is_hot_page_drained(result):
+            return SliceOutcome(selected, SliceOutcomeKind.DEFERRED)
         invalid_position = result.min_id is not None and (
             result.min_id <= state.committed_cursor
             or (state.page_offset_id != 0 and (result.max_id is None or result.max_id >= state.page_offset_id))
         )
         if not result.continuation_safe or invalid_position:
             result = replace(result, min_id=None, exhausted=False, skip_reason=SkipReason.INCONCLUSIVE)
-        accepted, successor = await self.writer.run(
-            lambda db: self._persist_hot_page_result(db, state, result, stopped)
+        persisted = await self.writer.run(
+            lambda db: (
+                None
+                if self.shutdown_event.is_set() and _is_hot_page_drained(result)
+                else self._persist_hot_page_result(db, state, result, stopped)
+            )
         )
+        if persisted is None:
+            return SliceOutcome(selected, SliceOutcomeKind.DEFERRED)
+        accepted, successor = persisted
         return self._persisted_hot_outcome(selected, result, accepted, successor, stopped)
 
     async def _prepare_hot_page(self, selected: WorkRevision) -> _HotWindowState | SliceOutcome:

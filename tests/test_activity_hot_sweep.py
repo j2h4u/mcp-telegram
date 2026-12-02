@@ -324,6 +324,31 @@ async def test_inconclusive_page_is_held_across_restart_and_time(monkeypatch: py
 
 
 @pytest.mark.asyncio
+async def test_shutdown_after_terminal_page_leaves_window_resumable(monkeypatch: pytest.MonkeyPatch) -> None:
+    with _make_db() as conn:
+        dialog_id = -100100000021
+        _enroll(conn, dialog_id, hot_cursor=5)
+        shutdown = asyncio.Event()
+
+        async def finish_during_shutdown(*args: object, **kwargs: object) -> SweepResult:
+            shutdown.set()
+            return SweepResult(0, None, None, skip_reason=SkipReason.HISTORY_FLOOR)
+
+        monkeypatch.setattr("mcp_telegram.activity_hot_sweep.sweep_peer_once", finish_during_shutdown)
+        adapter = HotActivityDemandAdapter(
+            _FakeClient(), conn, shutdown, _POLICY, _TEST_TIMEOUT_S, writer=inline_writer(conn), account_id=123
+        )
+        receipt = await adapter.run_slice(_selected_budget(adapter))
+        assert receipt.kind.value == "deferred"
+        state = conn.execute(
+            "SELECT hot_cursor,hot_page_offset_id,hot_window_max_id,hot_last_error "
+            "FROM activity_dialog_state WHERE dialog_id=?",
+            (dialog_id,),
+        ).fetchone()
+        assert state == (5, 0, 5, None)
+
+
+@pytest.mark.asyncio
 async def test_real_search_inconclusive_page_holds_sqlite_window(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[object] = []
 

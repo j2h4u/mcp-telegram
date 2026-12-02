@@ -14,6 +14,7 @@ import json
 import logging
 import sqlite3
 import threading
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -281,6 +282,43 @@ async def test_own_message_cannot_rearm_another_dialog(
     states = dict(sync_db.execute("SELECT dialog_id, hot_last_error FROM activity_dialog_state").fetchall())
     assert states[held] == "inconclusive_page"
     assert states[other] is None
+
+
+@pytest.mark.asyncio
+async def test_own_message_during_head_search_invalidates_late_inconclusive_page(
+    mock_client: MagicMock, sync_db: _SQLiteConnection, shutdown_event: asyncio.Event, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mcp_telegram.activity_hot_sweep import HotActivityDemandAdapter
+    from mcp_telegram.activity_peer_sweep import SkipReason, SweepResult
+    from mcp_telegram.telegram_demand import RpcAttemptBudget
+    from sqlite_writer_helpers import inline_writer
+    from tests.test_activity_hot_sweep import _POLICY, _TEST_TIMEOUT_S, _enroll, _FakeClient
+
+    dialog_id = -10012347
+    _enroll(sync_db, dialog_id, hot_cursor=5)
+    manager = make_manager(mock_client, sync_db, shutdown_event)
+    manager.register()
+
+    async def search_with_delivery(*args: object, **kwargs: object) -> SweepResult:
+        msg = build_mock_message(id=20)
+        msg.out = True
+        await manager.on_new_message(make_new_message_event(dialog_id, msg))
+        return SweepResult(0, None, None, skip_reason=SkipReason.INCONCLUSIVE)
+
+    monkeypatch.setattr("mcp_telegram.activity_hot_sweep.sweep_peer_once", search_with_delivery)
+    adapter = HotActivityDemandAdapter(
+        _FakeClient(), sync_db, shutdown_event, _POLICY, _TEST_TIMEOUT_S, writer=inline_writer(sync_db), account_id=123
+    )
+    status = adapter.status(time.time())
+    assert status is not None and status.selected is not None
+    receipt = await adapter.run_slice(RpcAttemptBudget(limit=1, selected=status.selected))
+    assert receipt.kind.value == "stale"
+    state = sync_db.execute(
+        "SELECT hot_cursor,hot_page_offset_id,hot_window_max_id,hot_last_error "
+        "FROM activity_dialog_state WHERE dialog_id=?",
+        (dialog_id,),
+    ).fetchone()
+    assert state == (5, 0, 20, None)
 
 
 @pytest.mark.asyncio
