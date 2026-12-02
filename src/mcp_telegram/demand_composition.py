@@ -222,7 +222,9 @@ def build_durable_adapter_map(
         if callable(observe_membership):
             observe_membership(counts.as_observation(), source="access_loss")
 
-    def read_full_sync_validation(action: Callable[[SyncDatabaseConnection], SliceOutcome | None]) -> SliceOutcome | None:
+    def read_full_sync_validation(
+        action: Callable[[SyncDatabaseConnection], SliceOutcome | None],
+    ) -> SliceOutcome | None:
         with closing(open_sync_db_reader(dependencies.db_path)) as conn:
             return action(conn)
 
