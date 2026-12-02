@@ -64,4 +64,4 @@ def _consume_cancelled_task(task: asyncio.Task[object]) -> None:
         pass
 
 
-__all__ = ["ActivityClient", "ActivityRpcClient", "call_with_timeout"]
+__all__ = ["ActivityClient", "ActivityRpcClient", "ScopeToken", "call_with_timeout"]

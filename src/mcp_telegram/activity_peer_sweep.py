@@ -43,7 +43,12 @@ from .hydration_queue import HydrationPriority
 from .image_authorization import ScopeToken
 from .linked_chat_fact import LinkedChatFact, LinkedChatState
 from .message_contracts import ExtractedMessage
-from .messages.sqlite_bundle import ReceivedMessageScopeChangedError, insert_messages_with_fts, message_exists
+from .messages.sqlite_bundle import (
+    ReceivedMessageScopeChangedError,
+    insert_messages_with_fts,
+    message_exists,
+    message_range_complete,
+)
 from .messages.telegram_adapter import extract_dialog_id, extract_message_row
 from .observation_order import allocate_observation_order
 from .own_only import enroll_own_only_sync_dialog
@@ -58,6 +63,11 @@ from .telethon_dialog import observe_referenced_dialog_identities, observe_respo
 logger = logging.getLogger(__name__)
 
 HOT_PAGE_HELD = "inconclusive_page"
+
+
+def retained_activity_window_complete(conn: sqlite3.Connection, dialog_id: int, after: int, through: int) -> bool:
+    """Check whether the canonical message store contains a complete activity interval."""
+    return message_range_complete(conn, dialog_id, after, through)
 
 
 def rearm_hot_head_from_new_message(conn: sqlite3.Connection, dialog_id: int, message_id: int) -> bool:

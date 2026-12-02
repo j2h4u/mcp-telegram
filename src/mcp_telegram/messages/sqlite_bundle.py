@@ -195,6 +195,15 @@ def _read_page_jobs(
     return {key: frozenset(kinds) for key, kinds in jobs.items()}
 
 
+def message_range_complete(conn: sqlite3.Connection, dialog_id: int, after: int, through: int) -> bool:
+    """Return whether every message ID in the bounded interval is retained."""
+    row = conn.execute(
+        "SELECT COUNT(*) FROM messages WHERE dialog_id=? AND message_id>? AND message_id<=?",
+        (dialog_id, after, through),
+    ).fetchone()
+    return row is not None and row[0] == through - after
+
+
 def message_exists(conn: sqlite3.Connection, dialog_id: int, message_id: int) -> bool:
     """Return whether the canonical message key is already persisted."""
     return conn.execute(_SELECT_MESSAGE_EXISTS_SQL, (dialog_id, message_id)).fetchone() is not None

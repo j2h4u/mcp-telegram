@@ -337,8 +337,12 @@ async def test_hot_activity_adapter_access_skip_preserves_cursor(monkeypatch: py
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("defect", [None, "gap", "delta", "account", "own_only", "scope", "revoked", "stale"])
-async def test_local_coverage_completes_only_proved_window(monkeypatch: pytest.MonkeyPatch, defect: str | None) -> None:
+@pytest.mark.parametrize(
+    "defect", [None, "gap", "delta", "account", "own_only", "scope", "revoked", "stale", "shutdown", "postawait"]
+)
+async def test_local_coverage_completes_only_proved_window(  # noqa: PLR0915
+    monkeypatch: pytest.MonkeyPatch, defect: str | None
+) -> None:
     with _make_db() as conn:
         dialog_id = -100100000131
         _enroll(conn, dialog_id, hot_cursor=10)
@@ -352,7 +356,7 @@ async def test_local_coverage_completes_only_proved_window(monkeypatch: pytest.M
         )
         conn.executemany(
             "INSERT INTO messages(dialog_id,message_id,sent_at) VALUES(?,?,1)",
-            [(dialog_id, i) for i in range(11, 16) if defect != "gap" or i != 14],
+            [(dialog_id, i) for i in range(11, 16) if defect not in {"gap", "postawait"} or i != 14],
         )
         if defect == "delta":
             conn.execute("UPDATE synced_dialogs SET delta_message_id=14 WHERE dialog_id=?", (dialog_id,))
@@ -365,21 +369,44 @@ async def test_local_coverage_completes_only_proved_window(monkeypatch: pytest.M
             monkeypatch, {dialog_id: [SweepResult(0, None, None, skip_reason=SkipReason.INCONCLUSIVE)]}
         )
         client = _FakeClient()
+        shutdown = asyncio.Event()
         if defect == "scope":
             client.cell.begin_change()
         if defect == "revoked":
             monkeypatch.setattr(client, "claim_image_scope", lambda token: False)
-        if defect == "stale":
+        if defect in {"stale", "shutdown"}:
             capture = client.capture_image_scope
 
             def mutate_window() -> object:
-                conn.execute("UPDATE activity_dialog_state SET hot_window_max_id=16 WHERE dialog_id=?", (dialog_id,))
-                conn.commit()
+                if defect == "stale":
+                    conn.execute(
+                        "UPDATE activity_dialog_state SET hot_window_max_id=16 WHERE dialog_id=?", (dialog_id,)
+                    )
+                    conn.commit()
+                else:
+                    shutdown.set()
                 return capture()
 
             monkeypatch.setattr(client, "capture_image_scope", mutate_window)
+        writer = inline_writer(conn)
+        if defect == "postawait":
+            run = writer.run
+            count = 0
+
+            async def mutate_after_preflight(operation: object) -> object:
+                nonlocal count
+                result = await run(operation)  # type: ignore[arg-type]
+                count += 1
+                if count == 3:
+                    conn.execute(
+                        "UPDATE activity_dialog_state SET hot_window_max_id=16 WHERE dialog_id=?", (dialog_id,)
+                    )
+                    conn.commit()
+                return result
+
+            monkeypatch.setattr(writer, "run", mutate_after_preflight)
         adapter = HotActivityDemandAdapter(
-            client, conn, asyncio.Event(), _POLICY, _TEST_TIMEOUT_S, writer=inline_writer(conn), account_id=123
+            client, conn, shutdown, _POLICY, _TEST_TIMEOUT_S, writer=writer, account_id=123
         )
         result = await adapter.run_slice(_selected_budget(adapter))
         if defect is None:
@@ -387,8 +414,12 @@ async def test_local_coverage_completes_only_proved_window(monkeypatch: pytest.M
             assert not calls
             assert _get_state(conn, dialog_id)["hot_cursor"] == 15
             assert _get_state(conn, dialog_id)["hot_last_sync_at"] is None
+        elif defect in {"stale", "scope", "revoked", "shutdown", "postawait"}:
+            assert result.kind.value == ("stale" if defect in {"stale", "postawait"} else "deferred")
+            assert not calls
+            assert _get_state(conn, dialog_id)["hot_cursor"] == 10
         else:
-            assert result.kind.value == ("stale" if defect == "stale" else "no_progress")
+            assert result.kind.value == "no_progress"
             assert len(calls[dialog_id]) == 1
             assert _get_state(conn, dialog_id)["hot_cursor"] == 10
 
