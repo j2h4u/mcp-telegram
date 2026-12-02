@@ -154,7 +154,9 @@ async def _initialize_read_positions(  # noqa: PLR0913 - mirrors the selected ow
 ) -> SliceOutcome | None:
     """Invoke one owner-selected dialog, matching a coordinator slice."""
     del max_dialogs, failure_cooldown_seconds, batch_size, batch_pause_seconds
-    status = ReadReceiptDemandAdapter(conn, _no_read_position_work, account_id=1).status(time.time())  # type: ignore[arg-type]
+    status = ReadReceiptDemandAdapter(conn, _no_read_position_work, account_id=1, writer=inline_writer(conn)).status(
+        time.time()
+    )  # type: ignore[arg-type]
     if status is None or status.selected is None:
         return None
     return await _initialize_read_positions_owner(

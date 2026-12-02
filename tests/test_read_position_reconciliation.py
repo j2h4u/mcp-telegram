@@ -53,7 +53,7 @@ async def _initialize_read_positions(  # noqa: PLR0913 - mirrors the owner bound
         client.claim_image_scope = cell.claim
         conn.execute("UPDATE dialog_directory_state SET account_id=1 WHERE singleton=1")
         conn.commit()
-    adapter = ReadReceiptDemandAdapter(conn, lambda _selected: None, account_id=1)  # type: ignore[arg-type]
+    adapter = ReadReceiptDemandAdapter(conn, lambda _selected: None, account_id=1, writer=inline_writer(conn))  # type: ignore[arg-type]
     limit = (
         int(max_dialogs)
         if max_dialogs is not None
@@ -145,7 +145,7 @@ async def test_selected_read_receipt_sibling_progresses_and_stale_revision_is_re
         conn.commit()
         return SliceOutcome(selected, SliceOutcomeKind.PROGRESSED, "accepted")
 
-    adapter = ReadReceiptDemandAdapter(conn, run_batch, account_id=1)
+    adapter = ReadReceiptDemandAdapter(conn, run_batch, account_id=1, writer=inline_writer(conn))
     blocked = adapter.status(100)
     assert blocked is not None and blocked.selected is not None
     selected = adapter.status(100, excluded=frozenset({blocked.selected}))
@@ -170,8 +170,11 @@ async def test_reconciliation_pass_caps_selected_dialogs() -> None:
         client = AsyncMock()
         client.get_input_entity.return_value = SimpleNamespace()
         client.return_value = SimpleNamespace(dialogs=[])
+        statements: list[str] = []
+        conn.set_trace_callback(statements.append)
         with patch("mcp_telegram.daemon.telethon_utils.get_peer_id", side_effect=lambda peer: 1001):
             await _initialize_read_positions(client, conn, asyncio.Event(), writer=inline_writer(conn), max_dialogs=2)
+        assert len([sql for sql in statements if "LIMIT 1 OFFSET 1" in sql]) == 1
         assert client.get_input_entity.await_count == 1
         assert client.await_count == 1
     finally:
@@ -587,3 +590,22 @@ def test_inbox_projection_rejects_missing_read_position_contract() -> None:
             applied_since_utc=None,
             has_inbox_filter=False,
         )
+
+
+@pytest.mark.asyncio
+async def test_read_position_change_during_peer_resolution_prevents_rpc() -> None:
+    conn = _connection()
+    try:
+        _seed_pending(conn, 1001)
+        client = AsyncMock()
+
+        async def resolve(_dialog_id: int) -> object:
+            conn.execute("UPDATE synced_dialogs SET read_inbox_max_id=9 WHERE dialog_id=1001")
+            conn.commit()
+            return SimpleNamespace()
+
+        client.get_input_entity.side_effect = resolve
+        await _initialize_read_positions(client, conn, asyncio.Event(), writer=inline_writer(conn), max_dialogs=1)
+        client.assert_not_awaited()
+    finally:
+        conn.close()

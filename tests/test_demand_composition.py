@@ -1138,6 +1138,7 @@ async def test_contact_catalogue_coordinator_uses_current_revision_and_publishes
         DemandKind.DELTA_ACCESS_PROBE,
         DemandKind.DM_DELETION_RECONCILIATION,
         DemandKind.DIALOG_LIGHT_RECONCILIATION,
+        DemandKind.READ_RECEIPT_BATCH,
     ],
 )
 async def test_composed_delta_snapshot_is_bounded_and_shutdown_waits(  # noqa: PLR0915

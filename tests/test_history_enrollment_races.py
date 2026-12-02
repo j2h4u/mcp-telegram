@@ -17,6 +17,7 @@ from mcp_telegram.daemon import (
 from mcp_telegram.history_enrollment import disable_history
 from mcp_telegram.message_fact_refresh import ReadReceiptDemandAdapter
 from mcp_telegram.sync_db import _apply_migrations
+from tests.sqlite_writer_helpers import inline_writer
 
 
 def _dbs() -> tuple[sqlite3.Connection, sqlite3.Connection]:
@@ -74,7 +75,7 @@ async def test_read_cursor_disable_before_apply_discards_positions(tmp_path) -> 
     first.execute("INSERT INTO synced_dialogs(dialog_id,status) VALUES (3,'synced')")
     first.execute("INSERT INTO full_history_enrollment VALUES (3,1,1)")
     first.commit()
-    adapter = ReadReceiptDemandAdapter(first, lambda _selected: None, account_id=1)  # type: ignore[arg-type]
+    adapter = ReadReceiptDemandAdapter(first, lambda _selected: None, account_id=1, writer=inline_writer(first))  # type: ignore[arg-type]
     status = adapter.status(0.0)
     assert status is not None and status.selected is not None
     selected = status.selected

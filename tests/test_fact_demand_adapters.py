@@ -1266,7 +1266,7 @@ async def test_read_receipt_adapter_reports_only_read_position_queue() -> None:
         scope.attempt_budget.debit()
         return SliceOutcome(selected, SliceOutcomeKind.NO_PROGRESS)
 
-    adapter = ReadReceiptDemandAdapter(conn, run_batch, account_id=42)
+    adapter = ReadReceiptDemandAdapter(conn, run_batch, account_id=42, writer=inline_writer(conn))
     before = conn.total_changes
 
     status = adapter.status(200.0)

@@ -680,8 +680,10 @@ async def _initialize_read_positions(  # noqa: PLR0913
 
     now = int(time.time())
     dialog_id = int(selected.key.target.removeprefix("dialog:"))
-    dialog_ids = _select_read_position_dialog_ids(conn, max_dialogs, now=now)
-    if dialog_id not in dialog_ids:
+    eligible = await writer.run(
+        lambda writer_conn: _read_position_selected_is_due(writer_conn, dialog_id, max_dialogs, now=now)
+    )
+    if not eligible:
         logger.debug("initialize_read_positions — no due rows, skipping")
         return SliceOutcome(selected, SliceOutcomeKind.STALE)
 
@@ -717,7 +719,10 @@ async def _reconcile_read_position_batch(  # noqa: PLR0913
         token = client.capture_image_scope()
         if token is None:
             return SliceOutcome(selected, SliceOutcomeKind.STALE)
-        order, reaction_boundary = await writer.run(_reserve_read_position_observation)
+        reservation = await writer.run(lambda owned: _reserve_read_position_observation(owned, selected))
+        if reservation is None:
+            return SliceOutcome(selected, SliceOutcomeKind.STALE)
+        order, reaction_boundary = reservation
         request_started_at = int(time.time())
         result = cast(_ReadPositionsResultLike, await client(GetPeerDialogsRequest(peers=input_peers)))
         messages = extract_received_messages(cast(list[object], getattr(result, "messages", [])))
@@ -738,47 +743,43 @@ async def _reconcile_read_position_batch(  # noqa: PLR0913
     return outcome
 
 
-def _reserve_read_position_observation(conn: sqlite3.Connection) -> tuple[int, ReactionObservationBoundary]:
+def _reserve_read_position_observation(
+    conn: sqlite3.Connection, selected: WorkRevision
+) -> tuple[int, ReactionObservationBoundary] | None:
     with write_transaction(conn):
+        dialog_id = int(selected.key.target.removeprefix("dialog:"))
+        if repr(_read_position_business_state(conn, dialog_id)) != selected.revision:
+            return None
         return allocate_observation_order(conn), allocate_observation_boundary(conn, ReactionAggregateSource.HISTORY)
 
 
-def _select_read_position_dialog_ids(
-    conn: sqlite3.Connection,
-    max_dialogs: int | None,
-    *,
-    now: int,
-) -> list[int]:
-    """Select the durable NULL-cursor queue, optionally bounded for a pass."""
-    if max_dialogs is None:
-        return [
-            int(cast(int, row[0]))
-            for row in cast(
-                list[Sequence[object]],
-                conn.execute(
-                    f"{_SELECT_READ_POSITION_WORK_SQL} "
-                    "AND (sd.read_position_next_attempt_at IS NULL OR sd.read_position_next_attempt_at <= ?) "
-                    "ORDER BY COALESCE(sd.read_position_next_attempt_at, 0), "
-                    "COALESCE(sd.read_position_attempt_count, 0), sd.dialog_id",
-                    (now,),
-                ).fetchall(),
-            )
-        ]
-    if max_dialogs < 0:
+def _read_position_selected_is_due(
+    conn: sqlite3.Connection, dialog_id: int, max_dialogs: int | None, *, now: int
+) -> bool:
+    if max_dialogs is not None and max_dialogs < 0:
         raise ValueError("max_dialogs must be non-negative")
-    return [
-        int(cast(int, row[0]))
-        for row in cast(
-            list[Sequence[object]],
-            conn.execute(
-                f"{_SELECT_READ_POSITION_WORK_SQL} "
-                "AND (sd.read_position_next_attempt_at IS NULL OR sd.read_position_next_attempt_at <= ?) "
-                "ORDER BY COALESCE(sd.read_position_next_attempt_at, 0), "
-                "COALESCE(sd.read_position_attempt_count, 0), sd.dialog_id LIMIT ?",
-                (now, max_dialogs),
-            ).fetchall(),
-        )
-    ]
+    due = _SELECT_READ_POSITION_WORK_SQL + (
+        " AND (sd.read_position_next_attempt_at IS NULL OR sd.read_position_next_attempt_at <= ?)"
+    )
+    if max_dialogs is None:
+        return conn.execute(due + " AND sd.dialog_id=?", (now, dialog_id)).fetchone() is not None
+    if max_dialogs == 0:
+        return False
+    row = cast(
+        tuple[int, int] | None,
+        conn.execute(
+            "SELECT COALESCE(read_position_next_attempt_at,0), COALESCE(read_position_attempt_count,0) "
+            "FROM synced_dialogs WHERE dialog_id=?",
+            (dialog_id,),
+        ).fetchone(),
+    )
+    if row is None or conn.execute(due + " AND sd.dialog_id=?", (now, dialog_id)).fetchone() is None:
+        return False
+    ahead = due + (
+        " AND (COALESCE(sd.read_position_next_attempt_at,0), "
+        "COALESCE(sd.read_position_attempt_count,0), sd.dialog_id) < (?, ?, ?) LIMIT 1 OFFSET ?"
+    )
+    return conn.execute(ahead, (now, row[0], row[1], dialog_id, max_dialogs - 1)).fetchone() is None
 
 
 async def _build_read_position_input_peers(
