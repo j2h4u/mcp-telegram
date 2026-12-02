@@ -14,7 +14,12 @@ import pytest
 from mcp_telegram import sqlite_writer
 from mcp_telegram.sqlite_writer import SQLiteWriter, SQLiteWriterContractError
 from mcp_telegram.sync_db import ensure_sync_schema
-from mcp_telegram.sync_transactions import enable_runtime_writes, write_savepoint, write_transaction
+from mcp_telegram.sync_transactions import (
+    enable_runtime_writes,
+    note_activity_fact_change,
+    write_savepoint,
+    write_transaction,
+)
 
 
 def _database(tmp_path: Path) -> Path:
@@ -53,6 +58,35 @@ def _insert(conn: sqlite3.Connection, value: int) -> None:
 def _values(conn: sqlite3.Connection, sql: str) -> list[int]:
     rows = cast(list[sqlite3.Row], conn.execute(sql).fetchall())
     return [cast(int, row[0]) for row in rows]
+
+
+@pytest.mark.asyncio
+async def test_activity_notification_survives_error_after_commit(tmp_path: Path) -> None:
+    writer = await SQLiteWriter.open(_database(tmp_path))
+    received: list[dict[int, bool]] = []
+    notified = asyncio.Event()
+
+    def observe(changes: dict[int, bool]) -> None:
+        received.append(changes)
+        notified.set()
+
+    writer.activity_fact_observer = observe
+    try:
+
+        def commit_then_fail(conn: sqlite3.Connection) -> None:
+            with write_transaction(conn):
+                conn.execute("INSERT INTO writer_values VALUES (1)")
+                note_activity_fact_change(7)
+                note_activity_fact_change(7, held=True)
+            raise ValueError("after commit")
+
+        with pytest.raises(ValueError, match="after commit"):
+            await writer.run(commit_then_fail)
+        await asyncio.wait_for(notified.wait(), 1)
+        assert received == [{7: True}]
+        assert await writer.run(lambda conn: _values(conn, "SELECT value FROM writer_values")) == [1]
+    finally:
+        await writer.aclose()
 
 
 @pytest.mark.asyncio

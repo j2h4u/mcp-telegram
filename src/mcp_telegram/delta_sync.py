@@ -67,7 +67,7 @@ from .sync_read_model import (
     dm_deletion_reconciliation_is_blocked,
     encode_dm_deletion_checkpoint,
 )
-from .sync_transactions import require_write_transaction, write_transaction
+from .sync_transactions import note_activity_fact_change, require_write_transaction, write_transaction
 from .telegram_demand import (
     AcquisitionKind,
     DeltaGapFillObservationHook,
@@ -766,6 +766,8 @@ class DeltaSyncWorker:
                 "WHERE dialog_id = ?",
                 (next_cursor, dialog_id),
             )
+            if next_cursor > expected_cursor:
+                note_activity_fact_change(dialog_id)
             self._persist_delta_continuation(conn, dialog_id, continuation_required, now, generation)
             current = cast(
                 tuple[int, int | None] | None,
@@ -1462,6 +1464,7 @@ def _finish_durable_access_recovery(
         )
         if changed:
             conn.execute("DELETE FROM delta_access_recovery_state WHERE dialog_id=?", (recovery.dialog_id,))
+            note_activity_fact_change(recovery.dialog_id)
         return changed
 
 

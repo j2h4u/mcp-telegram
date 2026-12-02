@@ -64,6 +64,8 @@ from telethon.tl.types import (  # type: ignore[import-untyped]
 
 from . import daemon_shutdown
 from .activity_cold_backfill import ColdBackfillPacing
+from .activity_hot_sweep import HeldActivityRecovery
+from .activity_substrate import ActivityClient
 from .auth_scope import AUTH_SCOPE_VERSION, TelegramAuthScope
 from .config import McpTelegramConfig, SchedulingConfig, load_config, resolve_scheduling_config
 from .contact_notes.commands import ContactNoteCommandOwner
@@ -2494,6 +2496,14 @@ async def _release_updates_after_replay(ctx: _SyncMainContext, barrier: UpdatePr
         raise RuntimeError("message image service is unavailable")
     ctx.api_server.bind_message_image_service(ctx.image_service)
     await _start_self_profile_after_replay(ctx)
+    recovery = HeldActivityRecovery(
+        cast(ActivityClient, ctx.client),
+        ctx.writer,
+        ctx.shutdown_event,
+        ctx.api_server.self_id,
+        ctx.scheduling.activity_hot_sweep.base_due_seconds,
+    )
+    _create_tracked_task(ctx, recovery.run(), name="held_activity_recovery", critical=True)
     _create_tracked_task(
         ctx,
         ctx.coordinator.run(),

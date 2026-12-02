@@ -15,9 +15,29 @@ from typing import cast
 class _WriteOwners(threading.local):
     def __init__(self) -> None:
         self.connections: set[sqlite3.Connection] = set()
+        self.activity_changes: dict[int, bool] | None = None
 
 
 _owners = _WriteOwners()
+
+
+def note_activity_fact_change(dialog_id: int, *, held: bool = False) -> None:
+    """Record a possible local activity proof change for the current writer unit."""
+    changes = _owners.activity_changes
+    if changes is not None:
+        changes[dialog_id] = changes.get(dialog_id, False) or held
+
+
+@contextmanager
+def collect_activity_fact_changes() -> Iterator[dict[int, bool]]:
+    changes: dict[int, bool] = {}
+    _owners.activity_changes = changes
+    try:
+        yield changes
+    finally:
+        _owners.activity_changes = None
+
+
 _savepoint_ids = count()
 _SLOW_WRITE_SECONDS = 1.0
 _INTERNAL_MODULES = frozenset({"contextlib", __name__})

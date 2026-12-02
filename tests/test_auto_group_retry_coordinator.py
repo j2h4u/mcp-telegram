@@ -1,6 +1,11 @@
 """Regression coverage for full-history scheduling across durable retry floors."""
 
 import asyncio
+import sqlite3
+import threading
+from collections.abc import Callable
+from contextlib import closing
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -11,10 +16,12 @@ from mcp_telegram.message_history.contracts import (
     HistoryAccessProbeResult,
     MessageHistoryUnavailableError,
 )
+from mcp_telegram.sqlite_writer import SQLiteWriter
+from mcp_telegram.sync_db import open_sync_db_reader
 from mcp_telegram.sync_worker import FullSyncDemandAdapter, FullSyncWorker
 from mcp_telegram.telegram_demand import DemandStatus, DurableDemandAdapter, RpcAttemptBudget
 from mcp_telegram.telegram_demand_coordinator import TelegramDemandCoordinator
-from mcp_telegram.telegram_demand_progress import SliceOutcome, WorkRevision
+from mcp_telegram.telegram_demand_progress import SliceOutcome, SliceOutcomeKind, WorkKey, WorkRevision
 from mcp_telegram.telegram_rpc_consumers import DURABLE_DEMAND_ORDER, DemandKind
 from tests.history_enrollment_helpers import seed_full_history_enrollment
 from tests.history_scope_helpers import HistoryScope
@@ -38,6 +45,206 @@ class IdleAdapter:
 class UnusedPort(_ProbeScope):
     async def fetch_page(self, dialog_id: int, *, before_message_id: int) -> FullHistoryPage:
         raise AssertionError("selection performed a Telegram read")
+
+
+@pytest.mark.asyncio
+async def test_blocked_full_sync_snapshot_keeps_pump_live_and_owned(tmp_path: Path) -> None:
+    db = tmp_path / "sync.db"
+    original = _hydration_db()
+    conn = sqlite3.connect(db)
+    original.backup(conn)
+    original.close()
+    conn.execute("PRAGMA journal_mode=DELETE")
+    conn.execute("INSERT INTO synced_dialogs(dialog_id,status) VALUES (1,'syncing')")
+    seed_full_history_enrollment(conn, 1, enabled=True)
+    conn.commit()
+    conn.execute("BEGIN EXCLUSIVE")
+    started = threading.Event()
+    progressed = asyncio.Event()
+    stop = asyncio.Event()
+    worker = FullSyncWorker(UnusedPort(), conn, stop, writer=inline_writer(conn))
+    adapter = FullSyncDemandAdapter(worker, account_id=1)
+
+    class ReadyAdapter:
+        def status(self, now: float, *, excluded: frozenset[WorkRevision] = frozenset()) -> DemandStatus | None:
+            selected = WorkRevision(WorkKey(DemandKind.DELTA_GAP_FILL, 1, "other"), "1")
+            return None if selected in excluded else DemandStatus(0, selected=selected)
+
+        async def run_slice(self, budget: RpcAttemptBudget) -> SliceOutcome:
+            progressed.set()
+            assert budget.selected is not None
+            return SliceOutcome(budget.selected, SliceOutcomeKind.NO_PROGRESS)
+
+    adapters: dict[DemandKind, DurableDemandAdapter] = {kind: IdleAdapter() for kind in DURABLE_DEMAND_ORDER}
+    adapters[DemandKind.FULL_SYNC_PAGE] = adapter
+    adapters[DemandKind.DELTA_GAP_FILL] = ReadyAdapter()
+
+    def read(now: float, excluded: frozenset[WorkRevision]) -> DemandStatus | None:
+        started.set()
+        with closing(open_sync_db_reader(db)) as reader:
+            return adapter.snapshot_status(reader, now, excluded)
+
+    coordinator = TelegramDemandCoordinator(adapters, stop, full_sync_status_reader=read)
+    task = asyncio.create_task(coordinator.run())
+    try:
+        assert await asyncio.to_thread(started.wait, 3)
+        await asyncio.wait_for(progressed.wait(), 3)
+        task.cancel()
+        await asyncio.sleep(0.05)
+        assert not task.done()
+    finally:
+        conn.rollback()
+        await asyncio.gather(task, return_exceptions=True)
+        conn.close()
+
+
+@pytest.mark.asyncio
+async def test_ready_full_sync_snapshot_remains_queued_while_other_work_is_ready() -> None:
+    selected = WorkRevision(WorkKey(DemandKind.FULL_SYNC_PAGE, 1, "dialog:1"), "0:1:syncing")
+    reads = 0
+
+    def read(_now: float, _excluded: frozenset[WorkRevision]) -> DemandStatus:
+        nonlocal reads
+        reads += 1
+        return DemandStatus(0, selected=selected)
+
+    class OtherAdapter:
+        def status(self, now: float, *, excluded: frozenset[WorkRevision] = frozenset()) -> DemandStatus:
+            return DemandStatus(0, selected=WorkRevision(WorkKey(DemandKind.DELTA_GAP_FILL, 1, "other"), "1"))
+
+        async def run_slice(self, budget: RpcAttemptBudget) -> SliceOutcome:
+            raise AssertionError("not selected by this test")
+
+    adapters: dict[DemandKind, DurableDemandAdapter] = {kind: IdleAdapter() for kind in DURABLE_DEMAND_ORDER}
+    adapters[DemandKind.DELTA_GAP_FILL] = OtherAdapter()
+    coordinator = TelegramDemandCoordinator(adapters, full_sync_status_reader=read)
+    from mcp_telegram.telegram_demand_coordinator import CoordinatorState
+
+    coordinator._state = CoordinatorState.RUNNING
+    coordinator.scan(now=1)
+    task = coordinator._snapshot_task
+    assert task is not None
+    await task
+    coordinator.scan(now=1)
+    assert DemandKind.FULL_SYNC_PAGE in coordinator.ready_kinds
+    for _ in range(10):
+        coordinator.scan(now=1)
+        assert DemandKind.FULL_SYNC_PAGE in coordinator.ready_kinds
+    assert reads == 1
+    coordinator.offer(DemandKind.FULL_SYNC_PAGE)
+    coordinator.scan(now=1)
+    assert DemandKind.FULL_SYNC_PAGE not in coordinator.ready_kinds
+    task = coordinator._snapshot_task
+    assert task is not None
+    await task
+    coordinator.scan(now=1)
+    assert DemandKind.FULL_SYNC_PAGE in coordinator.ready_kinds
+    assert reads == 2
+
+
+@pytest.mark.asyncio
+async def test_offer_during_snapshot_discards_obsolete_selection() -> None:
+    started, release = threading.Event(), threading.Event()
+    reads = 0
+    selected = WorkRevision(WorkKey(DemandKind.FULL_SYNC_PAGE, 1, "dialog:1"), "0:1:syncing")
+
+    def read(_now: float, _excluded: frozenset[WorkRevision]) -> DemandStatus | None:
+        nonlocal reads
+        reads += 1
+        if reads == 1:
+            started.set()
+            release.wait()
+            return DemandStatus(0, selected=selected)
+        return None
+
+    adapters: dict[DemandKind, DurableDemandAdapter] = {kind: IdleAdapter() for kind in DURABLE_DEMAND_ORDER}
+    coordinator = TelegramDemandCoordinator(adapters, full_sync_status_reader=read)
+    from mcp_telegram.telegram_demand_coordinator import CoordinatorState
+
+    coordinator._state = CoordinatorState.RUNNING
+    coordinator.scan(now=1)
+    try:
+        assert await asyncio.to_thread(started.wait, 3)
+        coordinator.offer(DemandKind.FULL_SYNC_PAGE)
+    finally:
+        release.set()
+    task = coordinator._snapshot_task
+    assert task is not None
+    await task
+    coordinator.scan(now=1)
+    assert DemandKind.FULL_SYNC_PAGE not in coordinator.ready_kinds
+    task = coordinator._snapshot_task
+    assert task is not None
+    await task
+    coordinator.scan(now=1)
+    assert DemandKind.FULL_SYNC_PAGE not in coordinator.ready_kinds
+    assert reads == 2
+
+
+@pytest.mark.asyncio
+async def test_launch_validation_read_does_not_block_loop_and_remains_owned_on_cancel(tmp_path: Path) -> None:
+    db = tmp_path / "sync.db"
+    original = _hydration_db()
+    conn = sqlite3.connect(db)
+    original.backup(conn)
+    original.close()
+    conn.execute("PRAGMA journal_mode=DELETE")
+    conn.execute("BEGIN EXCLUSIVE")
+    started = threading.Event()
+
+    def read(action: Callable[[sqlite3.Connection], SliceOutcome | None]) -> SliceOutcome | None:
+        started.set()
+        with closing(open_sync_db_reader(db)) as reader:
+            return action(reader)
+
+    worker = FullSyncWorker(UnusedPort(), conn, asyncio.Event(), writer=inline_writer(conn))
+    adapter = FullSyncDemandAdapter(worker, account_id=1, validation_reader=read)
+    selected = WorkRevision(WorkKey(DemandKind.FULL_SYNC_PAGE, 1, "dialog:1"), "0:1:syncing")
+    task = asyncio.create_task(adapter.run_slice(RpcAttemptBudget(limit=1, selected=selected)))
+    try:
+        assert await asyncio.to_thread(started.wait, 3)
+        task.cancel()
+        await asyncio.sleep(0.05)
+        assert not task.done()
+    finally:
+        conn.rollback()
+        await asyncio.gather(task, return_exceptions=True)
+        conn.close()
+
+
+@pytest.mark.asyncio
+async def test_worker_enrollment_read_runs_on_writer_and_finishes_before_cancellation(tmp_path: Path) -> None:
+    db = tmp_path / "sync.db"
+    original = _hydration_db()
+    conn = sqlite3.connect(db)
+    original.backup(conn)
+    original.close()
+    conn.close()
+    writer = await SQLiteWriter.open(db)
+    reader = open_sync_db_reader(db)
+    worker = FullSyncWorker(UnusedPort(), reader, asyncio.Event(), writer=writer)
+    started, release = threading.Event(), threading.Event()
+    from mcp_telegram.sync_worker import full_history_enabled
+
+    def blocked_read(conn: sqlite3.Connection, dialog_id: int) -> bool:
+        started.set()
+        release.wait()
+        return full_history_enabled(conn, dialog_id)
+
+    try:
+        with patch("mcp_telegram.sync_worker.full_history_enabled", side_effect=blocked_read):
+            task = asyncio.ensure_future(worker._fetch_batch(1, 0))
+            try:
+                assert await asyncio.to_thread(started.wait, 3)
+                task.cancel()
+                await asyncio.sleep(0.05)
+                assert not task.done()
+            finally:
+                release.set()
+                await asyncio.gather(task, return_exceptions=True)
+    finally:
+        reader.close()
+        await writer.aclose()
 
 
 @pytest.mark.asyncio

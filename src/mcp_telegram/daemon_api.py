@@ -1811,16 +1811,22 @@ class DaemonAPIServer:
         }
 
     async def _resolve_dialog_id(self, selector: DialogSelector) -> int | dict:
+        return await self._run_selector_read(
+            lambda conn, account_id: self._resolve_dialog_id_from_conn(selector, conn, account_id),
+        )
+
+    async def _run_selector_read(
+        self,
+        read: Callable[[sqlite3.Connection, int | None], int | dict],
+    ) -> int | dict:
         scope, account_id = self._auth_scope, self.self_id
         if self._sync_db_path is None:
-            return self._resolve_dialog_id_from_conn(selector, self._conn, account_id)
+            return read(self._conn, account_id)
         await self._selector_read_slots.acquire()
         if self._closing_clients:
             self._selector_read_slots.release()
             raise RuntimeError("daemon is shutting down")
-        task = asyncio.create_task(
-            asyncio.to_thread(self._read_dialog_selector, selector, account_id, scope is not None)
-        )
+        task = asyncio.create_task(asyncio.to_thread(self._read_selector_snapshot, read, account_id, scope is not None))
         self._selector_read_tasks.add(task)
 
         def finish(completed: asyncio.Task[int | dict]) -> None:
@@ -1835,8 +1841,11 @@ class DaemonAPIServer:
             return self._directory_account_unverified("The verified account changed during the read.")
         return result
 
-    def _read_dialog_selector(
-        self, selector: DialogSelector, account_id: int | None, verify_account: bool
+    def _read_selector_snapshot(
+        self,
+        read: Callable[[sqlite3.Connection, int | None], int | dict],
+        account_id: int | None,
+        verify_account: bool,
     ) -> int | dict:
         from .entity_profile.repository import bound_profile_account
 
@@ -1848,7 +1857,7 @@ class DaemonAPIServer:
                     return self._directory_account_unverified(
                         "The retained dialog directory belongs to a different account."
                     )
-                return self._resolve_dialog_id_from_conn(selector, conn, account_id)
+                return read(conn, account_id)
         finally:
             conn.close()
 
@@ -2585,7 +2594,11 @@ class DaemonAPIServer:
         if result.get("error") == "entity_info_pending" and self._health_status().open:
             return _account_protection_error()
         if result.get("error") == "entity_not_observed":
-            result.update(self._entity_miss_coverage())
+            coverage = await self._run_selector_read(lambda conn, _account_id: self._entity_miss_coverage(conn))
+            assert isinstance(coverage, dict)
+            if coverage.get("error") == "account_unverified":
+                return coverage
+            result.update(coverage)
         logger.info(
             "entity_info_dispatch_timing service_s=%.3f%s",
             fetched_at - started_at,
@@ -2970,6 +2983,14 @@ class DaemonAPIServer:
         if not query:
             return {"ok": False, "error": "missing_query"}
 
+        result = await self._run_selector_read(
+            lambda conn, _account_id: self._resolve_entity_from_conn(query, conn),
+        )
+        assert isinstance(result, dict)
+        return result
+
+    def _resolve_entity_from_conn(self, query: str, conn: sqlite3.Connection) -> dict:
+
         # t.me URL: extract @username (and optionally message_id) then fall through
         tme = _parse_tme_link(query)
         if tme is not None:
@@ -2980,7 +3001,7 @@ class DaemonAPIServer:
             username_query = query[1:]
             row = cast(
                 tuple[object, object, object, object] | None,
-                self._conn.execute(_ENTITY_BY_USERNAME_SQL, (username_query,)).fetchone(),
+                conn.execute(_ENTITY_BY_USERNAME_SQL, (username_query,)).fetchone(),
             )
             if row:
                 return {
@@ -2991,18 +3012,18 @@ class DaemonAPIServer:
                         "display_name": row[1] or f"@{username_query}",
                     },
                 }
-            return {"ok": True, "data": {"result": "not_found", "query": query, **self._entity_miss_coverage()}}
+            return {"ok": True, "data": {"result": "not_found", "query": query, **self._entity_miss_coverage(conn)}}
 
         display_name_map = dict(
             cast(
                 list[tuple[int, str]],
-                self._conn.execute(_ALL_ENTITY_NAMES_SQL).fetchall(),
+                conn.execute(_ALL_ENTITY_NAMES_SQL).fetchall(),
             )
         )
         normalized = dict(
             cast(
                 list[tuple[int, str]],
-                self._conn.execute(_ALL_ENTITY_NAMES_NORMALIZED_SQL).fetchall(),
+                conn.execute(_ALL_ENTITY_NAMES_NORMALIZED_SQL).fetchall(),
             )
         )
 
@@ -3010,7 +3031,7 @@ class DaemonAPIServer:
             query,
             display_name_map,
             ResolverEnrichmentPolicy(
-                entity_cache=_ResolverEntityCache(self._conn),
+                entity_cache=_ResolverEntityCache(conn),
                 ttl_seconds=self._policy.resolver_enrichment_ttl_seconds,
             ),
             normalized_name_map=normalized,
@@ -3030,8 +3051,8 @@ class DaemonAPIServer:
                 "ok": True,
                 "data": {"result": "candidates", "matches": result.matches},
             }
-        return {"ok": True, "data": {"result": "not_found", "query": query, **self._entity_miss_coverage()}}
+        return {"ok": True, "data": {"result": "not_found", "query": query, **self._entity_miss_coverage(conn)}}
 
-    def _entity_miss_coverage(self) -> dict[str, object]:
-        coverage = read_dialog_directory_coverage(self._conn)
+    def _entity_miss_coverage(self, conn: sqlite3.Connection) -> dict[str, object]:
+        coverage = read_dialog_directory_coverage(conn)
         return {"directory_coverage": coverage.to_wire(), "directory_diagnostic": classify_directory_coverage(coverage)}

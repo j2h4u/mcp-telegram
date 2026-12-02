@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
-from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -95,9 +94,9 @@ def _install_disable_hook(
     original = manager._realtime_coverage
     calls = 0
 
-    def hooked(dialog: int) -> _Coverage:
+    async def hooked(dialog: int) -> _Coverage:
         nonlocal calls
-        coverage = original(dialog)
+        coverage = await original(dialog)
         calls += 1
         if calls == trigger_call:
             assert coverage is _Coverage.FULL_HISTORY
@@ -105,7 +104,7 @@ def _install_disable_hook(
             disable_conn.commit()
         return coverage
 
-    manager._realtime_coverage = cast(Callable[[int], _Coverage], hooked)
+    manager._realtime_coverage = hooked
 
 
 def _message_text(conn: _SQLiteConnection, dialog_id: int, message_id: int) -> str | None:

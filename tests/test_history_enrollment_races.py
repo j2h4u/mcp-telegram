@@ -42,13 +42,13 @@ async def test_new_message_disable_between_permission_checks_discards_body(tmp_p
     original = manager._realtime_coverage
     calls = 0
 
-    def coverage(dialog_id: int):
+    async def coverage(dialog_id: int):
         nonlocal calls
         calls += 1
         if calls == 2:
             disable_history(second, dialog_id, now=2)
             second.commit()
-        return original(dialog_id)
+        return await original(dialog_id)
 
     manager._realtime_coverage = coverage
     await manager.on_new_message(make_new_message_event(5, build_mock_message(id=1, text="stale")))

@@ -847,6 +847,24 @@ async def test_resolve_entity_lookup_returns_resolver_match() -> None:
 
 
 @pytest.mark.asyncio
+async def test_resolve_entity_lookup_reports_unverified_account() -> None:
+    conn = MagicMock()
+    conn.resolve_entity = AsyncMock(return_value={"ok": False, "error": "account_unverified"})
+
+    @asynccontextmanager
+    async def fake_dc():
+        yield conn
+
+    with patch("mcp_telegram.tools.entity_info.daemon_connection", fake_dc):
+        result = await _resolve_entity_lookup("Alice")
+
+    assert isinstance(result, ToolResult)
+    assert result.is_error is True
+    assert result.error_code == "account_unverified"
+    assert "account could not be verified" in cast(_TextContent, result.content[0]).text
+
+
+@pytest.mark.asyncio
 async def test_resolve_entity_lookup_not_found_returns_error_result() -> None:
     conn = MagicMock()
     conn.resolve_entity = AsyncMock(return_value={"ok": True, "data": {"result": "not_found"}})

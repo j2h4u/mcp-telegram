@@ -780,7 +780,7 @@ async def test_omitted_previously_synced_dm_remains_scheduled(sync_db: _SQLiteCo
     worker = make_worker(MagicMock(), sync_db, asyncio.Event())
 
     assert worker.consume_canonical_dm_publication(cast(sqlite3.Connection, sync_db)) == 0
-    assert worker._next_pending_dialog() == (102, 0)
+    assert worker._next_pending_dialog(sync_db) == (102, 0)
     assert sync_db.execute("SELECT status FROM synced_dialogs WHERE dialog_id=102").fetchone() == ("syncing",)
 
 
