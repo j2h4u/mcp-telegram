@@ -1410,8 +1410,10 @@ class EventHandlerManager:
         needs_scheduled_work = await self._writer.run(verify_publication)
         if bool(getattr(event.message, "from_scheduled", False)) and needs_scheduled_work:
             self._offer(DemandKind.SCHEDULED_REPAIR, DemandKind.SCHEDULED_DISCOVERY)
+        if not event.is_private:
+            return coverage
         status, _ = await self._writer.run(lambda conn: _SQLiteRealtimeHistoryStatusReader(conn).read_status(dialog_id))
-        if event.is_private and status is None:
+        if status is None:
             await self._enroll_new_private_message(dialog_id, event, identity_baseline)
             coverage = await self._realtime_coverage(dialog_id)
         return coverage
