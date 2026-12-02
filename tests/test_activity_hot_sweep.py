@@ -340,11 +340,14 @@ async def test_shutdown_after_terminal_page_leaves_window_resumable(monkeypatch:
         )
         receipt = await adapter.run_slice(_selected_budget(adapter))
         assert receipt.kind.value == "deferred"
-        state = conn.execute(
-            "SELECT hot_cursor,hot_page_offset_id,hot_window_max_id,hot_last_error "
-            "FROM activity_dialog_state WHERE dialog_id=?",
-            (dialog_id,),
-        ).fetchone()
+        state = cast(
+            tuple[int, int, int, str | None] | None,
+            conn.execute(
+                "SELECT hot_cursor,hot_page_offset_id,hot_window_max_id,hot_last_error "
+                "FROM activity_dialog_state WHERE dialog_id=?",
+                (dialog_id,),
+            ).fetchone(),
+        )
         assert state == (5, 0, 5, None)
 
 
