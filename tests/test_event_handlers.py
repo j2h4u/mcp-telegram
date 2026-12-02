@@ -13,6 +13,8 @@ import asyncio
 import json
 import logging
 import sqlite3
+import threading
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -25,6 +27,7 @@ import pytest
 from telethon.tl import types  # type: ignore[import-untyped]
 
 from helpers import build_mock_message
+from mcp_telegram.activity_peer_sweep import enroll_activity_dialog
 from mcp_telegram.auth_scope import TelegramAuthScope
 from mcp_telegram.delivered_update import DeliveredUpdate, current_delivered_update, delivered_update_context
 from mcp_telegram.demand_composition import LinkedChatFactDemandAdapter
@@ -40,6 +43,7 @@ from mcp_telegram.event_handlers import (
 )
 from mcp_telegram.history_enrollment import disable_history
 from mcp_telegram.image_authorization import ScopeCell
+from mcp_telegram.sqlite_writer import SQLiteWriter
 from mcp_telegram.sync_db import _open_sync_db, ensure_sync_schema
 from mcp_telegram.telegram_demand import (
     AcquisitionKind,
@@ -218,6 +222,103 @@ def insert_message(
 # ---------------------------------------------------------------------------
 # DAEMON-07: NewMessage
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "offset,cached,outgoing,rearmed",
+    [(0, False, True, True), (10, False, True, False), (0, True, True, False), (0, False, False, False)],
+)
+async def test_own_only_delivery_rearms_only_new_head(  # noqa: PLR0913
+    mock_client: MagicMock,
+    sync_db: _SQLiteConnection,
+    shutdown_event: asyncio.Event,
+    offset: int,
+    cached: bool,
+    outgoing: bool,
+    rearmed: bool,
+) -> None:
+    dialog_id = -10012345
+    enroll_activity_dialog(sync_db, dialog_id, "supergroup")
+    sync_db.execute(
+        "UPDATE activity_dialog_state SET hot_cursor=5,hot_page_offset_id=?,hot_window_max_id=6,"
+        "hot_last_error='inconclusive_page' WHERE dialog_id=?",
+        (offset, dialog_id),
+    )
+    if cached:
+        insert_message(sync_db, dialog_id, 20)
+    sync_db.commit()
+    manager = make_manager(mock_client, sync_db, shutdown_event)
+    manager.register()
+    msg = build_mock_message(id=20)
+    msg.out = outgoing
+    await manager.on_new_message(make_new_message_event(dialog_id, msg))
+    error = sync_db.execute(
+        "SELECT hot_last_error FROM activity_dialog_state WHERE dialog_id=?", (dialog_id,)
+    ).fetchone()[0]
+    assert (error is None) is rearmed
+    if outgoing:
+        assert sync_db.execute("SELECT 1 FROM messages WHERE dialog_id=? AND message_id=20", (dialog_id,)).fetchone()
+
+
+@pytest.mark.asyncio
+async def test_own_message_cannot_rearm_another_dialog(
+    mock_client: MagicMock, sync_db: _SQLiteConnection, shutdown_event: asyncio.Event
+) -> None:
+    held, other = -10012345, -10012346
+    for dialog_id in (held, other):
+        enroll_activity_dialog(sync_db, dialog_id, "supergroup")
+        sync_db.execute(
+            "UPDATE activity_dialog_state SET hot_page_offset_id=0,hot_window_max_id=6,"
+            "hot_last_error='inconclusive_page' WHERE dialog_id=?",
+            (dialog_id,),
+        )
+        sync_db.commit()
+    manager = make_manager(mock_client, sync_db, shutdown_event)
+    manager.register()
+    msg = build_mock_message(id=20)
+    msg.out = True
+    await manager.on_new_message(make_new_message_event(other, msg))
+    states = dict(sync_db.execute("SELECT dialog_id, hot_last_error FROM activity_dialog_state").fetchall())
+    assert states[held] == "inconclusive_page"
+    assert states[other] is None
+
+
+@pytest.mark.asyncio
+async def test_own_message_during_head_search_invalidates_late_inconclusive_page(
+    mock_client: MagicMock, sync_db: _SQLiteConnection, shutdown_event: asyncio.Event, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mcp_telegram.activity_hot_sweep import HotActivityDemandAdapter
+    from mcp_telegram.activity_peer_sweep import SkipReason, SweepResult
+    from mcp_telegram.telegram_demand import RpcAttemptBudget
+    from sqlite_writer_helpers import inline_writer
+    from tests.test_activity_hot_sweep import _POLICY, _TEST_TIMEOUT_S, _enroll, _FakeClient
+
+    dialog_id = -10012347
+    _enroll(sync_db, dialog_id, hot_cursor=5)
+    manager = make_manager(mock_client, sync_db, shutdown_event)
+    manager.register()
+
+    async def search_with_delivery(*args: object, **kwargs: object) -> SweepResult:
+        msg = build_mock_message(id=20)
+        msg.out = True
+        await manager.on_new_message(make_new_message_event(dialog_id, msg))
+        return SweepResult(0, None, None, skip_reason=SkipReason.INCONCLUSIVE)
+
+    monkeypatch.setattr("mcp_telegram.activity_hot_sweep.sweep_peer_once", search_with_delivery)
+    adapter = HotActivityDemandAdapter(
+        _FakeClient(), sync_db, shutdown_event, _POLICY, _TEST_TIMEOUT_S, writer=inline_writer(sync_db), account_id=123
+    )
+    status = adapter.status(time.time())
+    assert status is not None and status.selected is not None
+    receipt = await adapter.run_slice(RpcAttemptBudget(limit=1, selected=status.selected))
+    assert receipt.kind.value == "stale"
+    state = sync_db.execute(
+        "SELECT hot_cursor,hot_page_offset_id,hot_window_max_id,hot_last_error "
+        "FROM activity_dialog_state WHERE dialog_id=?",
+        (dialog_id,),
+    ).fetchone()
+    assert state == (5, 0, 20, None)
 
 
 @pytest.mark.asyncio
@@ -1557,7 +1658,8 @@ def test_unregister_removes_handlers(
     assert removed == expected
 
 
-def test_refresh_synced_dialogs(
+@pytest.mark.asyncio
+async def test_refresh_synced_dialogs(
     mock_client: MagicMock,
     sync_db: _SQLiteConnection,
     shutdown_event: asyncio.Event,
@@ -1576,8 +1678,100 @@ def test_refresh_synced_dialogs(
     assert 3001 not in manager._synced_dialog_ids
 
     # After refresh, now present
-    manager.refresh_synced_dialogs()
+    await manager.refresh_synced_dialogs()
     assert 3001 in manager._synced_dialog_ids
+
+
+@pytest.mark.asyncio
+async def test_delayed_refresh_keeps_loop_responsive_and_preserves_new_membership(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mock_client: MagicMock, shutdown_event: asyncio.Event
+) -> None:
+    path = tmp_path / "sync.db"
+    ensure_sync_schema(path)
+    conn = _open_sync_db(path)
+    insert_synced_dialog(conn, 3001)
+    writer = await SQLiteWriter.open(path)
+    manager = make_manager(mock_client, conn, shutdown_event)
+    manager._writer = writer
+    manager.register()
+    entered, release = threading.Event(), threading.Event()
+    original = manager._read_synced_dialogs
+    calls = 0
+
+    def delayed(reader: sqlite3.Connection) -> set[int]:
+        nonlocal calls
+        calls += 1
+        result = original(reader)
+        if calls == 1:
+            entered.set()
+            assert release.wait(5)
+        return result
+
+    monkeypatch.setattr(manager, "_read_synced_dialogs", delayed)
+    refresh = asyncio.create_task(manager.refresh_synced_dialogs())
+    second: asyncio.Task[None] | None = None
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        assert not refresh.done()
+        second = asyncio.create_task(manager.refresh_synced_dialogs())
+        await asyncio.sleep(0)
+        assert calls == 1
+        insert_synced_dialog(conn, 3002)
+        manager._synced_dialog_ids = manager._synced_dialog_ids | {3002}
+        release.set()
+        await asyncio.wait_for(refresh, 5)
+        await asyncio.wait_for(second, 5)
+        assert manager._synced_dialog_ids == {3001, 3002}
+        assert calls == 3
+    finally:
+        release.set()
+        await asyncio.gather(refresh, return_exceptions=True)
+        if second is not None:
+            await asyncio.gather(second, return_exceptions=True)
+        await writer.aclose()
+        conn.close()
+
+
+@pytest.mark.asyncio
+async def test_refresh_retries_after_membership_changes_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mock_client: MagicMock, shutdown_event: asyncio.Event
+) -> None:
+    path = tmp_path / "sync.db"
+    ensure_sync_schema(path)
+    conn = _open_sync_db(path)
+    insert_synced_dialog(conn, 3001)
+    writer = await SQLiteWriter.open(path)
+    manager = make_manager(mock_client, conn, shutdown_event)
+    manager._writer = writer
+    manager.register()
+    entered, release = threading.Event(), threading.Event()
+    original = manager._read_synced_dialogs
+    calls = 0
+
+    def delayed(reader: sqlite3.Connection) -> set[int]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            entered.set()
+            assert release.wait(5)
+            return {3001, 3002}
+        return original(reader)
+
+    monkeypatch.setattr(manager, "_read_synced_dialogs", delayed)
+    refresh = asyncio.create_task(manager.refresh_synced_dialogs())
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        manager._synced_dialog_ids = manager._synced_dialog_ids | {3002}
+        manager._synced_dialog_ids = manager._synced_dialog_ids - {3002}
+        release.set()
+        await asyncio.wait_for(refresh, 5)
+        assert manager._synced_dialog_ids == {3001}
+        assert calls == 2
+    finally:
+        release.set()
+        await asyncio.gather(refresh, return_exceptions=True)
+        await writer.aclose()
+        conn.close()
 
 
 # ---------------------------------------------------------------------------

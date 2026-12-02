@@ -653,7 +653,7 @@ async def test_dm_scope_retry_keeps_running_revision_eligible_in_coordinator(
 
 
 @pytest.mark.asyncio
-async def test_hot_inconclusive_page_is_retried_after_backoff(
+async def test_hot_inconclusive_page_stays_held_after_backoff(
     composition_dependencies: tuple[DemandCompositionDependencies, dict[str, object]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from mcp_telegram.activity_peer_sweep import SkipReason, SweepResult
@@ -671,9 +671,7 @@ async def test_hot_inconclusive_page_is_retried_after_backoff(
         nonlocal calls
         del args, kwargs
         calls += 1
-        if calls == 1:
-            return SweepResult(0, None, None, skip_reason=SkipReason.INCONCLUSIVE)
-        return SweepResult(1, 11, 11, exhausted=True)
+        return SweepResult(0, None, None, skip_reason=SkipReason.INCONCLUSIVE)
 
     monkeypatch.setattr("mcp_telegram.activity_hot_sweep.sweep_peer_once", sweep)
     monotonic = [0.0]
@@ -695,12 +693,12 @@ async def test_hot_inconclusive_page_is_retried_after_backoff(
     monotonic[0] += 10_000
     wall[0] += 10_000
     coordinator.scan(now=wall[0])
-    assert kind in coordinator.ready_kinds
-    await coordinator._execute_slice(kind)
-    assert calls == 2
-    assert conn.execute("SELECT hot_cursor FROM activity_dialog_state WHERE dialog_id=-100100000100").fetchone() == (
-        11,
-    )
+    assert kind not in coordinator.ready_kinds
+    assert calls == 1
+    assert conn.execute(
+        "SELECT hot_cursor,hot_page_offset_id,hot_window_max_id,hot_last_error "
+        "FROM activity_dialog_state WHERE dialog_id=-100100000100"
+    ).fetchone() == (10, 0, 10, "inconclusive_page")
 
 
 def test_linked_chat_adapter_selects_due_demand_and_passes_one_attempt_budget(

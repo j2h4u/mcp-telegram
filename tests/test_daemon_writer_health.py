@@ -3,6 +3,7 @@
 import asyncio
 import sqlite3
 import threading
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,7 +20,8 @@ from mcp_telegram.daemon import (
 from mcp_telegram.daemon_shutdown import ShutdownRequest
 from mcp_telegram.folders.sqlite_repository import SQLiteFolderSnapshotRepository
 from mcp_telegram.sqlite_writer import SQLiteWriter
-from mcp_telegram.sync_db import ensure_sync_schema, open_sync_db_reader
+from mcp_telegram.sync_db import ensure_sync_schema
+from tests.test_mcp_account_protection import _local_daemon
 
 
 @dataclass
@@ -89,11 +91,13 @@ async def test_retired_owner_clears_readiness_and_requests_shutdown(tmp_path: Pa
 
 
 @pytest.mark.asyncio
-async def test_folder_read_without_due_expiry_does_not_wait_for_busy_owner(tmp_path: Path) -> None:
+@pytest.mark.parametrize("expiry", [None, 4_000_000_000])
+async def test_folder_read_without_due_expiry_does_not_wait_for_busy_owner(tmp_path: Path, expiry: int | None) -> None:
     path = tmp_path / "sync.db"
     ensure_sync_schema(path)
     writer = await SQLiteWriter.open(path)
-    reader = open_sync_db_reader(path)
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute("UPDATE telegram_folder_projection_state SET next_mute_expiry=? WHERE singleton=1", (expiry,))
     started, release = threading.Event(), threading.Event()
 
     def pause(_conn: sqlite3.Connection) -> None:
@@ -103,13 +107,66 @@ async def test_folder_read_without_due_expiry_does_not_wait_for_busy_owner(tmp_p
     pending = asyncio.create_task(writer.run(pause))
     try:
         assert await asyncio.to_thread(started.wait, 1)
-        assert (
-            await asyncio.wait_for(_ensure_folder_projection(SQLiteFolderSnapshotRepository(reader), writer), 0.2)
-            is None
-        )
+        assert await asyncio.wait_for(_ensure_folder_projection(path, writer, asyncio.Lock()), 0.2) is None
         assert not pending.done()
     finally:
         release.set()
         await pending
         await writer.aclose()
-        reader.close()
+
+
+@pytest.mark.asyncio
+async def test_folder_read_does_not_block_independent_requests(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    daemon, conn, feedback, _ = _local_daemon(tmp_path, object())
+    path = tmp_path / "sync.db"
+    writer = await SQLiteWriter.open(path)
+    lock = asyncio.Lock()
+    daemon._folder_projection_reproject = lambda: _ensure_folder_projection(path, writer, lock)
+    entered, release = threading.Event(), threading.Event()
+    original = SQLiteFolderSnapshotRepository.next_mute_expiry
+
+    def blocked_read(repository: SQLiteFolderSnapshotRepository) -> int | None:
+        entered.set()
+        assert release.wait(5)
+        return original(repository)
+
+    monkeypatch.setattr(SQLiteFolderSnapshotRepository, "next_mute_expiry", blocked_read)
+    task = asyncio.create_task(daemon._list_dialogs({}))
+    second = None
+    try:
+        assert await asyncio.to_thread(entered.wait, 2)
+        independent = asyncio.create_task(asyncio.sleep(0, result="responsive"))
+        assert await asyncio.wait_for(independent, 0.2) == "responsive"
+        assert not task.done()
+        task.cancel()
+        second = asyncio.create_task(daemon._list_dialogs({}))
+        await asyncio.sleep(0)
+        assert not task.done() and not second.done()
+    finally:
+        release.set()
+        await asyncio.gather(task, *([second] if second is not None else []), return_exceptions=True)
+        await writer.aclose()
+        conn.close()
+        feedback.close()
+
+
+@pytest.mark.asyncio
+async def test_due_folder_expiry_reprojects(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "sync.db"
+    ensure_sync_schema(path)
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute("UPDATE telegram_folder_projection_state SET next_mute_expiry=1 WHERE singleton=1")
+    called = threading.Event()
+    original = SQLiteFolderSnapshotRepository.ensure_mute_projection
+
+    def reproject(repository: SQLiteFolderSnapshotRepository, *, now: int) -> int | None:
+        called.set()
+        return original(repository, now=now)
+
+    monkeypatch.setattr(SQLiteFolderSnapshotRepository, "ensure_mute_projection", reproject)
+    writer = await SQLiteWriter.open(path)
+    try:
+        await _ensure_folder_projection(path, writer, asyncio.Lock())
+        assert called.is_set()
+    finally:
+        await writer.aclose()

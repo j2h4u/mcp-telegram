@@ -1024,29 +1024,28 @@ def _format_heartbeat_eta(sync_start: float, synced: int, total: int, now_mono: 
     return f" eta={eta_secs}s"
 
 
-def _log_heartbeat(
-    conn: sqlite3.Connection,
+async def _log_heartbeat(
+    writer: SQLiteWriter,
     client: _DaemonClient,
     sync_start: float,
 ) -> None:
     """Log heartbeat with sync stats and ETA from sync.db."""
-    try:
-        stats = _fetch_heartbeat_stats(conn)
-    except sqlite3.DatabaseError:
-        logger.warning("heartbeat_stats_failed", exc_info=True)
-        stats = {}
-    synced = int(stats.get("synced", 0) or 0)
-    syncing = int(stats.get("syncing", 0) or 0)
-    total = synced + syncing + int(stats.get("not_synced", 0) or 0)
-
-    now_mono = time.monotonic()
-    logger.debug(
-        "heartbeat — connected=%s dialogs=%d/%d%s",
-        client.is_connected(),
-        synced,
-        total,
-        _format_heartbeat_eta(sync_start, synced, total, now_mono),
-    )
+    if logger.isEnabledFor(logging.DEBUG):
+        try:
+            stats = await writer.run(_fetch_heartbeat_stats)
+        except sqlite3.DatabaseError:
+            logger.warning("heartbeat_stats_failed", exc_info=True)
+            stats = {}
+        synced = int(stats.get("synced", 0) or 0)
+        syncing = int(stats.get("syncing", 0) or 0)
+        total = synced + syncing + int(stats.get("not_synced", 0) or 0)
+        logger.debug(
+            "heartbeat — connected=%s dialogs=%d/%d%s",
+            client.is_connected(),
+            synced,
+            total,
+            _format_heartbeat_eta(sync_start, synced, total, time.monotonic()),
+        )
     maybe_log_flood_wait_rollup(logger)
 
 
@@ -1057,7 +1056,7 @@ async def _run_daemon_lifetime(ctx: _SyncMainContext) -> None:
     next_hydration_snapshot = sync_start + 300
     await _reconcile_initial_profile_history(ctx)
     while not ctx.shutdown_event.is_set():
-        _log_heartbeat(ctx.conn, ctx.client, sync_start)
+        await _log_heartbeat(ctx.writer, ctx.client, sync_start)
         if time.monotonic() >= next_draft_prune:
             await ctx.writer.run(_prune_draft_retention)
             next_draft_prune = time.monotonic() + timedelta(hours=1).total_seconds()
@@ -1065,7 +1064,7 @@ async def _run_daemon_lifetime(ctx: _SyncMainContext) -> None:
             await _record_hydration_progress(ctx)
             next_hydration_snapshot = time.monotonic() + 300
         if ctx.handler_manager is not None:
-            ctx.handler_manager.refresh_synced_dialogs()
+            await ctx.handler_manager.refresh_synced_dialogs()
         if ctx.coordinator is not None and not ctx.shutdown_event.is_set():
             await ctx.profile_owner.get().reconcile_history_profiles()
         shutdown_wait = asyncio.create_task(ctx.shutdown_event.wait())
@@ -1569,6 +1568,7 @@ async def _compose_sync_main_context(  # noqa: PLR0913, PLR0914, PLR0915 - compo
         chat_avatar_history_port,
     )
 
+    folder_read_lock = asyncio.Lock()
     api_server = DaemonAPIServer(
         conn,
         cast(DaemonClientLike, client),
@@ -1583,7 +1583,7 @@ async def _compose_sync_main_context(  # noqa: PLR0913, PLR0914, PLR0915 - compo
             due_at=due_at,
             priority=HydrationPriority.BACKFILL,
         ),
-        folder_projection_reproject=lambda: _ensure_folder_projection(folder_repository, writer),
+        folder_projection_reproject=lambda: _ensure_folder_projection(db_path, writer, folder_read_lock),
         group_profile_port=group_profile_port,
         user_profile_port=user_profile_port,
         channel_profile_port=channel_profile_port,
@@ -1704,8 +1704,24 @@ async def _compose_sync_main_context(  # noqa: PLR0913, PLR0914, PLR0915 - compo
     return ctx
 
 
-async def _ensure_folder_projection(repository: SQLiteFolderSnapshotRepository, writer: SQLiteWriter) -> int | None:
-    expiry = repository.next_mute_expiry()
+async def _ensure_folder_projection(db_path: Path, writer: SQLiteWriter, read_lock: asyncio.Lock) -> int | None:
+    def read_expiry() -> int | None:
+        with closing(open_sync_db_reader(db_path)) as reader:
+            return SQLiteFolderSnapshotRepository(reader).next_mute_expiry()
+
+    async with read_lock:
+        task = asyncio.create_task(asyncio.to_thread(read_expiry))
+        try:
+            expiry = await asyncio.shield(task)
+        except asyncio.CancelledError:
+            while not task.done():
+                try:
+                    await asyncio.wait({task})
+                except asyncio.CancelledError:
+                    continue
+            if not task.cancelled():
+                task.exception()
+            raise
     now = int(time.time())
     if expiry is None or now < expiry:
         return None

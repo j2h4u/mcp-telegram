@@ -74,6 +74,7 @@ from telethon.tl.types import (  # type: ignore[import-untyped]
 from telethon.utils import get_peer_id  # type: ignore[import-untyped]
 
 from .access_lifecycle import AccessLossEvidence, AccessLossResult, set_access_lost
+from .activity_peer_sweep import rearm_hot_head_from_new_message
 from .auth_scope import TelegramAuthScope
 from .channel_full_siblings import (
     ChannelFullSiblingsToken,
@@ -802,6 +803,7 @@ class EventHandlerManager:
         self._update_barrier = update_barrier
         self._shutdown_event.is_set()
         self._synced_dialog_ids: set[int] = set()
+        self._synced_dialog_refresh_lock = asyncio.Lock()
         self._realtime_history_status: _RealtimeHistoryStatusReader = _SQLiteRealtimeHistoryStatusReader(conn)
         self._self_id: int | None = None
         self._demand_sink: DemandOfferSink | None = None
@@ -962,14 +964,20 @@ class EventHandlerManager:
         self._client.remove_event_handler(self.on_raw_inbox_read)
         self._client.remove_event_handler(self.on_raw_forum_topic_pinned)
 
-    def refresh_synced_dialogs(self) -> None:
+    async def refresh_synced_dialogs(self) -> None:
         """Refresh the in-memory synced-dialog set from the DB.
 
         Called from the daemon heartbeat loop so newly enrolled dialogs
         are picked up within one heartbeat interval without re-registering
         handlers.
         """
-        self._refresh_synced_dialogs()
+        async with self._synced_dialog_refresh_lock:
+            while True:
+                previous = self._synced_dialog_ids
+                current = await self._writer.run(self._read_synced_dialogs)
+                if self._synced_dialog_ids is previous:
+                    self._synced_dialog_ids = current
+                    return
 
     def set_self_id(self, self_id: int) -> None:
         self._self_id = self_id
@@ -990,8 +998,12 @@ class EventHandlerManager:
         return self._self_id
 
     def _refresh_synced_dialogs(self) -> None:
-        rows = cast(list[tuple[int]], self._conn.execute(_SELECT_SYNCED_DIALOGS_SQL).fetchall())
-        self._synced_dialog_ids = {int(dialog_id) for (dialog_id,) in rows}
+        self._synced_dialog_ids = self._read_synced_dialogs(self._conn)
+
+    @staticmethod
+    def _read_synced_dialogs(conn: sqlite3.Connection) -> set[int]:
+        rows = cast(list[tuple[int]], conn.execute(_SELECT_SYNCED_DIALOGS_SQL).fetchall())
+        return {int(dialog_id) for (dialog_id,) in rows}
 
     def _realtime_coverage(self, dialog_id: int) -> RealtimeHistoryCoverage:
         """Resolve current DB status before a message-body event."""
@@ -1190,7 +1202,7 @@ class EventHandlerManager:
                 # writes to messages and synced_dialogs.last_event_at, neither of
                 # which depends on the status column. FullSyncWorker will backfill
                 # full history via INSERT OR REPLACE in its next batch cycle.
-                self._synced_dialog_ids.add(dialog_id)
+                self._synced_dialog_ids = self._synced_dialog_ids | {dialog_id}
                 logger.info("dm_auto_enroll dialog_id=%d", dialog_id)
         except Exception:
             fail_delivered_update()
@@ -1322,13 +1334,15 @@ class EventHandlerManager:
                 return
             now = delivered_observed_at()
 
-            def _persist_event_0(conn: sqlite3.Connection) -> tuple[bool, bool, MembershipSignalCounts | None]:
+            def _persist_event_0(conn: sqlite3.Connection) -> tuple[bool, bool, MembershipSignalCounts | None, bool]:
                 with write_transaction(conn):
                     if not allows_new_message(
                         realtime_history_coverage(*_SQLiteRealtimeHistoryStatusReader(conn).read_status(dialog_id)),
                         outgoing=bool(getattr(msg, "out", False)),
                     ):
-                        return False, False, None
+                        return False, False, None, False
+                    outgoing = bool(getattr(msg, "out", False))
+                    existed = outgoing and read_message_out(conn, dialog_id, msg.id).found
                     write_result = insert_messages_with_fts(
                         conn,
                         [extracted],
@@ -1337,6 +1351,9 @@ class EventHandlerManager:
                         reaction_observed_at=reaction_observed_at,
                         profile_owner_account_id=profile_owner_account_id,
                     )
+                    rearmed = False
+                    if outgoing and not existed and write_result.accepted_count:
+                        rearmed = rearm_hot_head_from_new_message(conn, dialog_id, msg.id)
                     # A normal message carrying from_scheduled is the verification
                     # point for the untrusted sent_messages hint retained by the
                     # scheduled-queue delete update.
@@ -1348,12 +1365,14 @@ class EventHandlerManager:
                     self._project_new_message_metadata(conn, dialog_id, msg, now, observation_order=observation_order)
                     self._record_body_event(conn, dialog_id, now)
                     needs_scheduled_work = scheduled_dialog_has_due_work(conn, dialog_id)
-                return True, needs_scheduled_work, write_result.membership_counts
+                return True, needs_scheduled_work, write_result.membership_counts, rearmed
 
-            accepted, needs_scheduled_work, membership_counts = await self._writer.run(_persist_event_0)
+            accepted, needs_scheduled_work, membership_counts, rearmed = await self._writer.run(_persist_event_0)
             if accepted:
                 observe_current("committed", int(time.time() * 1000))
             self._finish_new_message(dialog_id, msg, accepted, needs_scheduled_work, membership_counts)
+            if rearmed:
+                self._offer(DemandKind.HOT_ACTIVITY_PAGE)
         except RpcAdmissionClosedError:
             raise
         except Exception as exc:
@@ -3092,7 +3111,7 @@ class EventHandlerManager:
             if result.membership_counts.queued or result.membership_counts.coalesced:
                 self._offer(DemandKind.ENTITY_PROFILE_REFRESH)
             if result.changed:
-                self._synced_dialog_ids.discard(dialog_id)
+                self._synced_dialog_ids = self._synced_dialog_ids - {dialog_id}
                 self._offer(DemandKind.DELTA_ACCESS_PROBE)
         except RpcAdmissionClosedError:
             raise
