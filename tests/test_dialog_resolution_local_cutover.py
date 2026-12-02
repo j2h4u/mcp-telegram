@@ -293,3 +293,50 @@ async def test_entity_reader_rejects_account_change(tmp_path: Path, monkeypatch:
     finally:
         release.set()
         conn.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("account_changes", [False, True])
+async def test_entity_info_miss_reads_coverage_off_loop_with_account_fence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, account_changes: bool
+) -> None:
+    import asyncio
+    import threading
+
+    from mcp_telegram.sync_db import ensure_sync_schema
+
+    path = tmp_path / "sync.db"
+    ensure_sync_schema(path)
+    conn = sqlite3.connect(path)
+    server = make_server(conn)
+    server.self_id = 10
+    service = MagicMock()
+    service.get_entity_info = AsyncMock(return_value={"ok": False, "error": "entity_not_observed"})
+    monkeypatch.setattr(server, "_get_entity_info_service", lambda: service)
+    started, release = threading.Event(), threading.Event()
+    original = server._entity_miss_coverage
+
+    def blocked(reader: sqlite3.Connection) -> dict[str, object]:
+        started.set()
+        assert release.wait(10)
+        return original(reader)
+
+    monkeypatch.setattr(server, "_entity_miss_coverage", blocked)
+    request = asyncio.create_task(server._dispatch({"method": "get_entity_info", "entity_id": 42}))
+    try:
+        assert await asyncio.to_thread(started.wait, 5)
+        assert await asyncio.wait_for(server._resolve_dialog_id(required_dialog_selector(exact_id=1)), 5) == 1
+        if account_changes:
+            server.self_id = 11
+        release.set()
+        result = await request
+        if account_changes:
+            assert result["error"] == "account_unverified"
+            assert "directory_coverage" not in result
+        else:
+            assert result["error"] == "entity_not_observed"
+            assert "directory_coverage" in result
+        await server.shutdown()
+    finally:
+        release.set()
+        conn.close()

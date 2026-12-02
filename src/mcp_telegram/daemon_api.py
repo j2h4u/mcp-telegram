@@ -2594,7 +2594,11 @@ class DaemonAPIServer:
         if result.get("error") == "entity_info_pending" and self._health_status().open:
             return _account_protection_error()
         if result.get("error") == "entity_not_observed":
-            result.update(self._entity_miss_coverage(self._conn))
+            coverage = await self._run_selector_read(lambda conn, _account_id: self._entity_miss_coverage(conn))
+            assert isinstance(coverage, dict)
+            if coverage.get("error") == "account_unverified":
+                return coverage
+            result.update(coverage)
         logger.info(
             "entity_info_dispatch_timing service_s=%.3f%s",
             fetched_at - started_at,
