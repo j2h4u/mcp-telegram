@@ -6,13 +6,14 @@ import asyncio
 import sqlite3
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
+from pathlib import Path
 from typing import cast
 
 import pytest
 from telethon.tl import types
 
-from mcp_telegram.activity_hot_sweep import HotActivityDemandAdapter
+from mcp_telegram.activity_hot_sweep import HeldActivityRecovery, HotActivityDemandAdapter
 from mcp_telegram.activity_peer_sweep import (
     SkipReason,
     SweepResult,
@@ -22,7 +23,9 @@ from mcp_telegram.activity_peer_sweep import (
     enroll_activity_dialog,
 )
 from mcp_telegram.config import ActivityHotSweepConfig
-from mcp_telegram.sync_db import _apply_migrations
+from mcp_telegram.sqlite_writer import SQLiteWriter
+from mcp_telegram.sync_db import _apply_migrations, ensure_sync_schema
+from mcp_telegram.sync_transactions import note_activity_fact_change, write_transaction
 from mcp_telegram.telegram_demand import RpcAttemptBudget
 from sqlite_writer_helpers import inline_writer
 from tests.history_scope_helpers import HistoryScope
@@ -425,6 +428,145 @@ async def test_local_coverage_completes_only_proved_window(  # noqa: PLR0915
             assert result.kind.value == "no_progress"
             assert len(calls[dialog_id]) == 1
             assert _get_state(conn, dialog_id)["hot_cursor"] == 10
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("initially_complete", [True, False])
+async def test_held_window_recovers_from_local_facts_without_search(
+    initially_complete: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with _make_db() as conn:
+        dialog_id = -100100000132
+        _enroll(conn, dialog_id, hot_cursor=10)
+        conn.execute(
+            "UPDATE activity_dialog_state SET hot_page_offset_id=13,hot_window_max_id=15,"
+            "hot_last_error='inconclusive_page' WHERE dialog_id=?",
+            (dialog_id,),
+        )
+        conn.execute(
+            "UPDATE synced_dialogs SET status='synced',history_depth_complete=1,last_synced_at=1,delta_message_id=15 "
+            "WHERE dialog_id=?",
+            (dialog_id,),
+        )
+        conn.executemany(
+            "INSERT INTO messages(dialog_id,message_id,sent_at) VALUES(?,?,1)",
+            [(dialog_id, i) for i in range(11, 16) if initially_complete or i != 14],
+        )
+        conn.commit()
+        adapter = HotActivityDemandAdapter(
+            _FakeClient(), conn, asyncio.Event(), _POLICY, _TEST_TIMEOUT_S, writer=inline_writer(conn), account_id=123
+        )
+        recovery = HeldActivityRecovery(
+            adapter.client, adapter.writer, adapter.shutdown_event, adapter.account_id, 3600
+        )
+        task = asyncio.create_task(recovery.run())
+        try:
+            await asyncio.sleep(0)
+            if not initially_complete:
+                assert _get_state(conn, dialog_id)["hot_cursor"] == 10
+                assert _get_state(conn, dialog_id)["hot_last_error"] == "inconclusive_page"
+                conn.execute("INSERT INTO messages(dialog_id,message_id,sent_at) VALUES(?,14,1)", (dialog_id,))
+                conn.commit()
+                recovery.facts_changed({dialog_id: False})
+                await asyncio.sleep(0)
+            assert _get_state(conn, dialog_id)["hot_cursor"] == 15
+            assert _get_state(conn, dialog_id)["hot_last_error"] is None
+            conn.execute("UPDATE synced_dialogs SET last_event_at=? WHERE dialog_id=?", (int(time.time()), dialog_id))
+            conn.execute("UPDATE activity_dialog_state SET hot_last_sync_at=1 WHERE dialog_id=?", (dialog_id,))
+            conn.commit()
+            calls = _patch_sweep(monkeypatch, {})
+            await adapter.run_slice(_selected_budget(adapter))
+            assert calls[dialog_id] == [(0, 15)]
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+
+@pytest.mark.asyncio
+async def test_held_recovery_uses_writer_notifications(tmp_path: Path) -> None:
+    path = tmp_path / "sync.db"
+    ensure_sync_schema(path)
+    dialog_id = -100100000133
+    with closing(sqlite3.connect(path)) as conn:
+        conn.execute("UPDATE dialog_directory_state SET account_id=123 WHERE singleton=1")
+        conn.commit()
+        _enroll(conn, dialog_id, hot_cursor=10)
+        conn.execute(
+            "UPDATE activity_dialog_state SET hot_page_offset_id=12,hot_window_max_id=12,"
+            "hot_last_error='inconclusive_page' WHERE dialog_id=?",
+            (dialog_id,),
+        )
+        conn.execute(
+            "UPDATE synced_dialogs SET status='synced',history_depth_complete=1,last_synced_at=1,delta_message_id=12 "
+            "WHERE dialog_id=?",
+            (dialog_id,),
+        )
+        conn.execute("INSERT INTO messages(dialog_id,message_id,sent_at) VALUES(?,11,1)", (dialog_id,))
+        conn.commit()
+    writer = await SQLiteWriter.open(path)
+    recovery = HeldActivityRecovery(_FakeClient(), writer, asyncio.Event(), 123, 3600)
+    task = asyncio.create_task(recovery.run())
+    try:
+        while writer.activity_fact_observer is None or dialog_id not in recovery._held:
+            await asyncio.sleep(0.001)
+
+        def insert(conn: sqlite3.Connection) -> None:
+            with write_transaction(conn):
+                conn.execute("INSERT INTO messages(dialog_id,message_id,sent_at) VALUES(?,12,1)", (dialog_id,))
+                note_activity_fact_change(dialog_id)
+
+        await writer.run(insert)
+        async with asyncio.timeout(3):
+            while dialog_id in recovery._held:
+                await asyncio.sleep(0.001)
+        with closing(sqlite3.connect(path)) as conn:
+            assert _get_state(conn, dialog_id)["hot_cursor"] == 12
+            due = _get_state(conn, dialog_id)["hot_next_due_at"]
+            assert isinstance(due, int) and due > int(time.time())
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await writer.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("defect", ["account", "scope", "own_only", "delta"])
+async def test_held_recovery_preserves_unproven_window(defect: str) -> None:
+    with _make_db() as conn:
+        dialog_id = -100100000134
+        _enroll(conn, dialog_id, hot_cursor=10)
+        conn.execute(
+            "UPDATE activity_dialog_state SET hot_page_offset_id=12,hot_window_max_id=12,"
+            "hot_last_error='inconclusive_page' WHERE dialog_id=?",
+            (dialog_id,),
+        )
+        conn.execute(
+            "UPDATE synced_dialogs SET status=?,history_depth_complete=1,last_synced_at=1,delta_message_id=? "
+            "WHERE dialog_id=?",
+            ("own_only" if defect == "own_only" else "synced", 11 if defect == "delta" else 12, dialog_id),
+        )
+        conn.executemany(
+            "INSERT INTO messages(dialog_id,message_id,sent_at) VALUES(?,?,1)", [(dialog_id, 11), (dialog_id, 12)]
+        )
+        if defect == "account":
+            conn.execute("UPDATE dialog_directory_state SET account_id=124")
+        conn.commit()
+        client = _FakeClient()
+        if defect == "scope":
+            client.cell.begin_change()
+        writer = inline_writer(conn)
+        recovery = HeldActivityRecovery(client, writer, asyncio.Event(), 123, 3600)
+        task = asyncio.create_task(recovery.run())
+        try:
+            await asyncio.sleep(0)
+            assert _get_state(conn, dialog_id)["hot_cursor"] == 10
+            assert _get_state(conn, dialog_id)["hot_last_error"] == "inconclusive_page"
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
 
 
 @pytest.mark.asyncio

@@ -806,6 +806,7 @@ async def test_sync_main_wires_draft_owner_recovery_and_always_cleans_up(  # noq
             draft_recovery=object(),
             reconnect_catch_up_interval_seconds=5.0,
             automatic_group_history=AutomaticGroupHistoryConfig(),
+            activity_hot_sweep=SimpleNamespace(base_due_seconds=3600),
         ),
         api_server=SimpleNamespace(
             self_id=314,
@@ -934,6 +935,7 @@ async def test_sync_main_wires_draft_owner_recovery_and_always_cleans_up(  # noq
         "writer:done",
         "image:reconciled",
         "image:service_bound",
+        "task:held_activity_recovery",
         "task:telegram_demand_coordinator",
         "task:reconnect_catch_up_loop",
         "prime",

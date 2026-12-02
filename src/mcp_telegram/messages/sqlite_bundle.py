@@ -29,7 +29,7 @@ from ..own_only_contracts import CHANNEL_PEER_ID_OFFSET
 from ..reactions.contracts import ReactionAggregate, ReactionAggregateSource, ReactionObservationBoundary
 from ..reactions.persistence import replace_reaction_aggregates
 from ..rich_content import decode_rich_message
-from ..sync_transactions import require_write_transaction
+from ..sync_transactions import note_activity_fact_change, require_write_transaction
 from .sqlite_hydration_jobs import (
     _FACT_HYDRATION_EMPTY_KINDS,
     HydrationJobEvidence,
@@ -493,6 +493,15 @@ def _accepted_message_bundles(
     return list(accepted_by_key.values())
 
 
+def _note_new_message_keys(projected: Sequence[_message_contracts.ExtractedMessage], evidence: _PageEvidence) -> None:
+    for dialog_id in {
+        item.message.dialog_id
+        for item in projected
+        if not evidence.facts[(item.message.dialog_id, item.message.message_id)].exists
+    }:
+        note_activity_fact_change(dialog_id)
+
+
 def insert_messages_with_fts(  # noqa: PLR0913
     conn: sqlite3.Connection,
     extracted: Sequence[_message_contracts.ExtractedMessage],
@@ -519,6 +528,7 @@ def insert_messages_with_fts(  # noqa: PLR0913
     )
     projected = _preserve_forward_names(conn, projected)
     _write_message_rows_and_fts(conn, projected, evidence, priority=priority)
+    _note_new_message_keys(projected, evidence)
     _delete_entity_and_forward_projections(conn, projected)
     _replace_reaction_projections(conn, projected, source=reaction_source, observed_at=reaction_observed_at)
     _insert_entity_and_forward_projections(conn, projected)

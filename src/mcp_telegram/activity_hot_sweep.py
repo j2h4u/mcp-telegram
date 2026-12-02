@@ -34,7 +34,7 @@ from .activity_substrate import ActivityClient, ScopeToken
 from .entity_profile.membership import MembershipSignalCounts
 from .hydration_queue import HydrationPriority
 from .sqlite_writer import SQLiteWriter
-from .sync_transactions import write_transaction
+from .sync_transactions import note_activity_fact_change, write_transaction
 from .telegram_demand import (
     AcquisitionKind,
     DemandStatus,
@@ -115,15 +115,20 @@ def _normalize_hot_page(state: _HotWindowState, result: SweepResult) -> SweepRes
     return result
 
 
-def _hot_state_matches(conn: sqlite3.Connection, state: _HotWindowState) -> bool:
+def _note_held_window(state: _HotWindowState) -> None:
+    if state.page_offset_id and 0 < state.window_max_id - state.committed_cursor <= _LOCAL_PROOF_MAX_IDS:
+        note_activity_fact_change(state.dialog_id, held=True)
+
+
+def _hot_state_matches(conn: sqlite3.Connection, state: _HotWindowState, *, held: bool = False) -> bool:
     row = cast(
         tuple[int, int | None, int | None, int | None, int | None, int | None] | None,
         conn.execute(
             "SELECT COALESCE(hot_cursor,0),hot_page_offset_id,hot_window_max_id,hot_window_had_new,hot_last_sync_at,hot_empty_streak "
             "FROM activity_dialog_state WHERE dialog_id=? AND NOT EXISTS "
             "(SELECT 1 FROM synced_dialogs WHERE synced_dialogs.dialog_id=activity_dialog_state.dialog_id "
-            "AND synced_dialogs.status='access_lost') AND COALESCE(hot_last_error,'') != ?",
-            (state.dialog_id, HOT_PAGE_HELD),
+            "AND synced_dialogs.status='access_lost') AND (COALESCE(hot_last_error,'') = ?) = ?",
+            (state.dialog_id, HOT_PAGE_HELD, int(held)),
         ).fetchone(),
     )
     return row is not None and tuple(row) == (
@@ -157,6 +162,28 @@ def _hot_committed_revision(conn: sqlite3.Connection, dialog_id: int, account_id
         int(row[5] or 0),
     )
     return _hot_revision(account_id, state).revision
+
+
+def _held_hot_windows(conn: sqlite3.Connection, dialog_id: int | None = None) -> list[_HotWindowState]:
+    where_peer = "" if dialog_id is None else " AND dialog_id=?"
+    params: tuple[object, ...] = (HOT_PAGE_HELD, _LOCAL_PROOF_MAX_IDS)
+    if dialog_id is not None:
+        params += (dialog_id,)
+    rows = cast(
+        list[tuple[int, int, int, int, int, int | None, int]],
+        conn.execute(
+            "SELECT dialog_id,COALESCE(hot_cursor,0),hot_page_offset_id,hot_window_max_id,"
+            "hot_window_had_new,hot_last_sync_at,hot_empty_streak FROM activity_dialog_state "
+            "WHERE hot_last_error=? AND hot_page_offset_id>0 AND hot_window_max_id IS NOT NULL "
+            "AND hot_window_max_id>COALESCE(hot_cursor,0) "
+            "AND hot_window_max_id-COALESCE(hot_cursor,0)<=?" + where_peer,
+            params,
+        ).fetchall(),
+    )
+    return [
+        _HotWindowState(int(row[0]), int(row[1]), int(row[2]), int(row[3]), bool(row[4]), row[5], int(row[6] or 0))
+        for row in rows
+    ]
 
 
 def _hot_release_candidates(conn: sqlite3.Connection, now: float) -> list[tuple[float, _HotWindowState]]:
@@ -253,6 +280,52 @@ def _save_hot_window_progress(
             "WHERE dialog_id = ?",
             (page_offset_id, window_max_id, int(had_new), int(time.time()), dialog_id),
         )
+
+
+def _complete_covered_window(  # noqa: PLR0913
+    conn: sqlite3.Connection,
+    state: _HotWindowState,
+    scope: ScopeToken,
+    *,
+    client: ActivityClient,
+    shutdown_event: asyncio.Event,
+    account_id: int,
+    held: bool = False,
+    due_seconds: float = 0,
+) -> tuple[SliceOutcomeKind | None, str | None]:
+    """Commit only an unchanged window proved complete by bounded local facts."""
+    width = state.window_max_id - state.committed_cursor
+    with write_transaction(conn):
+        if shutdown_event.is_set() or not client.claim_image_scope(scope):
+            return SliceOutcomeKind.DEFERRED, None
+        if not _hot_state_matches(conn, state, held=held):
+            return SliceOutcomeKind.STALE, None
+        if width <= 0 or width > _LOCAL_PROOF_MAX_IDS:
+            return None, None
+        covered = (
+            conn.execute(
+                "SELECT 1 FROM synced_dialogs sd JOIN dialog_directory_state ds ON ds.singleton=1 "
+                "WHERE sd.dialog_id=? AND ds.account_id=? AND sd.status='synced' "
+                "AND sd.history_depth_complete=1 AND sd.last_synced_at IS NOT NULL "
+                "AND COALESCE(sd.delta_message_id,0)>=? "
+                "AND NOT EXISTS (SELECT 1 FROM delta_access_recovery_state r WHERE r.dialog_id=sd.dialog_id)",
+                (state.dialog_id, account_id, state.window_max_id),
+            ).fetchone()
+            is not None
+        )
+        complete = covered and retained_activity_window_complete(
+            conn, state.dialog_id, state.committed_cursor, state.window_max_id
+        )
+        if shutdown_event.is_set() or not client.claim_image_scope(scope):
+            return SliceOutcomeKind.DEFERRED, None
+        if not complete:
+            return None, None
+        conn.execute(
+            "UPDATE activity_dialog_state SET hot_cursor=?, hot_page_offset_id=NULL, hot_window_max_id=NULL, "
+            "hot_window_had_new=0, hot_last_error=NULL, hot_next_retry_at=NULL, hot_next_due_at=?, updated_at=? WHERE dialog_id=?",
+            (state.window_max_id, int(held) * int(time.time() + due_seconds), int(time.time()), state.dialog_id),
+        )
+        return SliceOutcomeKind.TERMINAL, _hot_committed_revision(conn, state.dialog_id, account_id)
 
 
 @dataclass(slots=True)
@@ -363,6 +436,7 @@ class HotActivityDemandAdapter(DurableDemandAdapter):
             return True, _hot_committed_revision(conn, state.dialog_id, self.account_id)
         if result.min_id is None:
             _save_dialog_state(conn, state.dialog_id, hot_last_error=HOT_PAGE_HELD, hot_next_retry_at=None)
+            _note_held_window(state)
             logger.info("hot_activity_page_held reason=inconclusive")
             return True, _hot_committed_revision(conn, state.dialog_id, self.account_id)
         _save_hot_window_progress(
@@ -467,49 +541,16 @@ class HotActivityDemandAdapter(DurableDemandAdapter):
         scope = self.client.capture_image_scope()
         if scope is None or scope.scope.account_id != self.account_id:
             return SliceOutcome(selected, SliceOutcomeKind.DEFERRED)
-        outcome, successor = await self.writer.run(lambda db: self._complete_covered_window(db, state, scope))
+        outcome, successor = await self.writer.run(
+            lambda db: _complete_covered_window(
+                db, state, scope, client=self.client, shutdown_event=self.shutdown_event, account_id=self.account_id
+            )
+        )
         if outcome is None and (self.shutdown_event.is_set() or not self.client.claim_image_scope(scope)):
             return SliceOutcome(selected, SliceOutcomeKind.DEFERRED)
         if outcome is None and not _hot_state_matches(self.conn, state):
             return SliceOutcome(selected, SliceOutcomeKind.STALE)
         return None if outcome is None else SliceOutcome(selected, outcome, successor)
-
-    def _complete_covered_window(
-        self, conn: sqlite3.Connection, state: _HotWindowState, scope: ScopeToken
-    ) -> tuple[SliceOutcomeKind | None, str | None]:
-        """Commit only an unchanged window proved complete by bounded local facts."""
-        width = state.window_max_id - state.committed_cursor
-        with write_transaction(conn):
-            if self.shutdown_event.is_set() or not self.client.claim_image_scope(scope):
-                return SliceOutcomeKind.DEFERRED, None
-            if not _hot_state_matches(conn, state):
-                return SliceOutcomeKind.STALE, None
-            if width <= 0 or width > _LOCAL_PROOF_MAX_IDS:
-                return None, None
-            covered = (
-                conn.execute(
-                    "SELECT 1 FROM synced_dialogs sd JOIN dialog_directory_state ds ON ds.singleton=1 "
-                    "WHERE sd.dialog_id=? AND ds.account_id=? AND sd.status='synced' "
-                    "AND sd.history_depth_complete=1 AND sd.last_synced_at IS NOT NULL "
-                    "AND COALESCE(sd.delta_message_id,0)>=? "
-                    "AND NOT EXISTS (SELECT 1 FROM delta_access_recovery_state r WHERE r.dialog_id=sd.dialog_id)",
-                    (state.dialog_id, self.account_id, state.window_max_id),
-                ).fetchone()
-                is not None
-            )
-            complete = covered and retained_activity_window_complete(
-                conn, state.dialog_id, state.committed_cursor, state.window_max_id
-            )
-            if self.shutdown_event.is_set() or not self.client.claim_image_scope(scope):
-                return SliceOutcomeKind.DEFERRED, None
-            if not complete:
-                return None, None
-            conn.execute(
-                "UPDATE activity_dialog_state SET hot_cursor=?, hot_page_offset_id=NULL, hot_window_max_id=NULL, "
-                "hot_window_had_new=0, hot_next_retry_at=NULL, hot_next_due_at=0, updated_at=? WHERE dialog_id=?",
-                (state.window_max_id, int(time.time()), state.dialog_id),
-            )
-            return SliceOutcomeKind.TERMINAL, _hot_committed_revision(conn, state.dialog_id, self.account_id)
 
     async def _commit_hot_slice(
         self, selected: WorkRevision, state: _HotWindowState, result: SweepResult, stopped: bool
@@ -572,6 +613,73 @@ class HotActivityDemandAdapter(DurableDemandAdapter):
             SliceOutcomeKind.TERMINAL if _is_hot_page_drained(result) and not stopped else SliceOutcomeKind.PROGRESSED
         )
         return SliceOutcome(selected, kind, successor)
+
+
+class HeldActivityRecovery:
+    """Reconcile held finite windows when retained local evidence changes."""
+
+    def __init__(
+        self,
+        client: ActivityClient,
+        writer: SQLiteWriter,
+        shutdown_event: asyncio.Event,
+        account_id: int,
+        due_seconds: float,
+    ) -> None:
+        self.client = client
+        self.writer = writer
+        self.shutdown_event = shutdown_event
+        self.account_id = account_id
+        self.due_seconds = due_seconds
+        self._held: set[int] = set()
+        self._pending: set[int] = set()
+        self._wake = asyncio.Event()
+
+    def facts_changed(self, changes: dict[int, bool]) -> None:
+        for dialog_id, held in changes.items():
+            if held:
+                self._held.add(dialog_id)
+            if dialog_id in self._held:
+                self._pending.add(dialog_id)
+        if self._pending:
+            self._wake.set()
+
+    async def run(self) -> None:
+        self.writer.activity_fact_observer = self.facts_changed
+        try:
+            states = await self.writer.run(_held_hot_windows)
+            self._held.update(state.dialog_id for state in states)
+            self._pending.update(self._held)
+            while not self.shutdown_event.is_set():
+                if not self._pending:
+                    self._wake.clear()
+                    await self._wake.wait()
+                    continue
+                dialog_id = self._pending.pop()
+                scope = self.client.capture_image_scope()
+                if scope is None or scope.scope.account_id != self.account_id:
+                    continue
+
+                def reconcile(conn: sqlite3.Connection, dialog_id: int = dialog_id, scope: ScopeToken = scope) -> bool:
+                    states = _held_hot_windows(conn, dialog_id)
+                    if not states:
+                        return False
+                    outcome, _ = _complete_covered_window(
+                        conn,
+                        states[0],
+                        scope,
+                        client=self.client,
+                        shutdown_event=self.shutdown_event,
+                        account_id=self.account_id,
+                        held=True,
+                        due_seconds=self.due_seconds,
+                    )
+                    return outcome is not SliceOutcomeKind.TERMINAL
+
+                if not await self.writer.run(reconcile):
+                    self._held.discard(dialog_id)
+        finally:
+            self.writer.activity_fact_observer = None
 
 
 def _is_hot_page_drained(result: SweepResult) -> bool:

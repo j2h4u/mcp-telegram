@@ -64,7 +64,7 @@ from .reactions.persistence import allocate_observation_boundary
 from .read_state import apply_read_cursor
 from .resolver import latinize
 from .sqlite_writer import SQLiteWriter
-from .sync_transactions import read_snapshot, require_write_transaction, write_transaction
+from .sync_transactions import note_activity_fact_change, read_snapshot, require_write_transaction, write_transaction
 from .telegram_demand import (
     AcquisitionKind,
     DemandStatus,
@@ -1093,6 +1093,7 @@ class FullSyncWorker:
         if not self._last_page_accepted:
             self._last_page_stale = True
             return sync_progress, False
+        note_activity_fact_change(dialog_id)
         self._begin_topic_attribution_pass(conn, dialog_id, sync_progress, now)
         self._complete_topic_attribution_pass(conn, dialog_id, now)
         self._capture_committed_page_revision(conn, dialog_id)

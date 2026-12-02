@@ -17,6 +17,7 @@ from .delivered_update import isolate_delivered_update
 from .peer_access import reconcile_peers
 from .request_timing import DaemonRequestTiming, current_timing
 from .sync_db import open_runtime_sync_db
+from .sync_transactions import collect_activity_fact_changes
 
 _STOP = None
 _SLOW_QUEUE_SECONDS = 1.0
@@ -66,6 +67,7 @@ class SQLiteWriter:
         self._thread = threading.Thread(target=self._work, name="sync-db-writer", daemon=True)
         self._loop = asyncio.get_running_loop()
         self._ready: Future[None] = Future()
+        self.activity_fact_observer: Callable[[dict[int, bool]], None] | None = None
         self._thread.start()
 
     @classmethod
@@ -183,7 +185,11 @@ class SQLiteWriter:
                     callback = _timed_callback(callback, timing)
                 if queue_wait >= _SLOW_QUEUE_SECONDS:
                     logger.warning("sqlite_writer_queue_slow queue_wait_seconds=%.3f", queue_wait)
-                fatal = self._execute(conn, callback, context, result)
+                with collect_activity_fact_changes() as changes:
+                    fatal = self._execute(conn, callback, context, result)
+                observer = self.activity_fact_observer
+                if changes and observer is not None:
+                    self._loop.call_soon_threadsafe(observer, changes)
                 self._loop.call_soon_threadsafe(self._slots.release)
                 item = None
                 if fatal:
@@ -246,9 +252,9 @@ class SQLiteWriter:
             fatal = self._recover(conn, error)
             if not fatal:
                 _reconcile_peer_access(conn)
-            result.set_exception(error)
             if fatal:
                 self._retire(error)
+            result.set_exception(error)
             return fatal
 
     def _retire(self, error: BaseException) -> None:
