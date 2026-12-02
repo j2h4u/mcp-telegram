@@ -130,7 +130,7 @@ from .sync_read_model import (
     dm_deletion_reconciliation_is_blocked,
     history_sync_state,
 )
-from .sync_transactions import write_transaction
+from .sync_transactions import read_snapshot, write_transaction
 from .telegram_demand import AcquisitionKind, RpcAttemptBudget, demand_context
 from .telegram_demand_progress import WorkRevision
 from .telegram_rpc_consumers import DemandKind
@@ -1843,12 +1843,12 @@ class DaemonAPIServer:
         assert self._sync_db_path is not None
         conn = open_sync_db_reader(self._sync_db_path)
         try:
-            conn.execute("BEGIN")
-            if verify_account and bound_profile_account(conn) != account_id:
-                return self._directory_account_unverified(
-                    "The retained dialog directory belongs to a different account."
-                )
-            return self._resolve_dialog_id_from_conn(selector, conn, account_id)
+            with read_snapshot(conn):
+                if verify_account and bound_profile_account(conn) != account_id:
+                    return self._directory_account_unverified(
+                        "The retained dialog directory belongs to a different account."
+                    )
+                return self._resolve_dialog_id_from_conn(selector, conn, account_id)
         finally:
             conn.close()
 
