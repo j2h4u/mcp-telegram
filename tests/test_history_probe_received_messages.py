@@ -102,7 +102,7 @@ async def test_probe_message_scope_and_existing_history_fences(
             assert status is not None and status.selected is not None
             captured = probe.capture_scope()
             assert captured is not None and captured.scope.account_id == 123
-            assert adapter._validate_selected(status.selected, time.time()) is None
+            assert adapter._validate_selected(reader, status.selected, time.time()) is None
             assert await writer.run(lambda conn: adapter._probe_revision(conn, 55)) == status.selected.revision
             outcome = await adapter.run_slice(RpcAttemptBudget(limit=1, selected=status.selected))
             assert client.calls == 1, (

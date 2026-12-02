@@ -511,6 +511,7 @@ class DeltaSyncWorker:
             profile_owner_account_id,
             access_loss_observer,
             expected_completion_generation=expected_completion_generation,
+            recovery=recovery,
         )
         if outcome.result is not None:
             return outcome.result
@@ -545,6 +546,7 @@ class DeltaSyncWorker:
         observer: Callable[[MembershipSignalCounts], None] | None,
         *,
         expected_completion_generation: int | None = None,
+        recovery: _DurableAccessRecovery | None = None,
     ) -> _DeltaFetchOutcome:
         scope = self._history_port.capture_scope()
         if scope is None or (owner is not None and scope.scope.account_id != owner):
@@ -553,7 +555,7 @@ class DeltaSyncWorker:
 
         observation = await self._writer.run(
             lambda conn: self._prepare_delta_observation(
-                conn, dialog_id, max_known_id, generation, scope, expected_completion_generation
+                conn, dialog_id, max_known_id, generation, scope, expected_completion_generation, recovery
             )
         )
         if observation is None or not self._history_port.claim_scope(scope):
@@ -571,8 +573,15 @@ class DeltaSyncWorker:
         generation: int,
         scope: ScopeToken,
         expected_completion_generation: int | None,
+        recovery: _DurableAccessRecovery | None,
     ) -> tuple[int, int, int] | None:
         with write_transaction(conn):
+            if recovery is not None and (
+                not full_history_enabled(conn, dialog_id)
+                or bound_profile_account(conn) != scope.scope.account_id
+                or not _recovery_is_current(conn, recovery)
+            ):
+                return None
             if expected_completion_generation is not None and (
                 not full_history_enabled(conn, dialog_id)
                 or bound_profile_account(conn) != scope.scope.account_id
@@ -1541,11 +1550,16 @@ class DeltaAccessProbeDemandAdapter:
 
     def status(self, now: float, *, excluded: frozenset[WorkRevision] = frozenset()) -> DemandStatus | None:
         """Report the earliest access revalidation boundary without writes."""
+        return self.snapshot_status(self._worker._conn, now, excluded)
+
+    def snapshot_status(
+        self, conn: sqlite3.Connection, now: float, excluded: frozenset[WorkRevision]
+    ) -> DemandStatus | None:
         if not self._policy.enabled:
             return None
         rows = cast(
             list[tuple[int, int, int | None, int | None, int | None, int, int, int, int]],
-            self._worker._conn.execute(
+            conn.execute(
                 "SELECT recovery.dialog_id,1,recovery.total_messages,recovery.probe_succeeded_at,recovery.retry_at,"
                 "COALESCE(synced.delta_message_id,0),COALESCE(synced.delta_refresh_generation,0),0,0 "
                 "FROM delta_access_recovery_state recovery JOIN synced_dialogs synced ON synced.dialog_id=recovery.dialog_id "
@@ -1597,14 +1611,14 @@ class DeltaAccessProbeDemandAdapter:
         if selected is None:
             raise RuntimeError("access probe slice requires an owner-selected revision")
         now = int(time.time())
-        validation = self._validate_selected(selected, now)
+        validation = await self._worker._writer.run(lambda conn: self._validate_selected(conn, selected, now))
         if validation is not None:
             return validation
         successor: str | None = None
         with durable_demand_context(DemandKind.DELTA_ACCESS_PROBE):
             with rpc_attempt_budget(budget):
                 if selected.key.target.startswith("recovery:"):
-                    recovery = self._selected_recovery(selected, now)
+                    recovery = await self._worker._writer.run(lambda conn: self._selected_recovery(conn, selected, now))
                     if recovery is None:
                         return SliceOutcome(selected, SliceOutcomeKind.STALE)
                     successor = await self._run_observed_recovery_slice(budget, recovery)
@@ -1618,13 +1632,15 @@ class DeltaAccessProbeDemandAdapter:
             return SliceOutcome(selected, SliceOutcomeKind.NO_PROGRESS)
         return SliceOutcome(selected, SliceOutcomeKind.PROGRESSED, successor)
 
-    def _selected_recovery(self, selected: WorkRevision, now: int) -> _DurableAccessRecovery | None:
+    def _selected_recovery(
+        self, conn: sqlite3.Connection, selected: WorkRevision, now: int
+    ) -> _DurableAccessRecovery | None:
         dialog_id = int(selected.key.target.split(":", 1)[1])
-        persisted = self._selected_persisted_work(selected, now)
+        persisted = self._selected_persisted_work(conn, selected, now)
         recovery = persisted[2] if persisted is not None and persisted[1] == selected.revision else None
         return recovery if recovery is not None and recovery.dialog_id == dialog_id else None
 
-    def _validate_selected(self, selected: WorkRevision, now: float) -> SliceOutcome | None:
+    def _validate_selected(self, conn: sqlite3.Connection, selected: WorkRevision, now: float) -> SliceOutcome | None:
         if selected.key.account_id != self._account_id or selected.key.demand_kind is not self.demand_kind:
             return SliceOutcome(selected, SliceOutcomeKind.STALE)
         target_kind = selected.key.target.partition(":")[0]
@@ -1633,7 +1649,7 @@ class DeltaAccessProbeDemandAdapter:
         dialog_id = _target_dialog_id(selected.key.target, target_kind)
         if dialog_id is None:
             return SliceOutcome(selected, SliceOutcomeKind.STALE)
-        persisted = self._selected_persisted_work(selected, int(now))
+        persisted = self._selected_persisted_work(conn, selected, int(now))
         if persisted is None or persisted[1] != selected.revision:
             return SliceOutcome(selected, SliceOutcomeKind.STALE)
         if persisted[0] > now:
@@ -1641,16 +1657,15 @@ class DeltaAccessProbeDemandAdapter:
         return None
 
     def _selected_persisted_work(
-        self, selected: WorkRevision, now: int, *, conn: sqlite3.Connection | None = None
+        self, conn: sqlite3.Connection, selected: WorkRevision, now: int
     ) -> tuple[float, str, _DurableAccessRecovery | None] | None:
         """Read one selected peer's local status without reselecting another peer."""
-        connection = self._worker._conn if conn is None else conn
         target_kind, _, raw_dialog_id = selected.key.target.partition(":")
         dialog_id = int(raw_dialog_id)
         if target_kind == "recovery":
             row = cast(
                 tuple[int | None, int, int | None, int, int, int | None] | None,
-                connection.execute(
+                conn.execute(
                     "SELECT recovery.total_messages,recovery.probe_succeeded_at,recovery.retry_at,"
                     "COALESCE(synced.delta_message_id,0),COALESCE(synced.delta_refresh_generation,0),"
                     "(SELECT observation_order FROM dialog_fact_observations WHERE dialog_id=recovery.dialog_id AND field='access_recovery_witness') "
@@ -1668,7 +1683,7 @@ class DeltaAccessProbeDemandAdapter:
 
         probe_row = cast(
             tuple[int, int | None, int, int, int] | None,
-            connection.execute(
+            conn.execute(
                 "SELECT COALESCE(synced.access_lost_at,0),synced.access_next_revalidate_at,"
                 "COALESCE(synced.delta_message_id,0),COALESCE(synced.delta_refresh_generation,0),"
                 "EXISTS(SELECT 1 FROM delta_access_recovery_state recovery WHERE recovery.dialog_id=synced.dialog_id) "
@@ -1679,7 +1694,7 @@ class DeltaAccessProbeDemandAdapter:
         if probe_row is None or probe_row[4]:
             return None
         release = float(probe_row[1] if probe_row[1] is not None else probe_row[0] + self._policy.cooldown_seconds)
-        return release, self._probe_revision(connection, dialog_id), None
+        return release, self._probe_revision(conn, dialog_id), None
 
     async def _run_observed_recovery_slice(
         self, budget: RpcAttemptBudget, recovery: _DurableAccessRecovery
@@ -1732,7 +1747,7 @@ class DeltaAccessProbeDemandAdapter:
                 current_time = int(time.time())
                 if bound_profile_account(conn) != self._account_id:
                     return SliceOutcome(selected, SliceOutcomeKind.STALE)
-                persisted = self._selected_persisted_work(selected, current_time, conn=conn)
+                persisted = self._selected_persisted_work(conn, selected, current_time)
                 if persisted is None or persisted[1] != selected.revision:
                     return SliceOutcome(selected, SliceOutcomeKind.STALE)
                 if persisted[0] > current_time:
@@ -1883,7 +1898,7 @@ class DeltaAccessProbeDemandAdapter:
             return None if cursor is None else repr((total_messages, now, f"{int(cursor[0])}:{int(cursor[1])}"))
 
     async def _run_gap_fill_slice(self, recovery: _DurableAccessRecovery) -> tuple[bool, str | None]:
-        if not full_history_enabled(self._worker._conn, recovery.dialog_id):
+        if not await self._worker._writer.run(lambda conn: full_history_enabled(conn, recovery.dialog_id)):
             self._worker._reset_delta_slice_state()
             finished = await self._worker._writer.run(
                 lambda conn: _finish_durable_access_recovery(conn, recovery, self._account_id)
