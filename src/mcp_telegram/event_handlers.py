@@ -1342,13 +1342,7 @@ class EventHandlerManager:
                     ):
                         return False, False, None, False
                     outgoing = bool(getattr(msg, "out", False))
-                    existed = (
-                        outgoing
-                        and conn.execute(
-                            "SELECT 1 FROM messages WHERE dialog_id=? AND message_id=?", (dialog_id, msg.id)
-                        ).fetchone()
-                        is not None
-                    )
+                    existed = outgoing and read_message_out(conn, dialog_id, msg.id).found
                     write_result = insert_messages_with_fts(
                         conn,
                         [extracted],
