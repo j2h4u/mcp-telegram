@@ -102,6 +102,16 @@ def _hot_revision(account_id: int, state: _HotWindowState) -> WorkRevision:
     )
 
 
+def _normalize_hot_page(state: _HotWindowState, result: SweepResult) -> SweepResult:
+    invalid_position = result.min_id is not None and (
+        result.min_id <= state.committed_cursor
+        or (state.page_offset_id != 0 and (result.max_id is None or result.max_id >= state.page_offset_id))
+    )
+    if not result.continuation_safe or invalid_position:
+        return replace(result, min_id=None, exhausted=False, skip_reason=SkipReason.INCONCLUSIVE)
+    return result
+
+
 def _hot_state_matches(conn: sqlite3.Connection, state: _HotWindowState) -> bool:
     row = cast(
         tuple[int, int | None, int | None, int | None, int | None, int | None] | None,
@@ -432,12 +442,11 @@ class HotActivityDemandAdapter(DurableDemandAdapter):
                 stopped = self.shutdown_event.is_set()
         if stopped and _is_hot_page_drained(result):
             return SliceOutcome(selected, SliceOutcomeKind.DEFERRED)
-        invalid_position = result.min_id is not None and (
-            result.min_id <= state.committed_cursor
-            or (state.page_offset_id != 0 and (result.max_id is None or result.max_id >= state.page_offset_id))
-        )
-        if not result.continuation_safe or invalid_position:
-            result = replace(result, min_id=None, exhausted=False, skip_reason=SkipReason.INCONCLUSIVE)
+        return await self._commit_hot_slice(selected, state, _normalize_hot_page(state, result), stopped)
+
+    async def _commit_hot_slice(
+        self, selected: WorkRevision, state: _HotWindowState, result: SweepResult, stopped: bool
+    ) -> SliceOutcome:
         persisted = await self.writer.run(
             lambda db: (
                 None
