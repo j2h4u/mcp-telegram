@@ -88,9 +88,6 @@ DIALOG_IDENTITY_ROLE_FUNCTIONS: Mapping[str, Mapping[str, frozenset[str]]] = {
             "DialogLightReconciliationDemandAdapter._selected_for",
         )
     },
-    "dialog_directory_coverage.py": {
-        "_read_identity_aggregate": frozenset({"identity_complete", "identity_observed_at"})
-    },
     "event_handlers.py": {"EventHandlerManager._mark_channel_chat_update": frozenset({"type"})},
     "entity_profile/repository.py": {
         "personal_profile_peer": frozenset({"type"}),

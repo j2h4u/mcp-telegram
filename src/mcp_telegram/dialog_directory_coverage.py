@@ -7,6 +7,8 @@ import time
 from dataclasses import dataclass
 from typing import Literal, cast
 
+from .dialog_identity import read_dialog_identity_coverage_aggregate
+
 DirectoryCoverageStatus = Literal["never", "in_progress", "stale", "complete"]
 DirectoryDiagnostic = Literal["incomplete", "stale", "complete"]
 _STALE_AFTER_SECONDS = 900
@@ -74,36 +76,6 @@ def _read_coverage_sources(
     return publication, state
 
 
-def _read_identity_aggregate(
-    conn: sqlite3.Connection,
-) -> tuple[object, object, object, object] | None:
-    return cast(
-        tuple[object, object, object, object] | None,
-        conn.execute(
-            "WITH candidates AS (SELECT d.identity_complete, d.identity_observed_at, "
-            "CASE WHEN d.name IS NULL AND d.username IS NULL "
-            "AND json_extract(p.fields_json, '$.\"user.deleted\"') = 1 "
-            "AND json_extract(p.coverage_json, '$.\"user.deleted\".state') = 'present' "
-            "AND json_extract(p.coverage_json, '$.\"user.deleted\".authoritative') = 1 "
-            "AND json_extract(p.provenance_json, '$.fields.\"user.deleted\".source') IN ('rpc','update') "
-            "AND json_type(p.provenance_json, '$.fields.\"user.deleted\".order') = 'integer' "
-            "THEN json_extract(p.provenance_json, '$.fields.\"user.deleted\".observed_at') END AS deleted_at "
-            "FROM dialogs d "
-            "LEFT JOIN dialog_directory_publication pub ON pub.singleton=1 "
-            "LEFT JOIN dialog_directory_state scope ON scope.singleton=1 AND scope.account_id=pub.account_id "
-            "LEFT JOIN entity_profile_semantic_snapshots p ON p.owner_account_id=scope.account_id AND p.entity_id=d.dialog_id "
-            "WHERE NOT EXISTS (SELECT 1 FROM dialog_listing_observations l "
-            "JOIN dialog_directory_state s ON s.singleton=1 AND s.account_id=l.account_id "
-            "WHERE l.dialog_id=d.dialog_id AND l.state='not_returned')) "
-            "SELECT SUM(CASE WHEN identity_complete=1 OR deleted_at IS NULL THEN 1 ELSE 0 END), "
-            "SUM(CASE WHEN COALESCE(identity_complete, 0) <> 1 "
-            "AND deleted_at IS NULL THEN 1 ELSE 0 END), "
-            "MIN(CASE WHEN identity_complete=1 THEN identity_observed_at END), "
-            "MIN(CASE WHEN identity_complete=1 OR deleted_at IS NULL THEN identity_observed_at END) FROM candidates"
-        ).fetchone(),
-    )
-
-
 def _lookup_coverage(
     identity_row: tuple[object, object, object, object] | None, published_started: int | None
 ) -> tuple[bool, bool]:
@@ -161,7 +133,7 @@ def read_dialog_directory_coverage(
     acquisition_started = _int_or_none(state[2]) if state is not None else None
     observation_started_at = published_started
 
-    lookup_complete, lookup_fresh = _lookup_coverage(_read_identity_aggregate(conn), published_started)
+    lookup_complete, lookup_fresh = _lookup_coverage(read_dialog_identity_coverage_aggregate(conn), published_started)
     status, age_seconds = _coverage_status(published_started, acquisition_started, refresh_status, current)
 
     return DialogDirectoryCoverage(
