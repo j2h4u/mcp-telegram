@@ -105,7 +105,7 @@ async def test_recovery_rechecks_witness_after_waiting_for_writer() -> None:
     async def delayed(callback: object) -> object:
         nonlocal calls
         calls += 1
-        if calls == 5:
+        if calls == 4:
             entered.set()
             await release.wait()
         return await original_run(callback)  # type: ignore[arg-type]

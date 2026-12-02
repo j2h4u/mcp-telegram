@@ -1612,16 +1612,13 @@ class DeltaAccessProbeDemandAdapter:
             raise RuntimeError("access probe slice requires an owner-selected revision")
         now = int(time.time())
         validation = await self._worker._writer.run(lambda conn: self._validate_selected(conn, selected, now))
-        if validation is not None:
+        if isinstance(validation, SliceOutcome):
             return validation
         successor: str | None = None
         with durable_demand_context(DemandKind.DELTA_ACCESS_PROBE):
             with rpc_attempt_budget(budget):
-                if selected.key.target.startswith("recovery:"):
-                    recovery = await self._worker._writer.run(lambda conn: self._selected_recovery(conn, selected, now))
-                    if recovery is None:
-                        return SliceOutcome(selected, SliceOutcomeKind.STALE)
-                    successor = await self._run_observed_recovery_slice(budget, recovery)
+                if isinstance(validation, _DurableAccessRecovery):
+                    successor = await self._run_observed_recovery_slice(budget, validation)
                 else:
                     dialog_id = int(selected.key.target.split(":", 1)[1])
                     probe_result = await self._probe_dialog_for_recovery(dialog_id, now, selected)
@@ -1632,15 +1629,9 @@ class DeltaAccessProbeDemandAdapter:
             return SliceOutcome(selected, SliceOutcomeKind.NO_PROGRESS)
         return SliceOutcome(selected, SliceOutcomeKind.PROGRESSED, successor)
 
-    def _selected_recovery(
-        self, conn: sqlite3.Connection, selected: WorkRevision, now: int
-    ) -> _DurableAccessRecovery | None:
-        dialog_id = int(selected.key.target.split(":", 1)[1])
-        persisted = self._selected_persisted_work(conn, selected, now)
-        recovery = persisted[2] if persisted is not None and persisted[1] == selected.revision else None
-        return recovery if recovery is not None and recovery.dialog_id == dialog_id else None
-
-    def _validate_selected(self, conn: sqlite3.Connection, selected: WorkRevision, now: float) -> SliceOutcome | None:
+    def _validate_selected(
+        self, conn: sqlite3.Connection, selected: WorkRevision, now: float
+    ) -> SliceOutcome | _DurableAccessRecovery | None:
         if selected.key.account_id != self._account_id or selected.key.demand_kind is not self.demand_kind:
             return SliceOutcome(selected, SliceOutcomeKind.STALE)
         target_kind = selected.key.target.partition(":")[0]
@@ -1649,15 +1640,15 @@ class DeltaAccessProbeDemandAdapter:
         dialog_id = _target_dialog_id(selected.key.target, target_kind)
         if dialog_id is None:
             return SliceOutcome(selected, SliceOutcomeKind.STALE)
-        persisted = self._selected_persisted_work(conn, selected, int(now))
+        persisted = self._selected_persisted_work(conn, selected)
         if persisted is None or persisted[1] != selected.revision:
             return SliceOutcome(selected, SliceOutcomeKind.STALE)
         if persisted[0] > now:
             return SliceOutcome(selected, SliceOutcomeKind.DEFERRED)
-        return None
+        return persisted[2]
 
     def _selected_persisted_work(
-        self, conn: sqlite3.Connection, selected: WorkRevision, now: int
+        self, conn: sqlite3.Connection, selected: WorkRevision
     ) -> tuple[float, str, _DurableAccessRecovery | None] | None:
         """Read one selected peer's local status without reselecting another peer."""
         target_kind, _, raw_dialog_id = selected.key.target.partition(":")
@@ -1747,7 +1738,7 @@ class DeltaAccessProbeDemandAdapter:
                 current_time = int(time.time())
                 if bound_profile_account(conn) != self._account_id:
                     return SliceOutcome(selected, SliceOutcomeKind.STALE)
-                persisted = self._selected_persisted_work(conn, selected, current_time)
+                persisted = self._selected_persisted_work(conn, selected)
                 if persisted is None or persisted[1] != selected.revision:
                     return SliceOutcome(selected, SliceOutcomeKind.STALE)
                 if persisted[0] > current_time:
