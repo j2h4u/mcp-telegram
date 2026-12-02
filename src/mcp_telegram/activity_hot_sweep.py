@@ -16,10 +16,11 @@ import sqlite3
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Protocol, cast
 
 from .activity_peer_sweep import (
+    HOT_PAGE_HELD,
     SkipReason,
     SweepResult,
     _load_working_set_enrollment_state,
@@ -108,8 +109,8 @@ def _hot_state_matches(conn: sqlite3.Connection, state: _HotWindowState) -> bool
             "SELECT COALESCE(hot_cursor,0),hot_page_offset_id,hot_window_max_id,hot_window_had_new,hot_last_sync_at,hot_empty_streak "
             "FROM activity_dialog_state WHERE dialog_id=? AND NOT EXISTS "
             "(SELECT 1 FROM synced_dialogs WHERE synced_dialogs.dialog_id=activity_dialog_state.dialog_id "
-            "AND synced_dialogs.status='access_lost')",
-            (state.dialog_id,),
+            "AND synced_dialogs.status='access_lost') AND COALESCE(hot_last_error,'') != ?",
+            (state.dialog_id, HOT_PAGE_HELD),
         ).fetchone(),
     )
     return row is not None and tuple(row) == (
@@ -167,9 +168,10 @@ def _hot_release_candidates(conn: sqlite3.Connection, now: float) -> list[tuple[
             "ads.hot_window_had_new,ads.hot_next_due_at,ads.hot_next_retry_at,ads.hot_last_sync_at,sd.last_event_at,ads.hot_empty_streak "
             "FROM activity_dialog_state ads LEFT JOIN synced_dialogs sd ON sd.dialog_id=ads.dialog_id "
             "WHERE (ads.last_activity_at IS NULL OR ads.last_activity_at>=?) AND COALESCE(sd.status,'')!='access_lost' "
+            "AND COALESCE(ads.hot_last_error,'') != ? "
             "ORDER BY CASE WHEN ads.hot_page_offset_id IS NULL THEN 1 ELSE 0 END,"
             "COALESCE(ads.hot_next_retry_at,ads.hot_next_due_at,0),ads.dialog_id",
-            (cutoff,),
+            (cutoff, HOT_PAGE_HELD),
         ).fetchall(),
     )
     candidates = []
@@ -197,8 +199,8 @@ def _begin_hot_window(conn: sqlite3.Connection, dialog_id: int) -> _HotWindowSta
                 "SELECT hot_cursor, hot_page_offset_id, hot_window_max_id, hot_window_had_new, hot_last_sync_at, hot_empty_streak "
                 "FROM activity_dialog_state WHERE dialog_id = ? AND NOT EXISTS "
                 "(SELECT 1 FROM synced_dialogs WHERE synced_dialogs.dialog_id=activity_dialog_state.dialog_id "
-                "AND synced_dialogs.status='access_lost')",
-                (dialog_id,),
+                "AND synced_dialogs.status='access_lost') AND COALESCE(hot_last_error,'') != ?",
+                (dialog_id, HOT_PAGE_HELD),
             ).fetchone(),
         )
         if row is None:
@@ -337,7 +339,8 @@ class HotActivityDemandAdapter(DurableDemandAdapter):
             )
             return True, _hot_committed_revision(conn, state.dialog_id, self.account_id)
         if result.min_id is None:
-            _save_hot_min_id_gap_state(conn, state.dialog_id, now=int(time.time()))
+            _save_dialog_state(conn, state.dialog_id, hot_last_error=HOT_PAGE_HELD, hot_next_retry_at=None)
+            logger.info("hot_activity_page_held reason=inconclusive")
             return True, _hot_committed_revision(conn, state.dialog_id, self.account_id)
         _save_hot_window_progress(
             conn,
@@ -427,6 +430,12 @@ class HotActivityDemandAdapter(DurableDemandAdapter):
                 if result is None or not result.accepted or result.flood_wait_seconds is not None:
                     return self._hot_fetch_outcome(selected, result)
                 stopped = self.shutdown_event.is_set()
+        invalid_position = result.min_id is not None and (
+            result.min_id <= state.committed_cursor
+            or (state.page_offset_id != 0 and (result.max_id is None or result.max_id >= state.page_offset_id))
+        )
+        if not result.continuation_safe or invalid_position:
+            result = replace(result, min_id=None, exhausted=False, skip_reason=SkipReason.INCONCLUSIVE)
         accepted, successor = await self.writer.run(
             lambda db: self._persist_hot_page_result(db, state, result, stopped)
         )
@@ -469,7 +478,7 @@ class HotActivityDemandAdapter(DurableDemandAdapter):
             and not _is_hot_page_drained(result)
             and result.skip_reason is not SkipReason.ACCESS_SKIP
         ):
-            return SliceOutcome(selected, SliceOutcomeKind.RETRYABLE_FAILURE)
+            return SliceOutcome(selected, SliceOutcomeKind.NO_PROGRESS)
         if result.skip_reason is SkipReason.ACCESS_SKIP:
             return SliceOutcome(selected, SliceOutcomeKind.NO_PROGRESS)
         if successor == selected.revision:
@@ -544,20 +553,6 @@ def _capped_empty_interval(base_due_seconds: float, max_due_seconds: float, stre
             break
         interval = min(interval * 2.0, max_due_seconds)
     return interval
-
-
-def _save_hot_min_id_gap_state(
-    conn: sqlite3.Connection,
-    dialog_id: int,
-    *,
-    now: int,
-) -> None:
-    """Back off a malformed page without committing its incomplete window."""
-    _save_dialog_state(
-        conn,
-        dialog_id,
-        hot_next_retry_at=int(now + _ACCESS_SKIP_RETRY_S),
-    )
 
 
 def _hot_release_cutoff(now: float) -> int:

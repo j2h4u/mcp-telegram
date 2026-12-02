@@ -26,6 +26,7 @@ import pytest
 from telethon.tl import types  # type: ignore[import-untyped]
 
 from helpers import build_mock_message
+from mcp_telegram.activity_peer_sweep import enroll_activity_dialog
 from mcp_telegram.auth_scope import TelegramAuthScope
 from mcp_telegram.delivered_update import DeliveredUpdate, current_delivered_update, delivered_update_context
 from mcp_telegram.demand_composition import LinkedChatFactDemandAdapter
@@ -220,6 +221,66 @@ def insert_message(
 # ---------------------------------------------------------------------------
 # DAEMON-07: NewMessage
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "offset,cached,outgoing,rearmed",
+    [(0, False, True, True), (10, False, True, False), (0, True, True, False), (0, False, False, False)],
+)
+async def test_own_only_delivery_rearms_only_new_head(  # noqa: PLR0913
+    mock_client: MagicMock,
+    sync_db: _SQLiteConnection,
+    shutdown_event: asyncio.Event,
+    offset: int,
+    cached: bool,
+    outgoing: bool,
+    rearmed: bool,
+) -> None:
+    dialog_id = -10012345
+    enroll_activity_dialog(sync_db, dialog_id, "supergroup")
+    sync_db.execute(
+        "UPDATE activity_dialog_state SET hot_cursor=5,hot_page_offset_id=?,hot_window_max_id=6,"
+        "hot_last_error='inconclusive_page' WHERE dialog_id=?",
+        (offset, dialog_id),
+    )
+    if cached:
+        insert_message(sync_db, dialog_id, 20)
+    sync_db.commit()
+    manager = make_manager(mock_client, sync_db, shutdown_event)
+    manager.register()
+    msg = build_mock_message(id=20)
+    msg.out = outgoing
+    await manager.on_new_message(make_new_message_event(dialog_id, msg))
+    error = sync_db.execute(
+        "SELECT hot_last_error FROM activity_dialog_state WHERE dialog_id=?", (dialog_id,)
+    ).fetchone()[0]
+    assert (error is None) is rearmed
+    if outgoing:
+        assert sync_db.execute("SELECT 1 FROM messages WHERE dialog_id=? AND message_id=20", (dialog_id,)).fetchone()
+
+
+@pytest.mark.asyncio
+async def test_own_message_cannot_rearm_another_dialog(
+    mock_client: MagicMock, sync_db: _SQLiteConnection, shutdown_event: asyncio.Event
+) -> None:
+    held, other = -10012345, -10012346
+    for dialog_id in (held, other):
+        enroll_activity_dialog(sync_db, dialog_id, "supergroup")
+        sync_db.execute(
+            "UPDATE activity_dialog_state SET hot_page_offset_id=0,hot_window_max_id=6,"
+            "hot_last_error='inconclusive_page' WHERE dialog_id=?",
+            (dialog_id,),
+        )
+        sync_db.commit()
+    manager = make_manager(mock_client, sync_db, shutdown_event)
+    manager.register()
+    msg = build_mock_message(id=20)
+    msg.out = True
+    await manager.on_new_message(make_new_message_event(other, msg))
+    states = dict(sync_db.execute("SELECT dialog_id, hot_last_error FROM activity_dialog_state").fetchall())
+    assert states[held] == "inconclusive_page"
+    assert states[other] is None
 
 
 @pytest.mark.asyncio

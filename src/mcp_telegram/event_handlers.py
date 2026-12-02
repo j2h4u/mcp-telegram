@@ -74,6 +74,7 @@ from telethon.tl.types import (  # type: ignore[import-untyped]
 from telethon.utils import get_peer_id  # type: ignore[import-untyped]
 
 from .access_lifecycle import AccessLossEvidence, AccessLossResult, set_access_lost
+from .activity_peer_sweep import rearm_hot_head_from_new_message
 from .auth_scope import TelegramAuthScope
 from .channel_full_siblings import (
     ChannelFullSiblingsToken,
@@ -1333,13 +1334,21 @@ class EventHandlerManager:
                 return
             now = delivered_observed_at()
 
-            def _persist_event_0(conn: sqlite3.Connection) -> tuple[bool, bool, MembershipSignalCounts | None]:
+            def _persist_event_0(conn: sqlite3.Connection) -> tuple[bool, bool, MembershipSignalCounts | None, bool]:
                 with write_transaction(conn):
                     if not allows_new_message(
                         realtime_history_coverage(*_SQLiteRealtimeHistoryStatusReader(conn).read_status(dialog_id)),
                         outgoing=bool(getattr(msg, "out", False)),
                     ):
-                        return False, False, None
+                        return False, False, None, False
+                    outgoing = bool(getattr(msg, "out", False))
+                    existed = (
+                        outgoing
+                        and conn.execute(
+                            "SELECT 1 FROM messages WHERE dialog_id=? AND message_id=?", (dialog_id, msg.id)
+                        ).fetchone()
+                        is not None
+                    )
                     write_result = insert_messages_with_fts(
                         conn,
                         [extracted],
@@ -1348,6 +1357,9 @@ class EventHandlerManager:
                         reaction_observed_at=reaction_observed_at,
                         profile_owner_account_id=profile_owner_account_id,
                     )
+                    rearmed = False
+                    if outgoing and not existed and write_result.accepted_count:
+                        rearmed = rearm_hot_head_from_new_message(conn, dialog_id, msg.id)
                     # A normal message carrying from_scheduled is the verification
                     # point for the untrusted sent_messages hint retained by the
                     # scheduled-queue delete update.
@@ -1359,12 +1371,14 @@ class EventHandlerManager:
                     self._project_new_message_metadata(conn, dialog_id, msg, now, observation_order=observation_order)
                     self._record_body_event(conn, dialog_id, now)
                     needs_scheduled_work = scheduled_dialog_has_due_work(conn, dialog_id)
-                return True, needs_scheduled_work, write_result.membership_counts
+                return True, needs_scheduled_work, write_result.membership_counts, rearmed
 
-            accepted, needs_scheduled_work, membership_counts = await self._writer.run(_persist_event_0)
+            accepted, needs_scheduled_work, membership_counts, rearmed = await self._writer.run(_persist_event_0)
             if accepted:
                 observe_current("committed", int(time.time() * 1000))
             self._finish_new_message(dialog_id, msg, accepted, needs_scheduled_work, membership_counts)
+            if rearmed:
+                self._offer(DemandKind.HOT_ACTIVITY_PAGE)
         except RpcAdmissionClosedError:
             raise
         except Exception as exc:

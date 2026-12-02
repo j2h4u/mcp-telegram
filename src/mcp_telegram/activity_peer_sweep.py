@@ -57,6 +57,20 @@ from .telethon_dialog import observe_referenced_dialog_identities, observe_respo
 
 logger = logging.getLogger(__name__)
 
+HOT_PAGE_HELD = "inconclusive_page"
+
+
+def rearm_hot_head_from_new_message(conn: sqlite3.Connection, dialog_id: int, message_id: int) -> bool:
+    """Wake only a held head window with a newly persisted own message."""
+    return (
+        conn.execute(
+            "UPDATE activity_dialog_state SET hot_last_error=NULL, hot_window_max_id=?, hot_window_had_new=1 "
+            "WHERE dialog_id=? AND hot_last_error=? AND hot_page_offset_id=0 AND ?>COALESCE(hot_window_max_id,0)",
+            (message_id, dialog_id, HOT_PAGE_HELD, message_id),
+        ).rowcount
+        > 0
+    )
+
 
 @dataclass(frozen=True, slots=True)
 class PeerSweepSearchPacing:
@@ -136,6 +150,7 @@ class SweepResult:
     completed: bool = field(default=False, compare=False)
     accepted: bool = field(default=True, compare=False)
     exhausted: bool = field(default=False, compare=False)
+    continuation_safe: bool = field(default=True, compare=False)
 
     @property
     def hit_floor(self) -> bool:
@@ -575,7 +590,9 @@ async def _persist_searched_page(  # noqa: PLR0913, PLR0917 - page observation c
     if isinstance(page_rows, SweepResult):
         return page_rows
     extracted, genuinely_new_keys = page_rows
-    return _sweep_page_result(request, batch, extracted, genuinely_new_keys, rpc_duration_s, rpc_calls, complete)
+    result = _sweep_page_result(request, batch, extracted, genuinely_new_keys, rpc_duration_s, rpc_calls, complete)
+    result.continuation_safe = len(batch) == len(cast(_SweepResultLike, search.result).messages or [])
+    return result
 
 
 def _sweep_page_result(  # noqa: PLR0913, PLR0917 - page outcome context

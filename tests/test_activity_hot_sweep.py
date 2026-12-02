@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from typing import cast
 
 import pytest
+from telethon.tl import types
 
 from mcp_telegram.activity_hot_sweep import HotActivityDemandAdapter
 from mcp_telegram.activity_peer_sweep import (
@@ -296,6 +297,93 @@ async def test_hot_activity_adapter_access_skip_preserves_cursor(monkeypatch: py
 
 
 @pytest.mark.asyncio
+async def test_inconclusive_page_is_held_across_restart_and_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    with _make_db() as conn:
+        dialog_id = -100100000018
+        _enroll(conn, dialog_id, hot_cursor=500)
+        calls = _patch_sweep(
+            monkeypatch, {dialog_id: [SweepResult(0, None, None, skip_reason=SkipReason.INCONCLUSIVE)]}
+        )
+        adapter = HotActivityDemandAdapter(
+            _FakeClient(), conn, asyncio.Event(), _POLICY, _TEST_TIMEOUT_S, writer=inline_writer(conn), account_id=123
+        )
+        selected = _selected_budget(adapter)
+        receipt = await adapter.run_slice(selected)
+        assert receipt.kind.value == "no_progress"
+        state = _get_state(conn, dialog_id)
+        assert state["hot_cursor"] == 500
+        assert state["hot_last_error"] == "inconclusive_page"
+        restarted = HotActivityDemandAdapter(
+            _FakeClient(), conn, asyncio.Event(), _POLICY, _TEST_TIMEOUT_S, writer=inline_writer(conn), account_id=123
+        )
+        status = restarted.status(time.time() + 3600)
+        assert status is None or status.selected is None or status.selected.key.target != f"peer:{dialog_id}"
+        stale = await restarted.run_slice(selected)
+        assert stale.kind.value == "stale"
+        assert len(calls[dialog_id]) == 1
+
+
+@pytest.mark.asyncio
+async def test_real_search_inconclusive_page_holds_sqlite_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[object] = []
+
+    async def resolve(*args: object, **kwargs: object) -> object:
+        return object()
+
+    async def search(client: object, request: object, *, timeout_s: float) -> object:
+        calls.append(request)
+        return types.messages.ChannelMessages(pts=1, count=10, messages=[], topics=[], chats=[], users=[])
+
+    monkeypatch.setattr("mcp_telegram.activity_peer_sweep.resolve_input_peer", resolve)
+    monkeypatch.setattr("mcp_telegram.activity_peer_sweep.call_with_timeout", search)
+    with _make_db() as conn:
+        dialog_id = -100100000019
+        _enroll(conn, dialog_id, hot_cursor=5)
+        adapter = HotActivityDemandAdapter(
+            _FakeClient(), conn, asyncio.Event(), _POLICY, _TEST_TIMEOUT_S, writer=inline_writer(conn), account_id=123
+        )
+        receipt = await adapter.run_slice(_selected_budget(adapter))
+        assert receipt.kind.value == "no_progress"
+        assert _get_state(conn, dialog_id)["hot_last_error"] == "inconclusive_page"
+        assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "result",
+    [
+        SweepResult(1, 20, 30, continuation_safe=False),
+        SweepResult(1, 50, 100),
+        SweepResult(1, 5, 30),
+    ],
+)
+async def test_unsafe_page_never_advances_window(monkeypatch: pytest.MonkeyPatch, result: SweepResult) -> None:
+    with _make_db() as conn:
+        dialog_id = -100100000020
+        _enroll(conn, dialog_id, hot_cursor=5)
+        conn.execute(
+            "UPDATE activity_dialog_state SET hot_page_offset_id=100, hot_window_max_id=150 WHERE dialog_id=?",
+            (dialog_id,),
+        )
+        conn.commit()
+        _patch_sweep(monkeypatch, {dialog_id: [result]})
+        adapter = HotActivityDemandAdapter(
+            _FakeClient(), conn, asyncio.Event(), _POLICY, _TEST_TIMEOUT_S, writer=inline_writer(conn), account_id=123
+        )
+        receipt = await adapter.run_slice(_selected_budget(adapter))
+        assert receipt.kind.value == "no_progress"
+        state = cast(
+            tuple[int, int, int, str] | None,
+            conn.execute(
+                "SELECT hot_cursor, hot_page_offset_id, hot_window_max_id, hot_last_error "
+                "FROM activity_dialog_state WHERE dialog_id=?",
+                (dialog_id,),
+            ).fetchone(),
+        )
+        assert state == (5, 100, 150, "inconclusive_page")
+
+
+@pytest.mark.asyncio
 async def test_hot_activity_adapter_full_page_without_min_id_retries(monkeypatch: pytest.MonkeyPatch) -> None:
     with _make_db() as conn:
         dialog_id = -100100000017
@@ -327,7 +415,8 @@ async def test_hot_activity_adapter_full_page_without_min_id_retries(monkeypatch
 
         state = _get_state(conn, dialog_id)
         assert state["hot_cursor"] == prior_cursor
-        assert cast(int, state["hot_next_retry_at"]) > int(time.time())
+        assert state["hot_last_error"] == "inconclusive_page"
+        assert state["hot_next_retry_at"] is None
         assert state["cold_status"] == "pending"
         assert state["cold_next_retry_at"] is None
 
