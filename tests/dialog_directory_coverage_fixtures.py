@@ -13,6 +13,13 @@ from mcp_telegram.sync_db import (
 
 def install_dialog_directory_coverage_schema(conn: sqlite3.Connection) -> None:
     """Install the current coverage tables and their migration defaults."""
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS entity_profile_semantic_snapshots ("
+        "owner_account_id INTEGER, entity_id INTEGER, fields_json TEXT, coverage_json TEXT, provenance_json TEXT)"
+    )
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS dialog_fact_observations (dialog_id INTEGER, field TEXT, observation_order INTEGER)"
+    )
     conn.execute(_DIALOG_DIRECTORY_STATE_DDL)
     conn.execute(_DIALOG_DIRECTORY_PUBLICATION_DDL)
     conn.execute(_FOLDER_PEER_REFERENCES_DDL)
