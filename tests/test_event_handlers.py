@@ -59,6 +59,42 @@ _SQLiteConnection = sqlite3.Connection
 
 
 @pytest.mark.asyncio
+async def test_realtime_preflight_reader_does_not_block_event_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mcp_telegram.event_handlers import _SQLiteRealtimeHistoryStatusReader
+
+    path = tmp_path / "realtime.db"
+    ensure_sync_schema(path)
+    conn = _open_sync_db(path)
+    insert_synced_dialog(conn, 5)
+    writer = await SQLiteWriter.open(path)
+    manager = EventHandlerManager(MagicMock(), conn, asyncio.Event(), writer=writer, profile_detail_ttl_seconds=300)
+    entered = asyncio.Event()
+    release = threading.Event()
+    loop = asyncio.get_running_loop()
+    original = _SQLiteRealtimeHistoryStatusReader.read_status
+
+    def blocked(reader: _SQLiteRealtimeHistoryStatusReader, dialog_id: int) -> tuple[str | None, bool]:
+        loop.call_soon_threadsafe(entered.set)
+        release.wait(timeout=10)
+        return original(reader, dialog_id)
+
+    monkeypatch.setattr(_SQLiteRealtimeHistoryStatusReader, "read_status", blocked)
+    event = make_message_edited_event(5, build_mock_message(id=1, text="test"))
+    task = asyncio.create_task(manager.on_message_edited(event))
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        assert not task.done()
+        await asyncio.wait_for(asyncio.sleep(0.01), timeout=1)
+    finally:
+        release.set()
+        await task
+        await writer.aclose()
+        conn.close()
+
+
+@pytest.mark.asyncio
 async def test_startup_update_barrier_waits_then_cancels_cleanly() -> None:
     shutdown = asyncio.Event()
     barrier = UpdateProcessingBarrier(closed=True)

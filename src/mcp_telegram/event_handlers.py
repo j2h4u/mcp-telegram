@@ -612,12 +612,6 @@ class _EventHandlerClient(Protocol):
     def __call__(self, _request: object) -> Coroutine[object, object, object]: ...
 
 
-class _RealtimeHistoryStatusReader(Protocol):
-    """Narrow SQLite capability used by body-event orchestration."""
-
-    def read_status(self, dialog_id: int) -> tuple[str | None, bool]: ...
-
-
 class _SQLiteRealtimeHistoryStatusReader:
     """Read only the sync status needed by the realtime history policy."""
 
@@ -804,7 +798,6 @@ class EventHandlerManager:
         self._shutdown_event.is_set()
         self._synced_dialog_ids: set[int] = set()
         self._synced_dialog_refresh_lock = asyncio.Lock()
-        self._realtime_history_status: _RealtimeHistoryStatusReader = _SQLiteRealtimeHistoryStatusReader(conn)
         self._self_id: int | None = None
         self._demand_sink: DemandOfferSink | None = None
         self._observation_sink: RuntimeObservationSink | None = None
@@ -1005,9 +998,11 @@ class EventHandlerManager:
         rows = cast(list[tuple[int]], conn.execute(_SELECT_SYNCED_DIALOGS_SQL).fetchall())
         return {int(dialog_id) for (dialog_id,) in rows}
 
-    def _realtime_coverage(self, dialog_id: int) -> RealtimeHistoryCoverage:
+    async def _realtime_coverage(self, dialog_id: int) -> RealtimeHistoryCoverage:
         """Resolve current DB status before a message-body event."""
-        status, enabled = self._realtime_history_status.read_status(dialog_id)
+        status, enabled = await self._writer.run(
+            lambda conn: _SQLiteRealtimeHistoryStatusReader(conn).read_status(dialog_id)
+        )
         return realtime_history_coverage(status, enabled)
 
     @staticmethod
@@ -1326,7 +1321,7 @@ class EventHandlerManager:
             )
             # Forward enrichment suspends the handler; status may have changed
             # while Telegram was queried, so gate the mutation again.
-            coverage = self._realtime_coverage(dialog_id)
+            coverage = await self._realtime_coverage(dialog_id)
             if not allows_new_message(coverage, outgoing=bool(getattr(msg, "out", False))):
                 await self._project_denied_new_message_metadata(
                     dialog_id, msg, coverage, observation_order=observation_order
@@ -1404,7 +1399,7 @@ class EventHandlerManager:
         *,
         identity_baseline: _IdentityBaseline | None = None,
     ) -> RealtimeHistoryCoverage:
-        coverage = self._realtime_coverage(dialog_id)
+        coverage = await self._realtime_coverage(dialog_id)
         if coverage is not RealtimeHistoryCoverage.NO_REALTIME_HISTORY:
             return coverage
 
@@ -1415,10 +1410,10 @@ class EventHandlerManager:
         needs_scheduled_work = await self._writer.run(verify_publication)
         if bool(getattr(event.message, "from_scheduled", False)) and needs_scheduled_work:
             self._offer(DemandKind.SCHEDULED_REPAIR, DemandKind.SCHEDULED_DISCOVERY)
-        status, _ = self._realtime_history_status.read_status(dialog_id)
+        status, _ = await self._writer.run(lambda conn: _SQLiteRealtimeHistoryStatusReader(conn).read_status(dialog_id))
         if event.is_private and status is None:
             await self._enroll_new_private_message(dialog_id, event, identity_baseline)
-            coverage = self._realtime_coverage(dialog_id)
+            coverage = await self._realtime_coverage(dialog_id)
         return coverage
 
     async def _enroll_new_private_message(
@@ -1552,7 +1547,7 @@ class EventHandlerManager:
             if peer is None:
                 return
             dialog_id = int(get_peer_id(cast(TypePeer, peer)))
-            if not self._metadata_realtime_allowed(self._realtime_coverage(dialog_id)):
+            if not self._metadata_realtime_allowed(await self._realtime_coverage(dialog_id)):
                 return
             now = delivered_observed_at()
 
@@ -1723,7 +1718,7 @@ class EventHandlerManager:
             msg = event.message
             message_id = int(msg.id)
             now = delivered_observed_at()
-            coverage = self._realtime_coverage(dialog_id)
+            coverage = await self._realtime_coverage(dialog_id)
             if coverage is RealtimeHistoryCoverage.NO_REALTIME_HISTORY:
                 return
 
@@ -1787,7 +1782,7 @@ class EventHandlerManager:
         extracted = replace(
             extract_message_row(dialog_id, msg, entity_name_map=entity_name_map), observation_order=observation_order
         )
-        coverage = self._realtime_coverage(dialog_id)
+        coverage = await self._realtime_coverage(dialog_id)
         if not allows_missing_body_insert(coverage, RealtimeBodyEvent.EDIT, outgoing=outgoing):
             return False
 
@@ -1837,7 +1832,7 @@ class EventHandlerManager:
             extract_message_row(dialog_id, msg, entity_name_map=entity_name_map), observation_order=observation_order
         )
         extracted = replace(extracted, reactions_observed=msg.reactions is not None)
-        coverage = self._realtime_coverage(dialog_id)
+        coverage = await self._realtime_coverage(dialog_id)
         if not allows_existing_body_update(coverage, RealtimeBodyEvent.EDIT, outgoing=outgoing):
             return None
         if coverage is RealtimeHistoryCoverage.OWN_OUTGOING:
@@ -2126,7 +2121,7 @@ class EventHandlerManager:
         if event_ids is None:
             return
         dialog_id, msg_id = event_ids
-        coverage = self._realtime_coverage(dialog_id)
+        coverage = await self._realtime_coverage(dialog_id)
         if coverage is RealtimeHistoryCoverage.NO_REALTIME_HISTORY:
             logger.debug(
                 "raw_reaction_update_skipped_unsynced dialog_id=%d message_id=%d",
@@ -2264,7 +2259,7 @@ class EventHandlerManager:
         dialog_id = event_fields.dialog_id
         msg_id = event_fields.message_id
 
-        coverage = self._realtime_coverage(dialog_id)
+        coverage = await self._realtime_coverage(dialog_id)
         if coverage is RealtimeHistoryCoverage.NO_REALTIME_HISTORY:
             logger.debug(
                 "raw_transcribed_audio_skipped_unsynced dialog_id=%d message_id=%d",
@@ -3428,7 +3423,7 @@ class EventHandlerManager:
             dialog_id = int(cast(int, get_peer_id(peer)))
             if dialog_id not in self._synced_dialog_ids:
                 return
-            if not self._metadata_realtime_allowed(self._realtime_coverage(dialog_id)):
+            if not self._metadata_realtime_allowed(await self._realtime_coverage(dialog_id)):
                 return
             if not _is_valid_nonnegative_int(topic_id_raw) or singular_update.pinned is None:
                 return
@@ -3480,7 +3475,7 @@ class EventHandlerManager:
             dialog_id = int(get_peer_id(peer))
             if dialog_id not in self._synced_dialog_ids:
                 return
-            if not self._metadata_realtime_allowed(self._realtime_coverage(dialog_id)):
+            if not self._metadata_realtime_allowed(await self._realtime_coverage(dialog_id)):
                 return
             now = delivered_observed_at()
 
