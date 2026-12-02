@@ -16,6 +16,7 @@ from mcp_telegram.message_history.contracts import (
     HistoryAccessProbeResult,
     MessageHistoryUnavailableError,
 )
+from mcp_telegram.sqlite_writer import SQLiteWriter
 from mcp_telegram.sync_db import open_sync_db_reader
 from mcp_telegram.sync_worker import FullSyncDemandAdapter, FullSyncWorker
 from mcp_telegram.telegram_demand import DemandStatus, DurableDemandAdapter, RpcAttemptBudget
@@ -209,6 +210,41 @@ async def test_launch_validation_read_does_not_block_loop_and_remains_owned_on_c
         conn.rollback()
         await asyncio.gather(task, return_exceptions=True)
         conn.close()
+
+
+@pytest.mark.asyncio
+async def test_worker_enrollment_read_runs_on_writer_and_finishes_before_cancellation(tmp_path: Path) -> None:
+    db = tmp_path / "sync.db"
+    original = _hydration_db()
+    conn = sqlite3.connect(db)
+    original.backup(conn)
+    original.close()
+    conn.close()
+    writer = await SQLiteWriter.open(db)
+    reader = open_sync_db_reader(db)
+    worker = FullSyncWorker(UnusedPort(), reader, asyncio.Event(), writer=writer)
+    started, release = threading.Event(), threading.Event()
+    from mcp_telegram.sync_worker import full_history_enabled
+
+    def blocked_read(conn: sqlite3.Connection, dialog_id: int) -> bool:
+        started.set()
+        release.wait()
+        return full_history_enabled(conn, dialog_id)
+
+    try:
+        with patch("mcp_telegram.sync_worker.full_history_enabled", side_effect=blocked_read):
+            task = asyncio.ensure_future(worker._fetch_batch(1, 0))
+            try:
+                assert await asyncio.to_thread(started.wait, 3)
+                task.cancel()
+                await asyncio.sleep(0.05)
+                assert not task.done()
+            finally:
+                release.set()
+                await asyncio.gather(task, return_exceptions=True)
+    finally:
+        reader.close()
+        await writer.aclose()
 
 
 @pytest.mark.asyncio

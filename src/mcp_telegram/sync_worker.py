@@ -407,12 +407,13 @@ class FullSyncWorker:
         self._last_page_accepted = False
         self._last_page_stale = False
         self._last_page_committed_revision = None
-        if expected_dialog is None:
-            pending = self._next_pending_dialog()
-        else:
+
+        def select_pending(conn: sqlite3.Connection) -> tuple[int, int] | None:
+            if expected_dialog is None:
+                return self._next_pending_dialog(conn)
             row = cast(
                 tuple[int, int] | None,
-                self._conn.execute(
+                conn.execute(
                     "SELECT sd.dialog_id,COALESCE(sd.sync_progress,0) FROM synced_dialogs sd "
                     "JOIN full_history_enrollment fhe ON fhe.dialog_id=sd.dialog_id AND fhe.enabled=1 "
                     "WHERE sd.dialog_id=? AND sd.status IN ('syncing','not_synced') "
@@ -421,7 +422,9 @@ class FullSyncWorker:
                     (expected_dialog, time.time()),
                 ).fetchone(),
             )
-            pending = None if row is None else (int(row[0]), int(row[1]))
+            return None if row is None else (int(row[0]), int(row[1]))
+
+        pending = await self._writer.run(select_pending)
         if expected_dialog is not None and pending != (expected_dialog, expected_cursor):
             self._last_page_stale = True
             return False
@@ -442,7 +445,7 @@ class FullSyncWorker:
         if not is_done:
             return False  # more batches needed for this dialog
         # Dialog done — check if more pending dialogs remain
-        return self._next_pending_dialog() is None
+        return await self._writer.run(self._next_pending_dialog) is None
 
     @_full_sync_rpc_scope(DemandKind.FULL_SYNC_PAGE, AcquisitionKind.MESSAGE_LOOKUP)
     async def repair_one_total_messages(
@@ -453,10 +456,16 @@ class FullSyncWorker:
         self._last_total_accepted = False
         self._last_total_committed_revision = None
         self._last_total_stale = False
-        dialog_id = expected_dialog_id if expected_dialog_id is not None else self._next_total_messages_repair_dialog()
+        dialog_id = (
+            expected_dialog_id
+            if expected_dialog_id is not None
+            else await self._writer.run(self._next_total_messages_repair_dialog)
+        )
         if dialog_id is None:
             return True
-        if expected_dialog_id is not None and not self._expected_total_repair_is_ready(dialog_id):
+        if expected_dialog_id is not None and not await self._writer.run(
+            lambda conn: self._expected_total_repair_is_ready(conn, dialog_id)
+        ):
             self._last_total_stale = True
             return True
         if self._total_messages_probe is None:
@@ -469,7 +478,7 @@ class FullSyncWorker:
                 _set_dm_enrollment_state(conn, "full_sync_total_peer_cursor", str(dialog_id))
 
         await self._writer.run(persist_total_peer_cursor)
-        if not self._expected_total_repair_is_ready(dialog_id):
+        if not await self._writer.run(lambda conn: self._expected_total_repair_is_ready(conn, dialog_id)):
             self._last_total_stale = True
             return True
         observation = await self._probe_total_messages_for_repair(
@@ -525,7 +534,7 @@ class FullSyncWorker:
         if total_messages is None or self._last_total_stale:
             return False
         logger.info("sync_total_repair_complete dialog_id=%d total_messages=%d", dialog_id, total_messages)
-        return self._next_total_messages_repair_dialog() is None
+        return await self._writer.run(self._next_total_messages_repair_dialog) is None
 
     async def _probe_total_messages_for_repair(
         self, dialog_id: int, profile_owner_account_id: int | None, probe: TotalMessagesProbe
@@ -636,22 +645,22 @@ class FullSyncWorker:
     # Internal helpers
     # ------------------------------------------------------------------
 
-    def _next_pending_dialog(self) -> tuple[int, int] | None:
+    def _next_pending_dialog(self, conn: sqlite3.Connection) -> tuple[int, int] | None:
         """Return (dialog_id, sync_progress) for the next pending dialog.
 
         Rotates eligible peers after the durable last-attempted peer.
         Returns None when no dialogs have status in ('syncing', 'not_synced').
         """
-        row = cast(tuple[int, int | None] | None, self._conn.execute(_NEXT_PENDING_SQL, (time.time(),)).fetchone())
+        row = cast(tuple[int, int | None] | None, conn.execute(_NEXT_PENDING_SQL, (time.time(),)).fetchone())
         if row is None:
             return None
         return int(row[0]), int(row[1]) if row[1] is not None else 0
 
-    def _next_automatic_group(self) -> int | None:
+    def _next_automatic_group(self, conn: sqlite3.Connection) -> int | None:
         if self._automatic_group_history is None:
             return None
         cutoff = int(time.time()) - self._automatic_group_history.recent_days * 86_400
-        return self._eligible_automatic_group(cutoff=cutoff)
+        return self._eligible_automatic_group(conn, cutoff=cutoff)
 
     def _set_automatic_group_retry(self, conn: sqlite3.Connection, dialog_id: int) -> None:
         require_write_transaction(conn)
@@ -664,23 +673,23 @@ class FullSyncWorker:
             ),
         )
 
-    def _automatic_group_retry_at(self, dialog_id: int) -> int:
+    def _automatic_group_retry_at(self, conn: sqlite3.Connection, dialog_id: int) -> int:
         row = cast(
             tuple[int] | None,
-            self._conn.execute(
+            conn.execute(
                 "SELECT CAST(value AS INTEGER) FROM daemon_state WHERE key=?",
                 (f"automatic_group_history_retry:{dialog_id}",),
             ).fetchone(),
         )
         return 0 if row is None else int(row[0])
 
-    def _eligible_automatic_group(self, *, cutoff: int) -> int | None:
+    def _eligible_automatic_group(self, conn: sqlite3.Connection, *, cutoff: int) -> int | None:
         policy = self._automatic_group_history
         if policy is None:
             return None
         row = cast(
             tuple[int] | None,
-            self._conn.execute(
+            conn.execute(
                 "SELECT d.dialog_id FROM dialogs d "
                 "LEFT JOIN full_history_enrollment fhe ON fhe.dialog_id=d.dialog_id "
                 "LEFT JOIN synced_dialogs sd ON sd.dialog_id=d.dialog_id "
@@ -720,15 +729,27 @@ class FullSyncWorker:
         self._last_page_committed_revision = None
         if self._automatic_group_history is None:
             return False
-        dialog_id = expected_dialog_id if expected_dialog_id is not None else self._next_automatic_group()
+
+        def select_group(conn: sqlite3.Connection) -> tuple[int | None, str | None]:
+            dialog_id = expected_dialog_id if expected_dialog_id is not None else self._next_automatic_group(conn)
+            if dialog_id is None:
+                return None, None
+            if self._automatic_group_retry_at(conn, dialog_id) > time.time():
+                return dialog_id, "retry"
+            assert self._automatic_group_history is not None
+            if not self._is_eligible_automatic_group(
+                conn, dialog_id, cutoff=int(time.time()) - self._automatic_group_history.recent_days * 86_400
+            ):
+                return dialog_id, "stale"
+            return dialog_id, None
+
+        dialog_id, reason = await self._writer.run(select_group)
         if dialog_id is None:
             return False
-        if self._automatic_group_retry_at(dialog_id) > time.time():
+        if reason == "retry":
             self._last_automatic_pending = True
             return False
-        if not self._is_eligible_automatic_group(
-            self._conn, dialog_id, cutoff=int(time.time()) - self._automatic_group_history.recent_days * 86_400
-        ):
+        if reason == "stale":
             self._last_page_stale = expected_dialog_id is not None
             return False
 
@@ -809,18 +830,18 @@ class FullSyncWorker:
 
         return self._authorized_page_transaction(conn, page, finalize)
 
-    def _next_total_messages_repair_dialog(self) -> int | None:
+    def _next_total_messages_repair_dialog(self, conn: sqlite3.Connection) -> int | None:
         """Return the next enrolled accessible dialog missing its Telegram total."""
-        retry_at = _total_messages_repair_retry_at(self._conn)
+        retry_at = _total_messages_repair_retry_at(conn)
         if retry_at is not None and retry_at > int(time.time()):
             return None
-        row = cast(tuple[int] | None, self._conn.execute(_NEXT_TOTAL_MESSAGES_REPAIR_SQL, (time.time(),)).fetchone())
+        row = cast(tuple[int] | None, conn.execute(_NEXT_TOTAL_MESSAGES_REPAIR_SQL, (time.time(),)).fetchone())
         return None if row is None else int(row[0])
 
-    def _expected_total_repair_is_ready(self, dialog_id: int) -> bool:
+    def _expected_total_repair_is_ready(self, conn: sqlite3.Connection, dialog_id: int) -> bool:
         eligible = cast(
             tuple[int] | None,
-            self._conn.execute(
+            conn.execute(
                 "SELECT 1 FROM synced_dialogs sd "
                 "JOIN full_history_enrollment fhe ON fhe.dialog_id=sd.dialog_id AND fhe.enabled=1 "
                 "WHERE sd.dialog_id=? AND sd.total_messages IS NULL "
@@ -830,7 +851,7 @@ class FullSyncWorker:
                 (dialog_id, time.time()),
             ).fetchone(),
         )
-        retry_at = _total_messages_repair_retry_at(self._conn)
+        retry_at = _total_messages_repair_retry_at(conn)
         return eligible is not None and (retry_at is None or retry_at <= int(time.time()))
 
     def _deferred_batch_page(self, dialog_id: int, sync_progress: int, exc: Exception) -> _FetchedBatchPage:
@@ -969,7 +990,7 @@ class FullSyncWorker:
         Returns:
             (new_progress, is_done)
         """
-        if not full_history_enabled(self._conn, dialog_id):
+        if not await self._writer.run(lambda conn: full_history_enabled(conn, dialog_id)):
             return sync_progress, True
         if sync_progress == 0:
             logger.info("sync_start dialog_id=%d", dialog_id)
