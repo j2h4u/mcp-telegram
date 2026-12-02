@@ -185,11 +185,18 @@ def test_deleted_identity_requires_authoritative_account_scoped_evidence(tmp_pat
         coverage = read_dialog_directory_coverage(conn, now=101)
         assert coverage.lookup_complete and coverage.lookup_fresh
         conn.execute("INSERT INTO dialog_fact_observations(dialog_id,field,observation_order) VALUES (1,'name',11)")
-        assert not read_dialog_directory_coverage(conn, now=101).lookup_complete
+        assert read_dialog_directory_coverage(conn, now=101).lookup_complete
         conn.execute("DELETE FROM dialog_fact_observations WHERE dialog_id=1")
         conn.execute("UPDATE dialogs SET name='Newer name' WHERE dialog_id=1")
         assert not read_dialog_directory_coverage(conn, now=101).lookup_complete
         conn.execute("UPDATE dialogs SET name=NULL WHERE dialog_id=1")
+        conn.execute(
+            "UPDATE entity_profile_semantic_snapshots SET fields_json=?", (json.dumps({"user.deleted": False}),)
+        )
+        assert not read_dialog_directory_coverage(conn, now=101).lookup_complete
+        conn.execute(
+            "UPDATE entity_profile_semantic_snapshots SET fields_json=?", (json.dumps({"user.deleted": True}),)
+        )
         conn.execute("UPDATE dialog_directory_publication SET account_id=11")
         assert not read_dialog_directory_coverage(conn, now=101).lookup_complete
     finally:
