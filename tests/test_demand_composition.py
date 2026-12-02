@@ -86,7 +86,7 @@ from mcp_telegram.telegram_demand import (
     current_demand_token,
 )
 from mcp_telegram.telegram_demand_coordinator import TelegramDemandCoordinator
-from mcp_telegram.telegram_demand_progress import SliceOutcome, SliceOutcomeKind, WorkRevision
+from mcp_telegram.telegram_demand_progress import SliceOutcome, SliceOutcomeKind, WorkKey, WorkRevision
 from mcp_telegram.telegram_image_download import TelegramImageGateway
 from mcp_telegram.telegram_rpc_consumers import (
     DemandKind,
@@ -913,10 +913,17 @@ async def test_malformed_dm_checkpoint_does_not_block_realtime_receive_only_inge
 async def test_composition_builds_executable_coordinator(
     composition_dependencies: tuple[DemandCompositionDependencies, dict[str, object]],
 ) -> None:
-    dependencies, _objects = composition_dependencies
+    dependencies, objects = composition_dependencies
+    objects["full"]._automatic_group_history = None  # type: ignore[attr-defined]
     coordinator = build_durable_coordinator(dependencies)
 
     assert coordinator.state.value == "new"
+    reader = coordinator._full_sync_status_reader
+    assert reader is not None
+    assert await asyncio.to_thread(reader, 1_000, frozenset()) is None
+    adapter = cast(FullSyncDemandAdapter, coordinator._adapters[DemandKind.FULL_SYNC_PAGE])
+    selected = WorkRevision(WorkKey(DemandKind.FULL_SYNC_PAGE, 1, "dialog:1"), "0:1:syncing")
+    assert await adapter._validate_before_launch(selected) == SliceOutcome(selected, SliceOutcomeKind.STALE)
 
 
 @pytest.mark.asyncio

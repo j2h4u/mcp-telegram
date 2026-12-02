@@ -64,7 +64,7 @@ from .reactions.persistence import allocate_observation_boundary
 from .read_state import apply_read_cursor
 from .resolver import latinize
 from .sqlite_writer import SQLiteWriter
-from .sync_transactions import require_write_transaction, write_transaction
+from .sync_transactions import read_snapshot, require_write_transaction, write_transaction
 from .telegram_demand import (
     AcquisitionKind,
     DemandStatus,
@@ -1168,23 +1168,39 @@ class FullSyncDemandAdapter:
         account_id: int,
         membership_observer: Callable[[MembershipSignalCounts], None] | None = None,
         access_loss_observer: Callable[[MembershipSignalCounts], None] | None = None,
+        validation_reader: Callable[[Callable[[sqlite3.Connection], SliceOutcome | None]], SliceOutcome | None]
+        | None = None,
     ) -> None:
         self._access_loss_observer = access_loss_observer
         self._membership_observer = membership_observer
         self._worker = worker
         self._account_id = account_id
+        self._validation_reader = validation_reader
 
     def _revision(self, target: str, revision: str) -> WorkRevision:
         return WorkRevision(WorkKey(self.demand_kind, self._account_id, target), revision)
 
     def status(self, now: float, *, excluded: frozenset[WorkRevision] = frozenset()) -> DemandStatus | None:
         """Report pending history without changing local or Telegram state."""
-        pending = self._pending_dialog_status(now, excluded)
+        return self._status(self._worker._conn, now, excluded)
+
+    def snapshot_status(
+        self, conn: sqlite3.Connection, now: float, excluded: frozenset[WorkRevision]
+    ) -> DemandStatus | None:
+        """Select from the caller's coherent read snapshot."""
+        with read_snapshot(conn):
+            return self._status(conn, now, excluded)
+
+    def _status(self, conn: sqlite3.Connection, now: float, excluded: frozenset[WorkRevision]) -> DemandStatus | None:
+        pending = self._pending_dialog_status(conn, now, excluded)
         if pending is not None and pending.release_at <= now:
             return pending
         statuses = [
             status
-            for status in (self._automatic_group_status(excluded), self._total_repair_status(now, excluded))
+            for status in (
+                self._automatic_group_status(conn, now, excluded),
+                self._total_repair_status(conn, now, excluded),
+            )
             if status is not None
         ]
         for status in statuses:
@@ -1194,10 +1210,12 @@ class FullSyncDemandAdapter:
             statuses.append(pending)
         return min(statuses, key=lambda status: status.release_at) if statuses else None
 
-    def _pending_dialog_status(self, now: float, excluded: frozenset[WorkRevision]) -> DemandStatus | None:
+    def _pending_dialog_status(
+        self, conn: sqlite3.Connection, now: float, excluded: frozenset[WorkRevision]
+    ) -> DemandStatus | None:
         rows = cast(
             list[tuple[int, int | None, int | None, str]],
-            self._worker._conn.execute(
+            conn.execute(
                 "SELECT sd.dialog_id,sd.sync_progress,sd.full_sync_retry_at,sd.status FROM synced_dialogs sd "
                 "JOIN full_history_enrollment fhe ON fhe.dialog_id=sd.dialog_id AND fhe.enabled=1 "
                 "WHERE sd.status IN ('syncing','not_synced') "
@@ -1209,7 +1227,7 @@ class FullSyncDemandAdapter:
             dialog_id, cursor = int(dialog_id_value), int(cursor_value or 0)
             selected = self._revision(
                 f"dialog:{dialog_id}",
-                f"{cursor}:{int(full_history_enabled(self._worker._conn, dialog_id))}:{dialog_status}",
+                f"{cursor}:1:{dialog_status}",
             )
             if selected not in excluded:
                 status = DemandStatus(release_at=float(retry_at or 0), selected=selected)
@@ -1219,15 +1237,16 @@ class FullSyncDemandAdapter:
                     future = status
         return future
 
-    def _automatic_group_status(self, excluded: frozenset[WorkRevision]) -> DemandStatus | None:
+    def _automatic_group_status(
+        self, conn: sqlite3.Connection, now: float, excluded: frozenset[WorkRevision]
+    ) -> DemandStatus | None:
         policy = self._worker._automatic_group_history
         if policy is None:
             return None
-        now = int(time.time())
-        cutoff = now - policy.recent_days * 86_400
+        cutoff = int(now) - policy.recent_days * 86_400
         rows = cast(
             list[tuple[int, int | None]],
-            self._worker._conn.execute(
+            conn.execute(
                 "SELECT d.dialog_id,CAST(ds.value AS INTEGER) FROM dialogs d "
                 "LEFT JOIN full_history_enrollment fhe ON fhe.dialog_id=d.dialog_id "
                 "LEFT JOIN synced_dialogs sd ON sd.dialog_id=d.dialog_id "
@@ -1248,11 +1267,13 @@ class FullSyncDemandAdapter:
         release, _, selected = min(candidates, key=lambda item: (item[0] > now, item[0], item[1]))
         return DemandStatus(release_at=release, selected=selected)
 
-    def _total_repair_status(self, now: float, excluded: frozenset[WorkRevision]) -> DemandStatus | None:
-        retry_at = _total_messages_repair_retry_at(self._worker._conn)
+    def _total_repair_status(
+        self, conn: sqlite3.Connection, now: float, excluded: frozenset[WorkRevision]
+    ) -> DemandStatus | None:
+        retry_at = _total_messages_repair_retry_at(conn)
         rows = cast(
             list[tuple[int, int | None]],
-            self._worker._conn.execute(
+            conn.execute(
                 _NEXT_TOTAL_MESSAGES_REPAIR_SQL.replace(
                     "SELECT sd.dialog_id", "SELECT sd.dialog_id,sd.full_sync_retry_at"
                 )
@@ -1278,7 +1299,7 @@ class FullSyncDemandAdapter:
         selected = budget.selected
         if selected is None:
             raise RuntimeError("full-sync slice requires an owner-selected revision")
-        validation = self._validate_selected(selected, time.time())
+        validation = await self._validate_before_launch(selected)
         if validation is not None:
             return validation
         token = _FULL_MEMBERSHIP_OBSERVER.set(self._membership_observer)
@@ -1292,23 +1313,48 @@ class FullSyncDemandAdapter:
             return SliceOutcome(selected, SliceOutcomeKind.STALE)
         return self._outcome_for_selected(selected)
 
-    def _validate_selected(self, selected: WorkRevision, now: float) -> SliceOutcome | None:
+    async def _validate_before_launch(self, selected: WorkRevision) -> SliceOutcome | None:
+        if self._validation_reader is None:
+            return self._validate_selected(self._worker._conn, selected, time.time())
+        reader = self._validation_reader
+        task = asyncio.create_task(
+            asyncio.to_thread(reader, lambda conn: self._validate_selected(conn, selected, time.time()))
+        )
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            while not task.done():
+                try:
+                    await asyncio.wait({task})
+                except asyncio.CancelledError:
+                    continue
+            if not task.cancelled():
+                task.exception()
+            raise
+
+    def _validate_selected(self, conn: sqlite3.Connection, selected: WorkRevision, now: float) -> SliceOutcome | None:
+        with read_snapshot(conn):
+            return self._validate_selected_snapshot(conn, selected, now)
+
+    def _validate_selected_snapshot(
+        self, conn: sqlite3.Connection, selected: WorkRevision, now: float
+    ) -> SliceOutcome | None:
         if selected.key.demand_kind is not self.demand_kind or selected.key.account_id != self._account_id:
             return SliceOutcome(selected, SliceOutcomeKind.STALE)
         target = selected.key.target
         if target.startswith("dialog:"):
-            return self._validate_dialog(selected, now)
+            return self._validate_dialog(conn, selected, now)
         if target.startswith("automatic-group:"):
-            return self._validate_automatic_group(selected, now)
+            return self._validate_automatic_group(conn, selected, now)
         if target.startswith("total:"):
-            return self._validate_total_repair(selected, now)
+            return self._validate_total_repair(conn, selected, now)
         return SliceOutcome(selected, SliceOutcomeKind.STALE)
 
-    def _validate_dialog(self, selected: WorkRevision, now: float) -> SliceOutcome | None:
+    def _validate_dialog(self, conn: sqlite3.Connection, selected: WorkRevision, now: float) -> SliceOutcome | None:
         dialog_id = int(selected.key.target.split(":", 1)[1])
         row = cast(
             tuple[int | None, int | None, str, int | None] | None,
-            self._worker._conn.execute(
+            conn.execute(
                 "SELECT sd.sync_progress,sd.full_sync_retry_at,sd.status,fhe.enabled FROM synced_dialogs sd "
                 "LEFT JOIN full_history_enrollment fhe ON fhe.dialog_id=sd.dialog_id WHERE sd.dialog_id=?",
                 (dialog_id,),
@@ -1316,34 +1362,45 @@ class FullSyncDemandAdapter:
         )
         if row is None or row[2] not in {"syncing", "not_synced"} or not row[3]:
             return SliceOutcome(selected, SliceOutcomeKind.STALE)
-        revision = f"{int(row[0] or 0)}:{int(full_history_enabled(self._worker._conn, dialog_id))}:{row[2]}"
+        revision = f"{int(row[0] or 0)}:{int(row[3] == 1)}:{row[2]}"
         if revision != selected.revision:
             return SliceOutcome(selected, SliceOutcomeKind.STALE)
         if float(row[1] or 0) > now:
             return SliceOutcome(selected, SliceOutcomeKind.RETRYABLE_FAILURE)
         return None
 
-    def _validate_automatic_group(self, selected: WorkRevision, now: float) -> SliceOutcome | None:
+    def _validate_automatic_group(
+        self, conn: sqlite3.Connection, selected: WorkRevision, now: float
+    ) -> SliceOutcome | None:
         dialog_id = int(selected.key.target.split(":", 1)[1])
         policy = self._worker._automatic_group_history
         eligible = (
             policy is not None
             and selected.revision == "automatic-group"
             and self._worker._is_eligible_automatic_group(
-                self._worker._conn, dialog_id, cutoff=int(now) - policy.recent_days * 86_400
+                conn, dialog_id, cutoff=int(now) - policy.recent_days * 86_400
             )
         )
         if not eligible:
             return SliceOutcome(selected, SliceOutcomeKind.STALE)
-        if self._worker._automatic_group_retry_at(dialog_id) > now:
+        row = cast(
+            tuple[int] | None,
+            conn.execute(
+                "SELECT CAST(value AS INTEGER) FROM daemon_state WHERE key=?",
+                (f"automatic_group_history_retry:{dialog_id}",),
+            ).fetchone(),
+        )
+        if row is not None and int(row[0]) > now:
             return SliceOutcome(selected, SliceOutcomeKind.RETRYABLE_FAILURE)
         return None
 
-    def _validate_total_repair(self, selected: WorkRevision, now: float) -> SliceOutcome | None:
+    def _validate_total_repair(
+        self, conn: sqlite3.Connection, selected: WorkRevision, now: float
+    ) -> SliceOutcome | None:
         dialog_id = int(selected.key.target.split(":", 1)[1])
         row = cast(
             tuple[int | None, int | None] | None,
-            self._worker._conn.execute(
+            conn.execute(
                 "SELECT total_messages,full_sync_retry_at FROM synced_dialogs "
                 "WHERE dialog_id=? AND status NOT IN ('not_synced', 'access_lost')",
                 (dialog_id,),

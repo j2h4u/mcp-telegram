@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Awaitable, Callable, Mapping
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
@@ -60,7 +61,7 @@ from mcp_telegram.self_profile_maintenance import (
 )
 from mcp_telegram.sqlite_writer import SQLiteWriter
 from mcp_telegram.startup_identity import StartupIdentityState
-from mcp_telegram.sync_db import SyncDatabaseConnection
+from mcp_telegram.sync_db import SyncDatabaseConnection, open_sync_db_reader
 from mcp_telegram.sync_worker import FullSyncDemandAdapter, FullSyncDmEnrollmentDemandAdapter, FullSyncWorker
 from mcp_telegram.telegram_demand import (
     AcquisitionKind,
@@ -221,6 +222,10 @@ def build_durable_adapter_map(
         if callable(observe_membership):
             observe_membership(counts.as_observation(), source="access_loss")
 
+    def read_full_sync_validation(action: Callable[[SyncDatabaseConnection], SliceOutcome | None]) -> SliceOutcome | None:
+        with closing(open_sync_db_reader(dependencies.db_path)) as conn:
+            return action(conn)
+
     adapters: dict[DemandKind, DurableDemandAdapter] = {
         DemandKind.MESSAGE_IMAGE_ACQUISITION: dependencies.image_worker,
         DemandKind.TOPIC_SNAPSHOT: TopicSnapshotDemandAdapter(
@@ -277,6 +282,7 @@ def build_durable_adapter_map(
             account_id=dependencies.account_id,
             membership_observer=membership_observer,
             access_loss_observer=access_loss_observer,
+            validation_reader=read_full_sync_validation,
         ),
         DemandKind.DIALOG_BOOTSTRAP: CanonicalDialogDirectoryDemandAdapter(
             dependencies.dialog_directory,
@@ -382,13 +388,21 @@ def build_durable_coordinator(
     request_shutdown: Callable[[], None] | None = None,
 ) -> TelegramDemandCoordinator:
     """Construct the sole durable executor over the exhaustive adapter map."""
+    adapters = build_durable_adapter_map(dependencies, observer=observer)
+    full_sync = cast(FullSyncDemandAdapter, adapters[DemandKind.FULL_SYNC_PAGE])
+
+    def read_full_sync_status(now: float, excluded: frozenset[WorkRevision]) -> DemandStatus | None:
+        with closing(open_sync_db_reader(dependencies.db_path)) as conn:
+            return full_sync.snapshot_status(conn, now, excluded)
+
     coordinator = TelegramDemandCoordinator(
-        build_durable_adapter_map(dependencies, observer=observer),
+        adapters,
         dependencies.shutdown_event,
         request_shutdown=request_shutdown,
         observer=observer,
         rpc_eligibility=dependencies.client.rpc_eligibility,
         prepare_durable_retry=dependencies.client.prepare_durable_retry,
+        full_sync_status_reader=read_full_sync_status,
     )
     dependencies.client.set_rpc_eligibility_observer(coordinator.eligibility_changed)
     return coordinator
