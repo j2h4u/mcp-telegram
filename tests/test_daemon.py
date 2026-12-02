@@ -1240,17 +1240,19 @@ async def test_startup_identity_wait_has_terminal_deadline() -> None:
 
 @pytest.mark.asyncio
 async def test_heartbeat_reads_statistics_only_for_debug(monkeypatch: pytest.MonkeyPatch) -> None:
-    writer = SimpleNamespace(run=AsyncMock(return_value={"synced": 2, "not_synced": 1}))
+    run = AsyncMock(return_value={"synced": 2, "not_synced": 1})
+    writer = cast(SQLiteWriter, SimpleNamespace(run=run))
+    client = cast(daemon._DaemonClient, _ClientStub())
     rollup = MagicMock()
     monkeypatch.setattr(daemon, "maybe_log_flood_wait_rollup", rollup)
     monkeypatch.setattr(daemon.logger, "isEnabledFor", lambda _level: False)
-    await daemon._log_heartbeat(writer, _ClientStub(), 0.0)
-    writer.run.assert_not_awaited()
+    await daemon._log_heartbeat(writer, client, 0.0)
+    run.assert_not_awaited()
     rollup.assert_called_once()
 
     monkeypatch.setattr(daemon.logger, "isEnabledFor", lambda _level: True)
-    await daemon._log_heartbeat(writer, _ClientStub(), 0.0)
-    writer.run.assert_awaited_once_with(daemon._fetch_heartbeat_stats)
+    await daemon._log_heartbeat(writer, client, 0.0)
+    run.assert_awaited_once_with(daemon._fetch_heartbeat_stats)
     assert rollup.call_count == 2
 
 
@@ -1259,7 +1261,7 @@ async def test_heartbeat_reads_statistics_from_writer(
     shared_writer: SQLiteWriter, caplog: pytest.LogCaptureFixture
 ) -> None:
     with caplog.at_level(logging.DEBUG, logger=daemon.logger.name):
-        await daemon._log_heartbeat(shared_writer, _ClientStub(), 0.0)
+        await daemon._log_heartbeat(shared_writer, cast(daemon._DaemonClient, _ClientStub()), 0.0)
     assert "dialogs=0/0" in caplog.text
 
 
