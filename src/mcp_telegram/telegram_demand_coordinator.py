@@ -380,29 +380,42 @@ class TelegramDemandCoordinator:
         self._status_failed_until.pop(kind, None)
 
     def _scan_snapshot(self, kind: DemandKind, observed_at: float) -> None:
+        if self._preserve_queued_snapshot(kind, observed_at):
+            return
+        if self._harvest_snapshot(kind, observed_at):
+            return
+        self._start_snapshot(kind, observed_at)
+
+    def _snapshot_inputs_for(self, kind: DemandKind) -> tuple[int, frozenset[WorkRevision]]:
+        return self._snapshot_generation, frozenset(r for r in self._excluded if r.key.demand_kind is kind)
+
+    def _preserve_queued_snapshot(self, kind: DemandKind, observed_at: float) -> bool:
+        if kind not in self._queued or self._snapshot_inputs_for(kind) != self._applied_snapshot:
+            return False
+        self._apply_status(kind, self._statuses[kind], observed_at)
+        return kind in self._queued
+
+    def _harvest_snapshot(self, kind: DemandKind, observed_at: float) -> bool:
         task = self._snapshot_task
-        inputs = (self._snapshot_generation, frozenset(r for r in self._excluded if r.key.demand_kind is kind))
-        if kind in self._queued and inputs == self._applied_snapshot:
-            self._apply_status(kind, self._statuses[kind], observed_at)
-            if kind in self._queued:
-                return
-            inputs = (self._snapshot_generation, frozenset(r for r in self._excluded if r.key.demand_kind is kind))
-        if task is not None:
-            if not task.done():
-                return
-            self._snapshot_task = None
-            previous_inputs = self._snapshot_inputs
-            self._snapshot_inputs = None
-            status = task.result()
-            if previous_inputs == inputs:
-                if status is not None and not isinstance(status, DemandStatus):
-                    raise TypeError("adapter returned an invalid status")
-                self._apply_status(kind, status, observed_at)
-                self._applied_snapshot = inputs
-                self._status_failed_until.pop(kind, None)
-                if status is None or status.selected not in self._excluded:
-                    return
-                inputs = (self._snapshot_generation, frozenset(r for r in self._excluded if r.key.demand_kind is kind))
+        if task is None:
+            return False
+        if not task.done():
+            return True
+        self._snapshot_task = None
+        previous_inputs = self._snapshot_inputs
+        self._snapshot_inputs = None
+        status = task.result()
+        inputs = self._snapshot_inputs_for(kind)
+        if previous_inputs != inputs:
+            return False
+        if status is not None and not isinstance(status, DemandStatus):
+            raise TypeError("adapter returned an invalid status")
+        self._apply_status(kind, status, observed_at)
+        self._applied_snapshot = inputs
+        self._status_failed_until.pop(kind, None)
+        return status is None or status.selected not in self._excluded
+
+    def _start_snapshot(self, kind: DemandKind, observed_at: float) -> None:
         self._remove_queued(kind)
         if self._state is not CoordinatorState.RUNNING:
             return
@@ -412,8 +425,8 @@ class TelegramDemandCoordinator:
             return
         read = self._full_sync_status_reader
         assert read is not None
-        self._snapshot_inputs = inputs
-        self._snapshot_task = asyncio.create_task(asyncio.to_thread(read, observed_at, inputs[1]))
+        self._snapshot_inputs = self._snapshot_inputs_for(kind)
+        self._snapshot_task = asyncio.create_task(asyncio.to_thread(read, observed_at, self._snapshot_inputs[1]))
         self._snapshot_task.add_done_callback(lambda _: self._wake.set())
 
     def _scan_available_kind(self, kind: DemandKind, observed_at: float) -> None:
