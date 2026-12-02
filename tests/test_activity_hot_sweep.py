@@ -271,16 +271,19 @@ async def test_enrollment_and_ready_pages_both_progress_after_restart(monkeypatc
         )
         await adapter.run_slice(_selected_budget(adapter))
         assert list(calls) == [first_id]
-        assert _selected_budget(adapter).selected.key.target == "enrollment"
+        selected = _selected_budget(adapter).selected
+        assert selected is not None and selected.key.target == "enrollment"
         await adapter.run_slice(_selected_budget(adapter))
         assert enrollments == 1
-        assert _selected_budget(adapter).selected.key.target == f"peer:{second_id}"
+        selected = _selected_budget(adapter).selected
+        assert selected is not None and selected.key.target == f"peer:{second_id}"
         restarted = HotActivityDemandAdapter(
             _FakeClient(), conn, asyncio.Event(), _POLICY, _TEST_TIMEOUT_S, writer=inline_writer(conn), account_id=123
         )
         await restarted.run_slice(_selected_budget(restarted))
         assert list(calls) == [first_id, second_id]
-        assert _selected_budget(restarted).selected.key.target == "enrollment"
+        selected = _selected_budget(restarted).selected
+        assert selected is not None and selected.key.target == "enrollment"
 
 
 @pytest.mark.asyncio

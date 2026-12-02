@@ -486,14 +486,17 @@ class HotActivityDemandAdapter(DurableDemandAdapter):
                 return SliceOutcomeKind.STALE, None
             if width <= 0 or width > _LOCAL_PROOF_MAX_IDS:
                 return None, None
-            covered = conn.execute(
-                "SELECT 1 FROM synced_dialogs sd JOIN dialog_directory_state ds ON ds.singleton=1 "
-                "WHERE sd.dialog_id=? AND ds.account_id=? AND sd.status='synced' "
-                "AND sd.history_depth_complete=1 AND sd.last_synced_at IS NOT NULL "
-                "AND COALESCE(sd.delta_message_id,0)>=? "
-                "AND NOT EXISTS (SELECT 1 FROM delta_access_recovery_state r WHERE r.dialog_id=sd.dialog_id)",
-                (state.dialog_id, self.account_id, state.window_max_id),
-            ).fetchone()
+            covered = (
+                conn.execute(
+                    "SELECT 1 FROM synced_dialogs sd JOIN dialog_directory_state ds ON ds.singleton=1 "
+                    "WHERE sd.dialog_id=? AND ds.account_id=? AND sd.status='synced' "
+                    "AND sd.history_depth_complete=1 AND sd.last_synced_at IS NOT NULL "
+                    "AND COALESCE(sd.delta_message_id,0)>=? "
+                    "AND NOT EXISTS (SELECT 1 FROM delta_access_recovery_state r WHERE r.dialog_id=sd.dialog_id)",
+                    (state.dialog_id, self.account_id, state.window_max_id),
+                ).fetchone()
+                is not None
+            )
             complete = covered and retained_activity_window_complete(
                 conn, state.dialog_id, state.committed_cursor, state.window_max_id
             )

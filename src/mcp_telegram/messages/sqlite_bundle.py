@@ -197,10 +197,13 @@ def _read_page_jobs(
 
 def message_range_complete(conn: sqlite3.Connection, dialog_id: int, after: int, through: int) -> bool:
     """Return whether every message ID in the bounded interval is retained."""
-    row = conn.execute(
-        "SELECT COUNT(*) FROM messages WHERE dialog_id=? AND message_id>? AND message_id<=?",
-        (dialog_id, after, through),
-    ).fetchone()
+    row = cast(
+        tuple[int] | None,
+        conn.execute(
+            "SELECT COUNT(*) FROM messages WHERE dialog_id=? AND message_id>? AND message_id<=?",
+            (dialog_id, after, through),
+        ).fetchone(),
+    )
     return row is not None and row[0] == through - after
 
 
