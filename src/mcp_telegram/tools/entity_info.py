@@ -825,6 +825,12 @@ async def _resolve_entity_lookup(entity: str) -> ToolResult | _EntityLookup:
         return error_result(_daemon_not_running_text(exc), error_code=f"daemon_{exc.kind}")
 
     if not resolve_response.get("ok"):
+        if resolve_response.get("error") == "account_unverified":
+            return error_result(
+                "The Telegram account could not be verified for this lookup.\n"
+                "Action: Retry after the account identity is verified.",
+                error_code="account_unverified",
+            )
         return error_result(
             entity_not_found_text(entity, retry_tool="GetEntityInfo"),
             error_code=safe_error_code(resolve_response.get("error"), fallback="entity_resolution_failed"),

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import sqlite3
+from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -11,7 +12,7 @@ import pytest
 
 from mcp_telegram.daemon_api import ResolvedDialogId
 from mcp_telegram.dialog_directory_coverage import DialogDirectoryCoverage
-from mcp_telegram.dialog_selector import DialogSelector, required_dialog_selector
+from mcp_telegram.dialog_selector import required_dialog_selector
 from test_daemon_api import _make_db_with_dialogs, _seed_dialog_row, _TestClient, make_server
 
 
@@ -105,16 +106,18 @@ async def test_selector_reader_survives_cancellation_and_rechecks_account(
     server = make_server(conn)
     server.self_id = 10
     started, release = threading.Event(), threading.Event()
-    original = server._read_dialog_selector
+    original = server._read_selector_snapshot
 
-    def blocked(selector: DialogSelector, account_id: int | None, verify_account: bool) -> int | dict:
+    def blocked(
+        read: Callable[[sqlite3.Connection, int | None], int | dict], account_id: int | None, verify_account: bool
+    ) -> int | dict:
 
         if not started.is_set():
             started.set()
             assert release.wait(10)
-        return original(selector, account_id, verify_account)
+        return original(read, account_id, verify_account)
 
-    monkeypatch.setattr(server, "_read_dialog_selector", blocked)
+    monkeypatch.setattr(server, "_read_selector_snapshot", blocked)
     selector = required_dialog_selector(exact_id=1)
     first = asyncio.create_task(server._resolve_dialog_id(selector))
     try:
@@ -189,15 +192,17 @@ async def test_selector_rejects_account_change_while_reader_waits(
     server = make_server(conn)
     server.self_id = 10
     started, release = threading.Event(), threading.Event()
-    original = server._read_dialog_selector
+    original = server._read_selector_snapshot
 
-    def blocked(selector: DialogSelector, account_id: int | None, verify_account: bool) -> int | dict:
+    def blocked(
+        read: Callable[[sqlite3.Connection, int | None], int | dict], account_id: int | None, verify_account: bool
+    ) -> int | dict:
 
         started.set()
         assert release.wait(10)
-        return original(selector, account_id, verify_account)
+        return original(read, account_id, verify_account)
 
-    monkeypatch.setattr(server, "_read_dialog_selector", blocked)
+    monkeypatch.setattr(server, "_read_selector_snapshot", blocked)
     request = asyncio.create_task(server._resolve_dialog_id(required_dialog_selector(exact_id=1)))
     try:
         assert await asyncio.to_thread(started.wait, 5)
@@ -205,6 +210,85 @@ async def test_selector_rejects_account_change_while_reader_waits(
         release.set()
         result = await request
         assert isinstance(result, dict) and result["error"] == "account_unverified"
+        await server.shutdown()
+    finally:
+        release.set()
+        conn.close()
+
+
+@pytest.mark.asyncio
+async def test_entity_reader_cancellation_responsiveness_and_account_fence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+    import threading
+
+    from mcp_telegram.sync_db import ensure_sync_schema
+
+    path = tmp_path / "sync.db"
+    ensure_sync_schema(path)
+    conn = sqlite3.connect(path)
+    conn.execute("INSERT INTO entities (id,type,name,updated_at) VALUES (7,'User','Alice',1)")
+    conn.commit()
+    server = make_server(conn)
+    server.self_id = 10
+    started, release = threading.Event(), threading.Event()
+    original = server._resolve_entity_from_conn
+
+    def blocked(query: str, reader: sqlite3.Connection) -> dict:
+        if query == "Alice":
+            started.set()
+            assert release.wait(10)
+        return original(query, reader)
+
+    monkeypatch.setattr(server, "_resolve_entity_from_conn", blocked)
+    first = asyncio.create_task(server._dispatch({"method": "resolve_entity", "query": "Alice"}))
+    try:
+        assert await asyncio.to_thread(started.wait, 5)
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        assert server._selector_read_tasks
+        second = await asyncio.wait_for(server._dispatch({"method": "resolve_entity", "query": "Nobody"}), 5)
+        data = second["data"]
+        assert isinstance(data, dict)
+        assert data["result"] == "not_found"
+        assert "directory_coverage" in data
+        release.set()
+        await server.shutdown()
+    finally:
+        release.set()
+        conn.close()
+
+
+@pytest.mark.asyncio
+async def test_entity_reader_rejects_account_change(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+    import threading
+
+    from mcp_telegram.sync_db import ensure_sync_schema
+
+    path = tmp_path / "sync.db"
+    ensure_sync_schema(path)
+    conn = sqlite3.connect(path)
+    server = make_server(conn)
+    server.self_id = 10
+    started, release = threading.Event(), threading.Event()
+    original = server._resolve_entity_from_conn
+
+    def blocked(query: str, reader: sqlite3.Connection) -> dict:
+        started.set()
+        assert release.wait(10)
+        return original(query, reader)
+
+    monkeypatch.setattr(server, "_resolve_entity_from_conn", blocked)
+    request = asyncio.create_task(server._dispatch({"method": "resolve_entity", "query": "Alice"}))
+    try:
+        assert await asyncio.to_thread(started.wait, 5)
+        server.self_id = 11
+        release.set()
+        result = await request
+        assert result["error"] == "account_unverified"
         await server.shutdown()
     finally:
         release.set()
