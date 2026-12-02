@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import sqlite3
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import closing
@@ -394,7 +393,7 @@ def build_durable_coordinator(
     adapters = build_durable_adapter_map(dependencies, observer=observer)
 
     def snapshot_reader(
-        snapshot: Callable[[sqlite3.Connection, float, frozenset[WorkRevision]], DemandStatus | None],
+        snapshot: Callable[[SyncDatabaseConnection, float, frozenset[WorkRevision]], DemandStatus | None],
     ) -> Callable[[float, frozenset[WorkRevision]], DemandStatus | None]:
         def read(now: float, excluded: frozenset[WorkRevision]) -> DemandStatus | None:
             with closing(open_sync_db_reader(dependencies.db_path)) as conn:
