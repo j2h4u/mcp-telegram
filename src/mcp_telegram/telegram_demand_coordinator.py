@@ -144,6 +144,7 @@ class TelegramDemandCoordinator:
         | None = None,
         prepare_durable_retry: Callable[[RpcAttemptBudget, str | None], RpcRetryAuthorization | None] | None = None,
         full_sync_status_reader: Callable[[float, frozenset[WorkRevision]], DemandStatus | None] | None = None,
+        delta_status_reader: Callable[[float, frozenset[WorkRevision]], DemandStatus | None] | None = None,
     ) -> None:
         validate_durable_adapters(adapters)
         if not math.isfinite(safety_scan_seconds) or safety_scan_seconds <= 0:
@@ -183,11 +184,18 @@ class TelegramDemandCoordinator:
         self._transient_stages: dict[WorkRevision, int] = {}
         self._revision_methods: dict[WorkRevision, str] = {}
         self._eligibility_generation = 0
-        self._snapshot_generation = 0
-        self._full_sync_status_reader = full_sync_status_reader
-        self._snapshot_task: asyncio.Task[DemandStatus | None] | None = None
-        self._snapshot_inputs: tuple[int, frozenset[WorkRevision]] | None = None
-        self._applied_snapshot: tuple[int, frozenset[WorkRevision]] | None = None
+        self._snapshot_generation: dict[DemandKind, int] = {}
+        self._snapshot_readers = {
+            kind: reader
+            for kind, reader in (
+                (DemandKind.FULL_SYNC_PAGE, full_sync_status_reader),
+                (DemandKind.DELTA_GAP_FILL, delta_status_reader),
+            )
+            if reader is not None
+        }
+        self._snapshot_tasks: dict[DemandKind, asyncio.Task[DemandStatus | None]] = {}
+        self._snapshot_inputs: dict[DemandKind, tuple[int, frozenset[WorkRevision]]] = {}
+        self._applied_snapshot: dict[DemandKind, tuple[int, frozenset[WorkRevision]]] = {}
         self.scan()
 
     def bind_canonical_progress(self, callback: Callable[[], None]) -> None:
@@ -328,8 +336,8 @@ class TelegramDemandCoordinator:
     def offer(self, kind: DemandKind) -> bool:
         """Record a cheap post-commit wakeup and coalesce until the next scan."""
         self._validate_durable_kind(kind)
-        if kind is DemandKind.FULL_SYNC_PAGE:
-            self._snapshot_generation += 1
+        if kind in self._snapshot_readers:
+            self._snapshot_generation[kind] = self._snapshot_generation.get(kind, 0) + 1
             self._wake.set()
         if self._state in {CoordinatorState.STOPPING, CoordinatorState.STOPPED}:
             return False
@@ -370,7 +378,7 @@ class TelegramDemandCoordinator:
         if observed_at < self._status_failed_until.get(kind, -math.inf):
             return
         try:
-            if kind is DemandKind.FULL_SYNC_PAGE and self._full_sync_status_reader is not None:
+            if kind in self._snapshot_readers:
                 self._scan_snapshot(kind, observed_at)
                 return
             self._scan_available_kind(kind, observed_at)
@@ -387,23 +395,22 @@ class TelegramDemandCoordinator:
         self._start_snapshot(kind, observed_at)
 
     def _snapshot_inputs_for(self, kind: DemandKind) -> tuple[int, frozenset[WorkRevision]]:
-        return self._snapshot_generation, frozenset(r for r in self._excluded if r.key.demand_kind is kind)
+        return self._snapshot_generation.get(kind, 0), frozenset(r for r in self._excluded if r.key.demand_kind is kind)
 
     def _preserve_queued_snapshot(self, kind: DemandKind, observed_at: float) -> bool:
-        if kind not in self._queued or self._snapshot_inputs_for(kind) != self._applied_snapshot:
+        if kind not in self._queued or self._snapshot_inputs_for(kind) != self._applied_snapshot.get(kind):
             return False
         self._apply_status(kind, self._statuses[kind], observed_at)
         return kind in self._queued
 
     def _harvest_snapshot(self, kind: DemandKind, observed_at: float) -> bool:
-        task = self._snapshot_task
+        task = self._snapshot_tasks.get(kind)
         if task is None:
             return False
         if not task.done():
             return True
-        self._snapshot_task = None
-        previous_inputs = self._snapshot_inputs
-        self._snapshot_inputs = None
+        del self._snapshot_tasks[kind]
+        previous_inputs = self._snapshot_inputs.pop(kind)
         status = task.result()
         inputs = self._snapshot_inputs_for(kind)
         if previous_inputs != inputs:
@@ -411,7 +418,7 @@ class TelegramDemandCoordinator:
         if status is not None and not isinstance(status, DemandStatus):
             raise TypeError("adapter returned an invalid status")
         self._apply_status(kind, status, observed_at)
-        self._applied_snapshot = inputs
+        self._applied_snapshot[kind] = inputs
         self._status_failed_until.pop(kind, None)
         return status is None or status.selected not in self._excluded
 
@@ -423,11 +430,12 @@ class TelegramDemandCoordinator:
             asyncio.get_running_loop()
         except RuntimeError:
             return
-        read = self._full_sync_status_reader
-        assert read is not None
-        self._snapshot_inputs = self._snapshot_inputs_for(kind)
-        self._snapshot_task = asyncio.create_task(asyncio.to_thread(read, observed_at, self._snapshot_inputs[1]))
-        self._snapshot_task.add_done_callback(lambda _: self._wake.set())
+        read = self._snapshot_readers[kind]
+        inputs = self._snapshot_inputs_for(kind)
+        self._snapshot_inputs[kind] = inputs
+        task = asyncio.create_task(asyncio.to_thread(read, observed_at, inputs[1]))
+        self._snapshot_tasks[kind] = task
+        task.add_done_callback(lambda _: self._wake.set())
 
     def _scan_available_kind(self, kind: DemandKind, observed_at: float) -> None:
         while True:
@@ -612,17 +620,15 @@ class TelegramDemandCoordinator:
                 self._state = CoordinatorState.STOPPED
 
     async def _stop_snapshot(self) -> None:
-        task = self._snapshot_task
-        if task is None:
-            return
-        while not task.done():
-            try:
-                await asyncio.wait({task})
-            except asyncio.CancelledError:
-                continue
-        if not task.cancelled():
-            task.exception()
-        self._snapshot_task = None
+        for task in self._snapshot_tasks.values():
+            while not task.done():
+                try:
+                    await asyncio.wait({task})
+                except asyncio.CancelledError:
+                    continue
+            if not task.cancelled():
+                task.exception()
+        self._snapshot_tasks.clear()
 
     def _retained_kind(self, kind: DemandKind) -> bool:
         return self._retained_revision is not None and self._retained_revision.key.demand_kind is kind

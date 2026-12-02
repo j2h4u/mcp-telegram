@@ -122,7 +122,7 @@ async def test_ready_full_sync_snapshot_remains_queued_while_other_work_is_ready
 
     coordinator._state = CoordinatorState.RUNNING
     coordinator.scan(now=1)
-    task = coordinator._snapshot_task
+    task = coordinator._snapshot_tasks.get(DemandKind.FULL_SYNC_PAGE)
     assert task is not None
     await task
     coordinator.scan(now=1)
@@ -134,7 +134,7 @@ async def test_ready_full_sync_snapshot_remains_queued_while_other_work_is_ready
     coordinator.offer(DemandKind.FULL_SYNC_PAGE)
     coordinator.scan(now=1)
     assert DemandKind.FULL_SYNC_PAGE not in coordinator.ready_kinds
-    task = coordinator._snapshot_task
+    task = coordinator._snapshot_tasks.get(DemandKind.FULL_SYNC_PAGE)
     assert task is not None
     await task
     coordinator.scan(now=1)
@@ -168,12 +168,12 @@ async def test_offer_during_snapshot_discards_obsolete_selection() -> None:
         coordinator.offer(DemandKind.FULL_SYNC_PAGE)
     finally:
         release.set()
-    task = coordinator._snapshot_task
+    task = coordinator._snapshot_tasks.get(DemandKind.FULL_SYNC_PAGE)
     assert task is not None
     await task
     coordinator.scan(now=1)
     assert DemandKind.FULL_SYNC_PAGE not in coordinator.ready_kinds
-    task = coordinator._snapshot_task
+    task = coordinator._snapshot_tasks.get(DemandKind.FULL_SYNC_PAGE)
     assert task is not None
     await task
     coordinator.scan(now=1)

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
+import threading
 import time
 from collections.abc import Awaitable, Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -81,11 +82,12 @@ from mcp_telegram.sync_db import ensure_sync_schema, open_sync_db_reader
 from mcp_telegram.sync_worker import FullSyncDemandAdapter, FullSyncDmEnrollmentDemandAdapter
 from mcp_telegram.telegram_demand import (
     AcquisitionKind,
+    DemandStatus,
     RpcAttemptBudget,
     RpcAttemptBudgetExhaustedError,
     current_demand_token,
 )
-from mcp_telegram.telegram_demand_coordinator import TelegramDemandCoordinator
+from mcp_telegram.telegram_demand_coordinator import CoordinatorState, TelegramDemandCoordinator
 from mcp_telegram.telegram_demand_progress import SliceOutcome, SliceOutcomeKind, WorkKey, WorkRevision
 from mcp_telegram.telegram_image_download import TelegramImageGateway
 from mcp_telegram.telegram_rpc_consumers import (
@@ -493,9 +495,14 @@ async def test_invalid_dm_checkpoint_does_not_block_forward_delta_coordinator(
     worker = DeltaSyncWorker(
         EmptyForwardPage(), dependencies.conn, dependencies.shutdown_event, writer=inline_writer(dependencies.conn)
     )  # type: ignore[arg-type]
-    coordinated_dependencies = replace(dependencies, delta_sync_worker=worker)
+    coordinated_dependencies = replace(dependencies, account_id=123, delta_sync_worker=worker)
     coordinator = build_durable_coordinator(coordinated_dependencies)
 
+    coordinator._state = CoordinatorState.RUNNING
+    coordinator.scan()
+    task = coordinator._snapshot_tasks[DemandKind.DELTA_GAP_FILL]
+    await task
+    coordinator.scan()
     assert DemandKind.DELTA_GAP_FILL in coordinator.ready_kinds
     assert DemandKind.DM_DELETION_RECONCILIATION not in coordinator.ready_kinds
     with patch("mcp_telegram.delta_sync.time.time", return_value=1_000):
@@ -516,6 +523,7 @@ async def test_invalid_dm_checkpoint_does_not_block_forward_delta_coordinator(
     assert dependencies.conn.execute(
         "SELECT value FROM daemon_state WHERE key='delta_dm_gap_scan_state'"
     ).fetchone() == (None,)
+    await coordinator._stop_snapshot()
 
 
 @pytest.mark.asyncio
@@ -918,7 +926,7 @@ async def test_composition_builds_executable_coordinator(
     coordinator = build_durable_coordinator(dependencies)
 
     assert coordinator.state.value == "new"
-    reader = coordinator._full_sync_status_reader
+    reader = coordinator._snapshot_readers.get(DemandKind.FULL_SYNC_PAGE)
     assert reader is not None
     assert await asyncio.to_thread(reader, 1_000, frozenset()) is None
     adapter = cast(FullSyncDemandAdapter, coordinator._adapters[DemandKind.FULL_SYNC_PAGE])
@@ -1120,3 +1128,81 @@ async def test_contact_catalogue_coordinator_uses_current_revision_and_publishes
     items = cast(list[dict[str, object]], read_contacts(conn, 1, limit=10, after_entity_id=None)["items"])
     assert items[0]["entity_id"] == 55
     assert adapter.status(time.time()) is None
+
+
+@pytest.mark.asyncio
+async def test_composed_delta_snapshot_is_bounded_and_shutdown_waits(
+    composition_dependencies: tuple[DemandCompositionDependencies, dict[str, object]],
+) -> None:
+    dependencies, _ = composition_dependencies
+    dependencies.conn.execute("INSERT INTO synced_dialogs(dialog_id,status) VALUES (10,'synced')")
+    dependencies.conn.execute("INSERT INTO full_history_enrollment(dialog_id,enabled,updated_at) VALUES (10,1,0)")
+    dependencies.conn.commit()
+    coordinator = build_durable_coordinator(dependencies)
+    read = coordinator._snapshot_readers[DemandKind.DELTA_GAP_FILL]
+    started, release = threading.Event(), threading.Event()
+    calls = 0
+
+    def blocked(now: float, excluded: frozenset[WorkRevision]) -> DemandStatus | None:
+        nonlocal calls
+        calls += 1
+        started.set()
+        release.wait()
+        return read(now, excluded)
+
+    coordinator._snapshot_readers[DemandKind.DELTA_GAP_FILL] = blocked
+    coordinator._state = CoordinatorState.RUNNING
+    coordinator.scan(now=1000)
+    try:
+        assert await asyncio.to_thread(started.wait, 3)
+        for _ in range(3):
+            coordinator.scan(now=1000)
+        assert calls == 1
+        unrelated = asyncio.Event()
+        asyncio.get_running_loop().call_soon(unrelated.set)
+        await asyncio.wait_for(unrelated.wait(), 1)
+        coordinator.offer(DemandKind.DELTA_GAP_FILL)
+        old_task = coordinator._snapshot_tasks[DemandKind.DELTA_GAP_FILL]
+        release.set()
+        await old_task
+        release.clear()
+        started.clear()
+        coordinator.scan(now=1000)
+        assert DemandKind.DELTA_GAP_FILL not in coordinator.ready_kinds
+        assert await asyncio.to_thread(started.wait, 3)
+        stopping = asyncio.create_task(coordinator._stop_snapshot())
+        await asyncio.sleep(0.01)
+        assert not stopping.done()
+    finally:
+        release.set()
+    await stopping
+    assert calls == 2
+    assert not coordinator._snapshot_tasks
+
+
+def test_delta_snapshot_selects_with_one_statement(
+    composition_dependencies: tuple[DemandCompositionDependencies, dict[str, object]],
+) -> None:
+    dependencies, _ = composition_dependencies
+    for dialog_id in range(1, 6):
+        dependencies.conn.execute("INSERT INTO synced_dialogs(dialog_id,status) VALUES (?,'synced')", (dialog_id,))
+        dependencies.conn.execute(
+            "INSERT INTO full_history_enrollment(dialog_id,enabled,updated_at) VALUES (?,1,0)", (dialog_id,)
+        )
+    dependencies.conn.execute("INSERT INTO daemon_state(key,value) VALUES ('delta_peer_cursor','3')")
+    dependencies.conn.execute("INSERT INTO daemon_state(key,value) VALUES ('delta_completion_generation:4','2')")
+    dependencies.conn.commit()
+    adapter = cast(DeltaGapFillDemandAdapter, build_durable_adapter_map(dependencies)[DemandKind.DELTA_GAP_FILL])
+    statements: list[str] = []
+    dependencies.conn.set_trace_callback(statements.append)
+    try:
+        selected = adapter.snapshot_status(dependencies.conn, 1000, frozenset())
+    finally:
+        dependencies.conn.set_trace_callback(None)
+    assert len(statements) == 1
+    assert selected is not None and selected.selected is not None
+    assert selected.selected.key.target == "dialog:4"
+    assert selected.selected.revision == "0:0:2"
+    next_selected = adapter.snapshot_status(dependencies.conn, 1000, frozenset({selected.selected}))
+    assert next_selected is not None and next_selected.selected is not None
+    assert next_selected.selected.key.target == "dialog:5"
