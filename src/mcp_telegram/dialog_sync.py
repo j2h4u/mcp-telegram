@@ -358,10 +358,16 @@ class DialogLightReconciliationDemandAdapter:
 
     def status(self, now: float, *, excluded: frozenset[WorkRevision] = frozenset()) -> DemandStatus | None:
         """Report dirty visible dialogs without mutating their flags."""
+        return self.snapshot_status(self._worker._conn, now, excluded)
+
+    def snapshot_status(
+        self, conn: sqlite3.Connection, now: float, excluded: frozenset[WorkRevision]
+    ) -> DemandStatus | None:
+        """Select dirty work from the supplied read-only snapshot connection."""
         del now
         rows = cast(
             list[tuple[int, int, int]],
-            self._worker._conn.execute(
+            conn.execute(
                 "SELECT dialog_id,revision,identity_revision FROM dialogs WHERE needs_refresh=1 AND NOT EXISTS (SELECT 1 FROM synced_dialogs sd WHERE sd.dialog_id=dialogs.dialog_id AND sd.status='access_lost') ORDER BY dialog_id"
             ).fetchall(),
         )
@@ -373,10 +379,10 @@ class DialogLightReconciliationDemandAdapter:
                 return DemandStatus(release_at=0.0, selected=selected)
         return None
 
-    def _selected_for(self, dialog_id: int) -> WorkRevision | None:
+    def _selected_for(self, conn: sqlite3.Connection, dialog_id: int) -> WorkRevision | None:
         row = cast(
             tuple[int, int, int] | None,
-            self._worker._conn.execute(
+            conn.execute(
                 "SELECT revision,identity_revision,needs_refresh FROM dialogs WHERE dialog_id=? AND NOT EXISTS (SELECT 1 FROM synced_dialogs sd WHERE sd.dialog_id=dialogs.dialog_id AND sd.status='access_lost')",
                 (dialog_id,),
             ).fetchone(),
@@ -393,7 +399,7 @@ class DialogLightReconciliationDemandAdapter:
         if selected is None:
             raise ValueError("dialog-light demand requires a selected revision")
         dialog_id = int(selected.key.target)
-        current = self._selected_for(dialog_id)
+        current = await self._worker._writer.run(lambda conn: self._selected_for(conn, dialog_id))
         if current != selected:
             return SliceOutcome(selected, SliceOutcomeKind.STALE)
         if budget.exhausted and not budget.can_prepare_retry:

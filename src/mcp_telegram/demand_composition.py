@@ -409,6 +409,11 @@ def build_durable_coordinator(
         DemandKind.DELTA_GAP_FILL: snapshot_reader(
             cast(DeltaGapFillDemandAdapter, adapters[DemandKind.DELTA_GAP_FILL]).snapshot_status
         ),
+        DemandKind.DIALOG_LIGHT_RECONCILIATION: snapshot_reader(
+            cast(
+                DialogLightReconciliationDemandAdapter, adapters[DemandKind.DIALOG_LIGHT_RECONCILIATION]
+            ).snapshot_status
+        ),
         DemandKind.DELTA_ACCESS_PROBE: snapshot_reader(
             cast(DeltaAccessProbeDemandAdapter, adapters[DemandKind.DELTA_ACCESS_PROBE]).snapshot_status
         ),
