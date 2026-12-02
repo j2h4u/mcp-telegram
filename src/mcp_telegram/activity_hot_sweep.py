@@ -264,6 +264,7 @@ class HotActivityDemandAdapter(DurableDemandAdapter):
     writer: SQLiteWriter = field(kw_only=True)
     account_id: int = field(kw_only=True)
     membership_observer: Callable[[MembershipSignalCounts], None] | None = field(default=None, kw_only=True)
+    _prefer_enrollment: bool = field(default=False, init=False)
     demand_kind = DemandKind.HOT_ACTIVITY_PAGE
 
     def status(self, now: float, *, excluded: frozenset[WorkRevision] = frozenset()) -> DemandStatus | None:
@@ -279,7 +280,16 @@ class HotActivityDemandAdapter(DurableDemandAdapter):
         )
         if not candidates:
             return None
-        release_at, _, _, selected = min(candidates)
+        release_at, _, _, selected = min(
+            candidates,
+            key=lambda item: (
+                item[0] > now,
+                item[0] if item[0] > now else 0,
+                item[1] != (0 if self._prefer_enrollment else 1),
+                item[0],
+                item[2],
+            ),
+        )
         return DemandStatus(release_at=release_at, selected=selected)
 
     def _enrollment_candidate(self, now: float, excluded: frozenset[WorkRevision]) -> tuple[float, WorkRevision] | None:
@@ -376,6 +386,7 @@ class HotActivityDemandAdapter(DurableDemandAdapter):
         if validation is not None:
             return validation
         del page_state
+        self._prefer_enrollment = selected.key.target != "enrollment"
         return await self._run_hot_slice(selected, budget)
 
     async def _validate_hot_selection(

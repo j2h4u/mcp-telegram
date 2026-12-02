@@ -16,6 +16,7 @@ from mcp_telegram.activity_hot_sweep import HotActivityDemandAdapter
 from mcp_telegram.activity_peer_sweep import (
     SkipReason,
     SweepResult,
+    WorkingSetEnrollmentSliceResult,
     _load_dialog_state,
     _save_dialog_state,
     enroll_activity_dialog,
@@ -228,12 +229,14 @@ async def test_hot_adapter_runs_exact_excluded_page_when_enrollment_is_held(
             _FakeClient(), conn, asyncio.Event(), _POLICY, _TEST_TIMEOUT_S, writer=inline_writer(conn), account_id=123
         )
 
-        enrollment = adapter.status(float(time.time()))
-        assert enrollment is not None and enrollment.selected is not None
-        assert enrollment.selected.key.target == "enrollment"
-        first_page = adapter.status(float(time.time()), excluded=frozenset({enrollment.selected}))
+        first_page = adapter.status(float(time.time()))
         assert first_page is not None and first_page.selected is not None
         assert first_page.selected.key.target == f"peer:{first_id}"
+        second_page = adapter.status(float(time.time()), excluded=frozenset({first_page.selected}))
+        assert second_page is not None and second_page.selected is not None
+        enrollment = adapter.status(float(time.time()), excluded=frozenset({first_page.selected, second_page.selected}))
+        assert enrollment is not None and enrollment.selected is not None
+        assert enrollment.selected.key.target == "enrollment"
         second_page = adapter.status(float(time.time()), excluded=frozenset({enrollment.selected, first_page.selected}))
         assert second_page is not None and second_page.selected is not None
         assert second_page.selected.key.target == f"peer:{second_id}"
@@ -241,6 +244,43 @@ async def test_hot_adapter_runs_exact_excluded_page_when_enrollment_is_held(
         await adapter.run_slice(RpcAttemptBudget(limit=1, selected=second_page.selected))
 
         assert call_log == {second_id: [(0, 20)]}
+
+
+@pytest.mark.asyncio
+async def test_enrollment_and_ready_pages_both_progress_after_restart(monkeypatch: pytest.MonkeyPatch) -> None:
+    with _make_db() as conn:
+        first_id, second_id = 100140, 100141
+        _enroll(conn, first_id, hot_cursor=10)
+        _enroll(conn, second_id, hot_cursor=20)
+        conn.execute(
+            "INSERT OR REPLACE INTO activity_sync_state(key,value) VALUES('activity_working_set_phase','supergroups')"
+        )
+        conn.execute("INSERT OR REPLACE INTO activity_sync_state(key,value) VALUES('activity_working_set_cursor','')")
+        conn.commit()
+        calls = _patch_sweep(monkeypatch, {first_id: [_make_sweep_result([])], second_id: [_make_sweep_result([])]})
+        enrollments = 0
+
+        async def enroll(*args: object, **kwargs: object) -> WorkingSetEnrollmentSliceResult:
+            nonlocal enrollments
+            enrollments += 1
+            return WorkingSetEnrollmentSliceResult(consumed=True)
+
+        monkeypatch.setattr("mcp_telegram.activity_hot_sweep.run_working_set_enrollment_slice", enroll)
+        adapter = HotActivityDemandAdapter(
+            _FakeClient(), conn, asyncio.Event(), _POLICY, _TEST_TIMEOUT_S, writer=inline_writer(conn), account_id=123
+        )
+        await adapter.run_slice(_selected_budget(adapter))
+        assert list(calls) == [first_id]
+        assert _selected_budget(adapter).selected.key.target == "enrollment"
+        await adapter.run_slice(_selected_budget(adapter))
+        assert enrollments == 1
+        assert _selected_budget(adapter).selected.key.target == f"peer:{second_id}"
+        restarted = HotActivityDemandAdapter(
+            _FakeClient(), conn, asyncio.Event(), _POLICY, _TEST_TIMEOUT_S, writer=inline_writer(conn), account_id=123
+        )
+        await restarted.run_slice(_selected_budget(restarted))
+        assert list(calls) == [first_id, second_id]
+        assert _selected_budget(restarted).selected.key.target == "enrollment"
 
 
 @pytest.mark.asyncio
