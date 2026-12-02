@@ -319,19 +319,6 @@ def _dm_gap_scan_page_ids(
     return tuple(int(cast(int, message_id)) for (message_id,) in rows)
 
 
-def _dm_gap_scan_release_at(conn: sqlite3.Connection, now: float) -> float | None:
-    try:
-        state = _load_dm_gap_scan_state(conn)
-    except InvalidDmDeletionCheckpointError:
-        logger.warning("dm_deletion_reconciliation_checkpoint_invalid")
-        return None
-    if dm_deletion_reconciliation_is_blocked(state):
-        return None
-    if state is None or state.status == "running":
-        return 0.0
-    return float(state.next_run_at) if state.next_run_at > now else 0.0
-
-
 def _dm_scan_transition(
     state: _DmGapScanState,
     *,
@@ -1152,10 +1139,18 @@ class DmDeletionReconciliationDemandAdapter:
     def snapshot_status(
         self, conn: sqlite3.Connection, now: float, excluded: frozenset[WorkRevision]
     ) -> DemandStatus | None:
-        release_at = _dm_gap_scan_release_at(conn, now)
-        if release_at is None:
+        try:
+            state = _load_dm_gap_scan_state(conn)
+        except InvalidDmDeletionCheckpointError:
+            logger.warning("dm_deletion_reconciliation_checkpoint_invalid")
             return None
-        state = _load_dm_gap_scan_state(conn)
+        if dm_deletion_reconciliation_is_blocked(state):
+            return None
+        release_at = (
+            float(state.next_run_at)
+            if state is not None and state.status != "running" and state.next_run_at > now
+            else 0.0
+        )
         revision = _dm_gap_scan_revision(state)
         selected = WorkRevision(WorkKey(self.demand_kind, self._account_id, "dm-gap-scan"), revision)
         return None if selected in excluded else DemandStatus(release_at=release_at, selected=selected)
