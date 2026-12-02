@@ -1234,7 +1234,7 @@ def _read_position_db() -> sqlite3.Connection:
         CREATE TABLE synced_dialogs (
             dialog_id INTEGER PRIMARY KEY, status TEXT NOT NULL,
             read_inbox_max_id INTEGER, read_outbox_max_id INTEGER,
-            read_position_next_attempt_at INTEGER
+            read_position_next_attempt_at INTEGER, read_position_attempt_count INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE full_history_enrollment (dialog_id INTEGER PRIMARY KEY, enabled INTEGER NOT NULL);
         CREATE TABLE dialogs (dialog_id INTEGER PRIMARY KEY, unread_count INTEGER);
@@ -1252,7 +1252,7 @@ async def test_read_receipt_adapter_reports_only_read_position_queue() -> None:
     conn = _read_position_db()
     conn.executescript(
         """
-        INSERT INTO synced_dialogs VALUES (10, 'synced', 5, 6, 300);
+        INSERT INTO synced_dialogs VALUES (10, 'synced', 5, 6, 300, 0);
         INSERT INTO full_history_enrollment VALUES (10, 1);
         INSERT INTO dialogs VALUES (10, 2);
         """
@@ -1266,7 +1266,7 @@ async def test_read_receipt_adapter_reports_only_read_position_queue() -> None:
         scope.attempt_budget.debit()
         return SliceOutcome(selected, SliceOutcomeKind.NO_PROGRESS)
 
-    adapter = ReadReceiptDemandAdapter(conn, run_batch, account_id=42)
+    adapter = ReadReceiptDemandAdapter(conn, run_batch, account_id=42, writer=inline_writer(conn))
     before = conn.total_changes
 
     status = adapter.status(200.0)

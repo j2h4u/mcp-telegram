@@ -19,6 +19,7 @@ from mcp_telegram.message_fact_refresh import ReadReceiptDemandAdapter
 from mcp_telegram.sqlite_writer import SQLiteWriter
 from mcp_telegram.sync_db import ensure_sync_schema
 from tests.history_enrollment_helpers import seed_full_history_enrollment
+from tests.sqlite_writer_helpers import inline_writer
 from tests.test_dialog_directory import _dialog, _FakeClient, _pinned_response, _response
 
 
@@ -122,7 +123,7 @@ async def test_read_position_response_persists_only_current_scope(
                     types.updates.State(0, 0, datetime.now(UTC), 0, 0),  # pyright: ignore[reportArgumentType]
                 )
 
-        adapter = ReadReceiptDemandAdapter(conn, lambda _: None, account_id=100)  # type: ignore[arg-type]
+        adapter = ReadReceiptDemandAdapter(conn, lambda _: None, account_id=100, writer=inline_writer(conn))  # type: ignore[arg-type]
         status = adapter.status(time.time())
         assert status is not None and status.selected is not None
         invoke = _reconcile_read_position_batch(

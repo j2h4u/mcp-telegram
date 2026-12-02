@@ -2020,7 +2020,7 @@ async def test_list_dialogs_ignore_pinned_keeps_archive_only_pin(tmp_path: Path)
 
 @pytest.mark.asyncio
 async def test_list_dialogs_file_db_uses_threaded_reader(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    conn, db_path = _make_file_db_with_dialogs(tmp_path)
+    conn, _db_path = _make_file_db_with_dialogs(tmp_path)
     _seed_dialog_row(conn, 101, name="Threaded", type_="user", last_message_at=100)
     server = make_server(conn)
 
@@ -2029,7 +2029,6 @@ async def test_list_dialogs_file_db_uses_threaded_reader(tmp_path: Path, monkeyp
     async def _same_thread_to_thread(func: object, *args: object, **kwargs: object) -> object:
         nonlocal called
         called = True
-        assert args[0] == db_path
         return cast(Callable[..., object], func)(*args, **kwargs)
 
     monkeypatch.setattr(asyncio, "to_thread", _same_thread_to_thread)

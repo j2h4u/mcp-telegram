@@ -537,8 +537,10 @@ class ReadReceiptDemandAdapter(DurableDemandAdapter):
         run_batch: Callable[[WorkRevision], Awaitable[SliceOutcome]],
         *,
         account_id: int,
+        writer: SQLiteWriter,
     ) -> None:
         self._conn = conn
+        self._writer = writer
         self._run_batch = run_batch
         if type(account_id) is not int or account_id <= 0:
             raise ValueError("account_id must be a positive integer")
@@ -552,6 +554,16 @@ class ReadReceiptDemandAdapter(DurableDemandAdapter):
         target: str | None = None,
     ) -> DemandStatus | None:
         """Return the earliest due read-position batch without changing state."""
+        return self._status(self._conn, now, excluded, target)
+
+    def snapshot_status(
+        self, conn: sqlite3.Connection, now: float, excluded: frozenset[WorkRevision]
+    ) -> DemandStatus | None:
+        return self._status(conn, now, excluded, None)
+
+    def _status(
+        self, conn: sqlite3.Connection, now: float, excluded: frozenset[WorkRevision], target: str | None
+    ) -> DemandStatus | None:
         excluded_count = sum(
             revision.key.demand_kind is self.demand_kind and revision.key.account_id == self._account_id
             for revision in excluded
@@ -559,7 +571,7 @@ class ReadReceiptDemandAdapter(DurableDemandAdapter):
         target_id = _read_receipt_target_id(target)
         if target is not None and target_id is None:
             return None
-        rows = _read_receipt_status_rows(self._conn, target_id, excluded_count + 1)
+        rows = _read_receipt_status_rows(conn, target_id, excluded_count + 1)
         for row in rows:
             dialog_id = int(cast(int | str, row[0]))
             selected = WorkRevision(
@@ -580,7 +592,7 @@ class ReadReceiptDemandAdapter(DurableDemandAdapter):
         if selected is None:
             raise ValueError("read receipt demand requires a selected revision")
         now = time.time()
-        status = self.status(now, target=selected.key.target)
+        status = await self._writer.run(lambda conn: self._status(conn, now, frozenset(), selected.key.target))
         if status is None or status.selected != selected:
             return SliceOutcome(selected, SliceOutcomeKind.STALE)
         if not status.is_ready(now) or (budget.exhausted and not budget.can_prepare_retry):
@@ -622,7 +634,8 @@ def _read_receipt_status_rows(conn: sqlite3.Connection, target_id: int | None, l
             "OR EXISTS (SELECT 1 FROM messages m WHERE m.dialog_id=sd.dialog_id "
             "AND m.is_deleted=0 AND m.is_service=0 AND m.out=0 "
             "AND m.message_id>COALESCE(sd.read_inbox_max_id,-1))) "
-            f"{where_target}ORDER BY COALESCE(sd.read_position_next_attempt_at,0), sd.dialog_id LIMIT ?",
+            f"{where_target}ORDER BY COALESCE(sd.read_position_next_attempt_at,0), "
+            "COALESCE(sd.read_position_attempt_count,0), sd.dialog_id LIMIT ?",
             params,
         ).fetchall(),
     )

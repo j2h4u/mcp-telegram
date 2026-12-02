@@ -352,6 +352,7 @@ def build_durable_adapter_map(
             dependencies.conn,
             dependencies.read_receipt_batch,
             account_id=dependencies.account_id,
+            writer=dependencies.writer,
         ),
         DemandKind.SCHEDULED_REPAIR: ScheduledRepairDemandAdapter(
             dependencies.scheduled_reconciler, account_id=dependencies.account_id
@@ -402,6 +403,9 @@ def build_durable_coordinator(
         return read
 
     status_readers = {
+        DemandKind.READ_RECEIPT_BATCH: snapshot_reader(
+            cast(ReadReceiptDemandAdapter, adapters[DemandKind.READ_RECEIPT_BATCH]).snapshot_status
+        ),
         DemandKind.FULL_SYNC_PAGE: snapshot_reader(
             cast(FullSyncDemandAdapter, adapters[DemandKind.FULL_SYNC_PAGE]).snapshot_status
         ),

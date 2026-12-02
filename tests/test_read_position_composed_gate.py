@@ -11,7 +11,7 @@ from typing import cast
 import pytest
 from telethon.tl import functions, types
 
-from mcp_telegram.daemon import _DaemonClient, _initialize_read_positions, _select_read_position_dialog_ids
+from mcp_telegram.daemon import _DaemonClient, _initialize_read_positions, _read_position_selected_is_due
 from mcp_telegram.message_fact_refresh import ReadReceiptDemandAdapter
 from mcp_telegram.sqlite_writer import SQLiteWriter
 from mcp_telegram.state import telegram_session_lease
@@ -35,9 +35,20 @@ def test_due_dialog_selection_projects_values_with_daemon_row_factory(
         _insert_synced_dialog(conn, 1, status="synced", enrollment_enabled=True)
         _insert_synced_dialog(conn, 2, status="synced", enrollment_enabled=True)
         make_server(conn, feedback_conn=feedback)
-        assert _select_read_position_dialog_ids(conn, limit, now=int(time.time())) == expected
+        assert [i for i in (1, 2) if _read_position_selected_is_due(conn, i, limit, now=int(time.time()))] == expected
         with pytest.raises(ValueError, match="non-negative"):
-            _select_read_position_dialog_ids(conn, -1, now=int(time.time()))
+            _read_position_selected_is_due(conn, 1, -1, now=int(time.time()))
+
+
+def test_due_cutoff_uses_attempt_count_before_dialog_id(tmp_path: Path) -> None:
+    path = tmp_path / "rank.db"
+    ensure_sync_schema(path)
+    with closing(_open_sync_db(path)) as conn:
+        _insert_synced_dialog(conn, 1, status="synced", enrollment_enabled=True)
+        _insert_synced_dialog(conn, 2, status="synced", enrollment_enabled=True)
+        conn.execute("UPDATE synced_dialogs SET read_position_attempt_count=1 WHERE dialog_id=1")
+        assert not _read_position_selected_is_due(conn, 1, 1, now=100)
+        assert _read_position_selected_is_due(conn, 2, 1, now=100)
 
 
 async def test_composed_read_position_dispatches_and_persists(wire: _WireHarness, tmp_path: Path) -> None:
@@ -45,7 +56,10 @@ async def test_composed_read_position_dispatches_and_persists(wire: _WireHarness
     path = tmp_path / "sync.db"
     with closing(_open_sync_db(path)) as seed:
         seed.execute("UPDATE dialog_directory_state SET account_id=42 WHERE singleton=1")
+        _insert_synced_dialog(seed, 54, status="synced", enrollment_enabled=True)
         _insert_synced_dialog(seed, 55, status="synced", enrollment_enabled=True)
+        seed.execute("UPDATE synced_dialogs SET read_position_attempt_count=1 WHERE dialog_id=54")
+        seed.commit()
     conn = open_sync_db_reader(path)
     feedback = sqlite3.connect(":memory:")
     writer = await SQLiteWriter.open(path)
@@ -60,12 +74,13 @@ async def test_composed_read_position_dispatches_and_persists(wire: _WireHarness
 
             async def run(selected: WorkRevision) -> SliceOutcome:
                 return await _initialize_read_positions(
-                    cast(_DaemonClient, gate), conn, asyncio.Event(), writer=writer, max_dialogs=100, selected=selected
+                    cast(_DaemonClient, gate), conn, asyncio.Event(), writer=writer, max_dialogs=1, selected=selected
                 )
 
-            adapter = ReadReceiptDemandAdapter(conn, run, account_id=42)
+            adapter = ReadReceiptDemandAdapter(conn, run, account_id=42, writer=writer)
             status = adapter.status(time.time())
             assert status is not None and status.selected is not None
+            assert status.selected.key.target == "dialog:55"
             task = asyncio.create_task(adapter.run_slice(RpcAttemptBudget(limit=1, selected=status.selected)))
             dialog = _dialog(55, 7)
             dialog.read_inbox_max_id = 7
