@@ -151,7 +151,7 @@ def read_dialog_identity_coverage_aggregate(
             "WHERE NOT EXISTS (SELECT 1 FROM dialog_listing_observations l "
             "JOIN dialog_directory_state s ON s.singleton=1 AND s.account_id=l.account_id "
             "WHERE l.dialog_id=d.dialog_id AND l.state='not_returned')) "
-            "SELECT SUM(CASE WHEN identity_complete=1 OR deleted_at IS NULL THEN 1 ELSE 0 END), "
+            "SELECT COUNT(CASE WHEN identity_complete=1 OR deleted_at IS NULL THEN 1 END), "
             "SUM(CASE WHEN COALESCE(identity_complete, 0) <> 1 "
             "AND deleted_at IS NULL THEN 1 ELSE 0 END), "
             "MIN(CASE WHEN identity_complete=1 THEN identity_observed_at END), "

@@ -6208,14 +6208,7 @@ def _apply_migration_88(conn: sqlite3.Connection, current: int) -> int:
     return _apply_migration(conn, current, _PROFILE_COLLECTION_MIGRATION, statements)
 
 
-def _apply_migration_87(conn: sqlite3.Connection, current: int) -> int:
-    """Retain legacy facts while requiring explicit v2 field coverage per account."""
-    return _apply_migration(
-        conn,
-        current,
-        _SEMANTIC_PROFILE_MIGRATION,
-        [
-            """CREATE TABLE entity_profile_semantic_snapshots (
+_SEMANTIC_PROFILE_SNAPSHOT_DDL = """CREATE TABLE entity_profile_semantic_snapshots (
                 owner_account_id INTEGER NOT NULL CHECK(typeof(owner_account_id)='integer' AND owner_account_id>0),
                 entity_id INTEGER NOT NULL REFERENCES entities(id) ON DELETE CASCADE CHECK(entity_id>0),
                 normalization_version TEXT NOT NULL,
@@ -6228,7 +6221,17 @@ def _apply_migration_87(conn: sqlite3.Connection, current: int) -> int:
                 observation_completed_at INTEGER,
                 source TEXT NOT NULL CHECK(source IN ('rpc','update','min','legacy')),
                 PRIMARY KEY(owner_account_id,entity_id)
-            ) WITHOUT ROWID""",
+            ) WITHOUT ROWID"""
+
+
+def _apply_migration_87(conn: sqlite3.Connection, current: int) -> int:
+    """Retain legacy facts while requiring explicit v2 field coverage per account."""
+    return _apply_migration(
+        conn,
+        current,
+        _SEMANTIC_PROFILE_MIGRATION,
+        [
+            _SEMANTIC_PROFILE_SNAPSHOT_DDL,
             """INSERT INTO entity_profile_semantic_snapshots (
                 owner_account_id,entity_id,normalization_version,coverage_json,source
             ) SELECT profile_owner_account_id,entity_id,'entity-profile-full-user-v2',
