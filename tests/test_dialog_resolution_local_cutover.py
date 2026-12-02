@@ -86,3 +86,119 @@ async def test_complete_canonical_absence_defeats_stale_entity_name() -> None:
     assert isinstance(result, dict)
     assert result["error"] == "dialog_directory_incomplete"
     client.get_entity.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_selector_reader_survives_cancellation_and_rechecks_account(tmp_path, monkeypatch) -> None:
+    import asyncio
+    import sqlite3
+    import threading
+
+    from mcp_telegram.sync_db import ensure_sync_schema
+
+    path = tmp_path / "sync.db"
+    ensure_sync_schema(path)
+    conn = sqlite3.connect(path)
+    server = make_server(conn)
+    server.self_id = 10
+    started, release = threading.Event(), threading.Event()
+    original = server._read_dialog_selector
+
+    def blocked(*args):
+        if not started.is_set():
+            started.set()
+            assert release.wait(10)
+        return original(*args)
+
+    monkeypatch.setattr(server, "_read_dialog_selector", blocked)
+    selector = required_dialog_selector(exact_id=1)
+    first = asyncio.create_task(server._resolve_dialog_id(selector))
+    try:
+        assert await asyncio.to_thread(started.wait, 5)
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        assert server._selector_read_tasks
+        result = await asyncio.wait_for(server._resolve_dialog_id(selector), 5)
+        assert result == 1
+        release.set()
+        await server.shutdown()
+    finally:
+        release.set()
+        conn.close()
+
+
+@pytest.mark.asyncio
+async def test_selector_uses_one_snapshot_for_coverage_and_name(tmp_path, monkeypatch) -> None:
+    import sqlite3
+
+    import mcp_telegram.daemon_api as daemon_api
+    from mcp_telegram.sync_db import ensure_sync_schema
+
+    path = tmp_path / "sync.db"
+    ensure_sync_schema(path)
+    conn = sqlite3.connect(path)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute(
+        "INSERT INTO dialogs(dialog_id,name,type,identity_complete,identity_observed_at) VALUES (7,'Before','user',1,100)"
+    )
+    conn.commit()
+    server = make_server(conn)
+    original = daemon_api.read_dialog_directory_coverage
+    changed = False
+
+    def change_after_coverage(reader):
+        nonlocal changed
+        coverage = original(reader)
+        if not changed:
+            changed = True
+            from contextlib import closing
+
+            with closing(sqlite3.connect(path)) as writer:
+                writer.execute("UPDATE dialogs SET name='After' WHERE dialog_id=7")
+                writer.commit()
+        return coverage
+
+    monkeypatch.setattr(daemon_api, "read_dialog_directory_coverage", change_after_coverage)
+    try:
+        result = await server._resolve_dialog_id(required_dialog_selector(dialog="Before"))
+        assert result == 7
+        assert conn.execute("SELECT name FROM dialogs WHERE dialog_id=7").fetchone()[0] == "After"
+        await server.shutdown()
+    finally:
+        conn.close()
+
+
+@pytest.mark.asyncio
+async def test_selector_rejects_account_change_while_reader_waits(tmp_path, monkeypatch) -> None:
+    import asyncio
+    import sqlite3
+    import threading
+
+    from mcp_telegram.sync_db import ensure_sync_schema
+
+    path = tmp_path / "sync.db"
+    ensure_sync_schema(path)
+    conn = sqlite3.connect(path)
+    server = make_server(conn)
+    server.self_id = 10
+    started, release = threading.Event(), threading.Event()
+    original = server._read_dialog_selector
+
+    def blocked(*args):
+        started.set()
+        assert release.wait(10)
+        return original(*args)
+
+    monkeypatch.setattr(server, "_read_dialog_selector", blocked)
+    request = asyncio.create_task(server._resolve_dialog_id(required_dialog_selector(exact_id=1)))
+    try:
+        assert await asyncio.to_thread(started.wait, 5)
+        server.self_id = 11
+        release.set()
+        result = await request
+        assert isinstance(result, dict) and result["error"] == "account_unverified"
+        await server.shutdown()
+    finally:
+        release.set()
+        conn.close()
