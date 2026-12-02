@@ -13,6 +13,7 @@ import asyncio
 import json
 import logging
 import sqlite3
+import threading
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -40,6 +41,7 @@ from mcp_telegram.event_handlers import (
 )
 from mcp_telegram.history_enrollment import disable_history
 from mcp_telegram.image_authorization import ScopeCell
+from mcp_telegram.sqlite_writer import SQLiteWriter
 from mcp_telegram.sync_db import _open_sync_db, ensure_sync_schema
 from mcp_telegram.telegram_demand import (
     AcquisitionKind,
@@ -1557,7 +1559,8 @@ def test_unregister_removes_handlers(
     assert removed == expected
 
 
-def test_refresh_synced_dialogs(
+@pytest.mark.asyncio
+async def test_refresh_synced_dialogs(
     mock_client: MagicMock,
     sync_db: _SQLiteConnection,
     shutdown_event: asyncio.Event,
@@ -1576,8 +1579,100 @@ def test_refresh_synced_dialogs(
     assert 3001 not in manager._synced_dialog_ids
 
     # After refresh, now present
-    manager.refresh_synced_dialogs()
+    await manager.refresh_synced_dialogs()
     assert 3001 in manager._synced_dialog_ids
+
+
+@pytest.mark.asyncio
+async def test_delayed_refresh_keeps_loop_responsive_and_preserves_new_membership(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mock_client: MagicMock, shutdown_event: asyncio.Event
+) -> None:
+    path = tmp_path / "sync.db"
+    ensure_sync_schema(path)
+    conn = _open_sync_db(path)
+    insert_synced_dialog(conn, 3001)
+    writer = await SQLiteWriter.open(path)
+    manager = make_manager(mock_client, conn, shutdown_event)
+    manager._writer = writer
+    manager.register()
+    entered, release = threading.Event(), threading.Event()
+    original = manager._read_synced_dialogs
+    calls = 0
+
+    def delayed(reader: sqlite3.Connection) -> set[int]:
+        nonlocal calls
+        calls += 1
+        result = original(reader)
+        if calls == 1:
+            entered.set()
+            assert release.wait(5)
+        return result
+
+    monkeypatch.setattr(manager, "_read_synced_dialogs", delayed)
+    refresh = asyncio.create_task(manager.refresh_synced_dialogs())
+    second: asyncio.Task[None] | None = None
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        assert not refresh.done()
+        second = asyncio.create_task(manager.refresh_synced_dialogs())
+        await asyncio.sleep(0)
+        assert calls == 1
+        insert_synced_dialog(conn, 3002)
+        manager._synced_dialog_ids = manager._synced_dialog_ids | {3002}
+        release.set()
+        await asyncio.wait_for(refresh, 5)
+        await asyncio.wait_for(second, 5)
+        assert manager._synced_dialog_ids == {3001, 3002}
+        assert calls == 3
+    finally:
+        release.set()
+        await asyncio.gather(refresh, return_exceptions=True)
+        if second is not None:
+            await asyncio.gather(second, return_exceptions=True)
+        await writer.aclose()
+        conn.close()
+
+
+@pytest.mark.asyncio
+async def test_refresh_retries_after_membership_changes_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mock_client: MagicMock, shutdown_event: asyncio.Event
+) -> None:
+    path = tmp_path / "sync.db"
+    ensure_sync_schema(path)
+    conn = _open_sync_db(path)
+    insert_synced_dialog(conn, 3001)
+    writer = await SQLiteWriter.open(path)
+    manager = make_manager(mock_client, conn, shutdown_event)
+    manager._writer = writer
+    manager.register()
+    entered, release = threading.Event(), threading.Event()
+    original = manager._read_synced_dialogs
+    calls = 0
+
+    def delayed(reader: sqlite3.Connection) -> set[int]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            entered.set()
+            assert release.wait(5)
+            return {3001, 3002}
+        return original(reader)
+
+    monkeypatch.setattr(manager, "_read_synced_dialogs", delayed)
+    refresh = asyncio.create_task(manager.refresh_synced_dialogs())
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        manager._synced_dialog_ids = manager._synced_dialog_ids | {3002}
+        manager._synced_dialog_ids = manager._synced_dialog_ids - {3002}
+        release.set()
+        await asyncio.wait_for(refresh, 5)
+        assert manager._synced_dialog_ids == {3001}
+        assert calls == 2
+    finally:
+        release.set()
+        await asyncio.gather(refresh, return_exceptions=True)
+        await writer.aclose()
+        conn.close()
 
 
 # ---------------------------------------------------------------------------

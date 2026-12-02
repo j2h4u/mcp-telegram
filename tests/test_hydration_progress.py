@@ -126,7 +126,7 @@ async def test_lifetime_records_snapshots_every_five_minutes(tmp_path: Path, mon
             stop.set()
 
     monkeypatch.setattr(daemon, "time", SimpleNamespace(monotonic=lambda: clock[0], time=lambda: clock[0]))
-    monkeypatch.setattr(daemon, "_log_heartbeat", lambda *_args: None)
+    monkeypatch.setattr(daemon, "_log_heartbeat", AsyncMock())
     monkeypatch.setattr(daemon, "_reconcile_initial_profile_history", AsyncMock())
     monkeypatch.setattr(daemon.asyncio, "sleep", tick)
     sink = SimpleNamespace(record=lambda **kwargs: captured.append(kwargs))
