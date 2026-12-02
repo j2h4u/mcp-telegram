@@ -287,6 +287,71 @@ async def test_inbox_persists_worker_boundaries_and_final_projection(
     assert len(json.dumps(payload, separators=(",", ":")).encode()) <= MAX_PAYLOAD_BYTES
 
 
+async def test_list_dialogs_records_reader_and_projection_phases(tmp_path: Path) -> None:
+    from mcp_telegram.request_timing import timing_context
+    from mcp_telegram.sync_db import ensure_sync_schema
+
+    path = tmp_path / "sync.db"
+    ensure_sync_schema(path)
+    writer = sqlite3.connect(path)
+    writer.execute("INSERT INTO dialogs(dialog_id,type) VALUES (101,'user')")
+    writer.commit()
+    service = make_server(writer)._get_reading_service()
+    with timing_context("a" * 32) as timing:
+        assert timing is not None
+        result = await service.list_dialogs({})
+        assert result["ok"] is True
+        phases = cast(dict[str, dict[str, float]], timing.payload()["nested_phases"])["local_projection"]
+        assert set(phases) == {"executor_queue_ms", "reader_open_ms", "dialog_selection_ms", "message_projection_ms"}
+        assert all(value >= 0 for value in phases.values())
+        assert sum(phases.values()) <= cast(float, timing.payload()["local_projection_ms"])
+    writer.close()
+
+
+async def test_cancelled_list_dialogs_exposes_started_projection_phase(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mcp_telegram.request_timing import timing_context
+    from mcp_telegram.sync_db import ensure_sync_schema
+
+    path = tmp_path / "sync.db"
+    ensure_sync_schema(path)
+    writer = sqlite3.connect(path)
+    service = make_server(writer)._get_reading_service()
+    entered, release, finished = threading.Event(), threading.Event(), threading.Event()
+    original = reading_service.read_dialog_directory_coverage
+    original_reader = service._list_dialogs_from_reader
+
+    def reader(path: Path, req: dict) -> dict:
+        try:
+            return original_reader(path, req)
+        finally:
+            finished.set()
+
+    def blocked(conn: sqlite3.Connection) -> object:
+        entered.set()
+        assert release.wait(5)
+        return original(conn)
+
+    monkeypatch.setattr(reading_service, "read_dialog_directory_coverage", blocked)
+    monkeypatch.setattr(service, "_list_dialogs_from_reader", reader)
+    try:
+        with timing_context("b" * 32) as timing:
+            assert timing is not None
+            task = asyncio.create_task(service.list_dialogs({}))
+            assert await asyncio.to_thread(entered.wait, 5)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            phases = cast(dict[str, dict[str, float]], timing.payload()["nested_phases"])["local_projection"]
+            assert set(phases) == {"executor_queue_ms", "reader_open_ms", "dialog_selection_ms"}
+            assert phases["dialog_selection_ms"] == 0
+    finally:
+        release.set()
+        assert await asyncio.to_thread(finished.wait, 5)
+        writer.close()
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("cancel", [False, True])
 async def test_inbox_worker_failure_or_cancellation_persists_partial_timing(

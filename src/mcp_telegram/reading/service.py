@@ -3358,8 +3358,19 @@ class ReadingService:
         db_path = self._deps.sync_db_path
         if db_path is not None:
             started = time.monotonic()
+            timing = current_timing()
+            if timing is not None:
+                # Zero marks a started phase if cancellation precedes its completion.
+                timing.add_nested_phase("local_projection", "executor_queue", 0)
+
+            def read() -> dict:
+                timing = current_timing()
+                if timing is not None:
+                    timing.add_nested_phase("local_projection", "executor_queue", (time.monotonic() - started) * 1000)
+                return self._list_dialogs_from_reader(db_path, req)
+
             try:
-                return await asyncio.to_thread(self._list_dialogs_from_reader, db_path, req)
+                return await asyncio.to_thread(read)
             finally:
                 elapsed_ms = (time.monotonic() - started) * 1000
                 self._logger.debug("list_dialogs_sql_reader completed in %.3fms%s", elapsed_ms, self._deps.rid())
@@ -3454,7 +3465,11 @@ class ReadingService:
                 conn.rollback()
 
     def _list_dialogs_from_reader(self, db_path: Path, req: dict) -> dict:
-        conn = open_sync_db_reader(db_path)
+        timing = current_timing()
+        if timing is not None:
+            timing.add_nested_phase("local_projection", "reader_open", 0)
+        with timing_phase("reader_open", parent="local_projection"):
+            conn = open_sync_db_reader(db_path)
         try:
             conn.row_factory = sqlite3.Row
             return self._list_dialogs_sync(conn, req)
@@ -3946,44 +3961,53 @@ class ReadingService:
             return result
 
     def _list_legacy_dialogs(self, conn: sqlite3.Connection, req: dict) -> dict:
-        directory_coverage = read_dialog_directory_coverage(conn).to_wire()
-        request = self._parse_list_dialogs_request(req)
-        request_error = self._list_dialogs_request_error(request)
-        if request_error is not None:
-            return request_error
-        dialog_filter = self._prepare_list_dialogs_filter(request.filter_raw)
-        scheduled_summary, scheduled_coverage = self._legacy_scheduled_coverage(conn, directory_coverage)
-        own_basis: dict[int, tuple[str, ...]] = self._own_only_basis_by_dialog(conn)
-        sql_rows = self._fetch_list_dialog_rows(conn, request, dialog_filter, req)
-        if not sql_rows:
-            count_total = count_dialog_rows(conn)
-            return self._empty_list_dialogs_response(
-                request.scope,
-                directory_coverage,
-                scheduled_coverage,
-                bootstrap_pending=count_total == 0,
+        timing = current_timing()
+        if timing is not None:
+            timing.add_nested_phase("local_projection", "dialog_selection", 0)
+        with timing_phase("dialog_selection", parent="local_projection"):
+            directory_coverage = read_dialog_directory_coverage(conn).to_wire()
+            request = self._parse_list_dialogs_request(req)
+            request_error = self._list_dialogs_request_error(request)
+            if request_error is not None:
+                return request_error
+            dialog_filter = self._prepare_list_dialogs_filter(request.filter_raw)
+            scheduled_summary, scheduled_coverage = self._legacy_scheduled_coverage(conn, directory_coverage)
+            own_basis: dict[int, tuple[str, ...]] = self._own_only_basis_by_dialog(conn)
+            sql_rows = self._fetch_list_dialog_rows(conn, request, dialog_filter, req)
+            if not sql_rows:
+                count_total = count_dialog_rows(conn)
+                return self._empty_list_dialogs_response(
+                    request.scope,
+                    directory_coverage,
+                    scheduled_coverage,
+                    bootstrap_pending=count_total == 0,
+                )
+            identities = read_dialog_identities(
+                conn, [_object_to_int(_row_value(row, "dialog_id")) for row in sql_rows]
             )
-        identities = read_dialog_identities(conn, [_object_to_int(_row_value(row, "dialog_id")) for row in sql_rows])
-        selected_rows = self._select_list_dialog_rows(
-            sql_rows,
-            request,
-            dialog_filter,
-            scheduled_summary,
-            own_basis,
-            identities,
-            conn,
-            {},
-        )
-        if not selected_rows:
-            return self._empty_list_dialogs_response(
-                request.scope,
-                directory_coverage,
-                scheduled_coverage,
-                bootstrap_pending=False,
+            selected_rows = self._select_list_dialog_rows(
+                sql_rows,
+                request,
+                dialog_filter,
+                scheduled_summary,
+                own_basis,
+                identities,
+                conn,
+                {},
             )
-        return self._project_legacy_dialog_page(
-            conn, req, request, selected_rows, directory_coverage, scheduled_coverage
-        )
+            if not selected_rows:
+                return self._empty_list_dialogs_response(
+                    request.scope,
+                    directory_coverage,
+                    scheduled_coverage,
+                    bootstrap_pending=False,
+                )
+        if timing is not None:
+            timing.add_nested_phase("local_projection", "message_projection", 0)
+        with timing_phase("message_projection", parent="local_projection"):
+            return self._project_legacy_dialog_page(
+                conn, req, request, selected_rows, directory_coverage, scheduled_coverage
+            )
 
     def _legacy_scheduled_coverage(self, conn: sqlite3.Connection, directory_coverage: dict) -> tuple[dict, dict]:
         coverage_result = self._scheduled_account_coverage(conn)
