@@ -21,6 +21,10 @@ class _StaleReactionWriterError(Exception):
     """Abort an owned unit when its final generation CAS fails."""
 
 
+def _cancelled(event: asyncio.Event | None) -> bool:
+    return event is not None and event.is_set()
+
+
 @dataclass(frozen=True, slots=True)
 class ReactionDetailPolicy:
     unavailable_retry_seconds: int = 600
@@ -103,10 +107,10 @@ class ReactionDetailRefresher:
         if self._conn.in_transaction:
             raise RuntimeError("reaction detail refresh requires an idle connection")
         when = int(self._now() if now is None else now)
-        if cancellation_event is not None and cancellation_event.is_set():
+        if _cancelled(cancellation_event):
             return ReactionDetailResult("cancelled")
         state = await self._writer.run(lambda conn: self._read_expected_state(conn, dialog_id, message_id, generation))
-        if cancellation_event is not None and cancellation_event.is_set():
+        if _cancelled(cancellation_event):
             return ReactionDetailResult("cancelled")
         if state is None:
             return ReactionDetailResult("unavailable", failure_kind="visibility_unavailable")
@@ -114,7 +118,7 @@ class ReactionDetailRefresher:
             return ReactionDetailResult("stale_writer")
         self._observe("reaction.detail", "attempt")
         fetched = await self._fetch_page(entity, message_id, offset)
-        if cancellation_event is not None and cancellation_event.is_set():
+        if _cancelled(cancellation_event):
             return ReactionDetailResult("cancelled")
         result = await self._writer.run(
             lambda conn: self._persist_fetch_result(

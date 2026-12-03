@@ -96,13 +96,7 @@ DIALOG_IDENTITY_ROLE_FUNCTIONS: Mapping[str, Mapping[str, frozenset[str]]] = {
     },
     # Named SQL constants use canonical dialog kind only to decide whether a
     # peer is eligible for reaction scheduling.
-    "message_fact_refresh.py": {
-        name: frozenset({"type"})
-        for name in (
-            "_REACTION_CANDIDATES_SQL",
-            "_NEXT_REACTION_RELEASE_SQL",
-        )
-    },
+    "message_fact_refresh.py": {name: frozenset({"type"}) for name in ("_REACTION_CANDIDATES_SQL",)},
     "scheduled_messages.py": {"ScheduledMessageReconciler._discover_eligibility": frozenset({"type"})},
     "sync_worker.py": {
         "FullSyncWorker._consume_dm_publication": frozenset({"name", "type"}),

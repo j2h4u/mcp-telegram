@@ -1616,6 +1616,12 @@ class ReadingService:
         source = self._conn if conn is None else conn
         return own_only_basis_by_dialog(source)
 
+    @staticmethod
+    def _scheduled_directory_coverage(
+        conn: sqlite3.Connection, coverage: dict[str, object] | None
+    ) -> dict[str, object]:
+        return coverage if coverage is not None else read_dialog_directory_coverage(conn).to_wire()
+
     def _scheduled_account_coverage(
         self,
         conn: sqlite3.Connection | None = None,
@@ -1647,11 +1653,7 @@ class ReadingService:
                     "error": "scheduled_account_mismatch",
                     "message": "The local scheduled queue account does not match the verified Telegram account.",
                 }
-            directory = (
-                directory_coverage
-                if directory_coverage is not None
-                else read_dialog_directory_coverage(source).to_wire()
-            )
+            directory = self._scheduled_directory_coverage(source, directory_coverage)
             state_count_rows = cast(
                 list[tuple[object, object]],
                 source.execute(
