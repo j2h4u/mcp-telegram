@@ -248,18 +248,49 @@ reviews. Source: `src/mcp_telegram/feedback_db.py`,
 ## Testing
 
 Use the Justfile for local tests and CI. Do not invoke `uv run pytest` directly.
+See the [README development guide](README.md#development) for the operator-facing
+command summary.
 
 ```bash
 just test tests/test_daemon_api.py -v  # focused development check
-just check                            # static gates; no pytest
-just crap-threshold                   # full suite once, with coverage and CRAP
+just gate-static                      # static gates only
+just gate-crap                        # full test suite once, with coverage and CRAP
+just gate-full                        # complete local qualification; no deployment
 ```
 
-`just crap-threshold` already runs every test. Never precede or follow it with
-another full pytest run on the same candidate. Its two processes run disjoint
-file lists to bound memory, not two copies of the suite. There is no separate
-`unit` recipe. This cadence supersedes historical plans asking for separate
-full unit and coverage runs.
+`just gate-full` runs `gate-static`, `gate-crap`, the locked dependency audit,
+and the isolated HTTP MCP Docker smoke. `gate-crap` runs every test once across
+two disjoint file batches to bound memory; both batches use the same Python
+3.15.2 environment. Never run another full test suite before or after
+`gate-crap` on the same candidate. Coverage feeds per-function CRAP; there is
+no aggregate coverage floor. Static checks include Radon CC <= 10 and the
+repository-specific import, module, transaction, message, Telegram RPC,
+configuration, policy, demand, and runtime boundary checks, plus SHA-pinned
+workflow and image references. The suppression budget is checked as part of
+`gate-static`.
+
+`gate-deps-vuln` exports the locked dependency set and runs `pip-audit`; it is
+included in `gate-full`. The dependency export and CRAP JSON are temporary;
+`gate-crap` leaves `.coverage` for local inspection. The optional
+`report-fitness` writes design reports under `reports/`; `report-clones` emits
+the extended clone report. `check-mutation` is an on-demand, bounded mutation
+check of navigation tokens in `src/mcp_telegram/pagination.py`, using
+`tests/test_pagination.py`; it does not measure mutation coverage across the
+repository and is not part of `gate-full`. Run `just gate-clones` explicitly:
+it is wired but stays outside `gate-static` and `gate-full` while 1,890 unique clone pairs (1,902
+total findings) are reviewed. The latest scan took about 79 seconds and PySCN
+used about 1 GiB peak memory; WorkGraph `TG-358` ("Разобрать накопленные клоны
+и расширить строгие правила Ruff и basedpyright") owns clone disposition and
+rule expansion. `just report-coverage` displays existing `.coverage` data and
+runs no tests. Do not infer that an on-demand clone report is a passing gate.
+
+`gate-runtime-smoke` builds a temporary image and exercises the installed
+HTTP-only MCP worker, then removes the image. It does not start the sync daemon
+or contact Telegram, so paired daemon/HTTP and Telegram behavior is verified
+through deployment checks, not this offline smoke. `just runtime-verify`
+rebuilds and checks the configured live service; schema changes use
+`just runtime-migrate` after qualification. These deployment commands remain
+separate from `gate-full`.
 
 For schema changes, run the complete `tests/test_sync_db.py` module and affected
 migration fixture modules against the current schema before final CI. Historical
@@ -270,9 +301,10 @@ During development, run affected slices. For new complex logic subject to CRAP,
 run the targeted slice with coverage in that same pass and inspect the changed
 functions' coverage and CRAP using the existing `devtools.crap_threshold` metric
 before CI; keep targeted coverage data in temporary files. Do not first run the
-same slice without coverage. CI uses `just check` and runs the same two test
-partitions as `just crap-threshold` in parallel before combining coverage. Run the full suite
-locally when using it to qualify a deployment before CI finishes; otherwise,
+same slice without coverage. CI uses the same two file partitions as
+`gate-crap`, with both shards pinned to Python 3.15.2, then combines coverage.
+Run `gate-full` locally when it is needed to qualify a deployment before CI
+finishes; otherwise,
 reuse the full CI result. A failed test or metric is
 fixed before a new candidate is checked; never rerun an unchanged failure blindly.
 
@@ -293,7 +325,7 @@ not only registry-count cases; reuse passing results when the contract is unchan
 Check changed contracts, callers and fixtures, including actual integration paths
 and producer formats at ownership or persistence boundaries. Run affected static,
 type and complexity checks; collect independent findings and fix them together.
-Run `just check` once locally before full CI for a frozen cross-module candidate
+Run `just gate-static` once locally before full CI for a frozen cross-module candidate
 or one that removes interfaces or changes transaction ownership. Keep small
 development loops targeted; full pytest and coverage remain in PR CI.
 
@@ -307,13 +339,11 @@ exercises the changed behavior. Test long timing boundaries with bounded control
 clocks; require a production soak only when the behavior needs observation over
 time. Report delivered behavior separately from remaining verification or work.
 
-Deploy the exact tested tree from any clean branch on our host. A green full
-local check (`just check` and `just crap-threshold`) qualifies it for deployment
-while PR CI runs independently. Alternatively, reuse green PR CI for that exact
-tree. For code-only deployment, `just verify` includes the full local checks,
-rebuild and smoke; use `just runtime-verify` if the tree is already qualified.
-For schema changes, use the documented `just runtime-migrate` path after
-qualification.
+Deploy the exact tested tree from any clean branch on our host. A green local
+`just gate-full` qualifies it while PR CI runs independently; alternatively,
+reuse green PR CI for that exact tree. For code-only deployment, use
+`just runtime-verify` after qualification. For schema changes, use the
+documented `just runtime-migrate` path after qualification.
 
 Protected PR CI is required for merging into `main`. Reuse the checked PR result
 when the merged tree matches; obtain fresh checks if it differs. Do not dispatch

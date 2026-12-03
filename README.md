@@ -585,21 +585,36 @@ by normal synchronization.
 The project uses `uv` and `just`.
 
 ```bash
-just test tests/test_daemon_api.py -q  # affected tests during development
-just check                            # static checks and package smoke
-just crap-threshold                   # full suite once, coverage + CRAP
+just test tests/test_daemon_api.py -q  # focused development check
+just gate-static                      # static gates only
+just gate-crap                        # full suite once, coverage + CRAP
+just gate-full                        # all local gates; no deployment
 ```
 
-`just check` runs Ruff plus the non-test static gates. `just typecheck` runs
-mypy. `just crap-threshold` runs pytest with per-function
-coverage and enforces the fixed CRAP limit of 30. `just check` enforces Radon CC
-at or below 10. Coverage informs CRAP only; the project has no aggregate coverage floor.
+`gate-full` combines static checks, the two-part coverage and CRAP run, a locked
+dependency vulnerability audit with `pip-audit`, and an isolated HTTP MCP image
+smoke. Static checks include Radon CC <= 10, SHA-pinned workflow and image
+references, the project boundary checks, and the suppression budget. The two
+test batches use Python 3.15.2 and each test runs once. Coverage informs
+per-function CRAP only; the project has no aggregate coverage floor. The
+vulnerability export and CRAP JSON are temporary; `gate-crap` leaves
+`.coverage` for local inspection. Optional `just report-fitness` writes reports
+to `reports/`; `just report-clones` is separate, and `just check-mutation` is an
+on-demand check of navigation-token pagination (`src/mcp_telegram/pagination.py`
+with `tests/test_pagination.py`), not repo-wide mutation coverage. Neither is
+part of `gate-full`. `just gate-clones` is also explicit and stays
+outside the default gates while 1,890 unique clone pairs (1,902 total findings)
+are reviewed. The latest scan took about 79 seconds and PySCN used about 1 GiB
+peak memory; WorkGraph TG-358, "Разобрать накопленные клоны и расширить строгие
+правила Ruff и basedpyright," tracks clone dispositions and rule expansion.
+`just report-coverage` prints the existing `.coverage` data and runs no tests.
 
-Local development and CI use these same recipes. Run affected tests locally;
-the final full suite runs in PR CI, not once locally and again in CI. Do not run
-another full pytest before/after `just crap-threshold`: coverage is collected
-during the test run itself. Two disjoint file batches bound memory;
-each test runs once.
+Run focused tests during development and `gate-full` when local qualification is
+needed. Do not run a separate full pytest suite before or after `gate-crap` on
+the same candidate. The offline Docker smoke runs the installed HTTP-only MCP
+worker; it does not start the sync daemon or contact Telegram. Paired daemon
+and HTTP behavior, including real Telegram interaction, is covered by
+deployment verification.
 
 Protected main requires the PR check against an up-to-date base. The CI workflow
 does not rerun the same suite after merge or nightly on unchanged code. Reuse
@@ -607,12 +622,14 @@ successful PR evidence for an identical merged tree; a different tree requires
 a fresh check. Manual workflow dispatch remains available for intentional reruns.
 CodeQL runs on PRs and its independent weekly security schedule, not again on merge.
 
-After successful CI, use `just runtime-verify` for runtime-affecting changes;
-it rebuilds the live Docker container,
-waits for it to become healthy, and runs the redacted MCP smoke test through
-`devtools/mcp_client/cli.py`.
-`just verify` is the alternative standalone local release path (static checks,
-one instrumented suite, runtime verification), not a command to run after CI.
+Either a green local `just gate-full` or green PR CI for the exact same tree
+qualifies a deployment. This host's operator policy permits local qualification
+and deployment while GitHub CI runs independently. After qualification, use
+`just runtime-verify` for runtime-affecting changes; it rebuilds the configured
+live Docker service, waits for health, and runs the redacted MCP smoke through
+`devtools/mcp_client/cli.py`. Schema changes use `just runtime-migrate` after
+qualification. These deployment commands are separate from `gate-full`; the
+offline gate never replaces live verification.
 
 Pull requests that change documentation only retain the required `ci` status
 but skip Python tests, CRAP analysis, CodeQL, dependency review, and Docker builds.

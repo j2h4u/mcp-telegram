@@ -56,7 +56,7 @@ def test_fixed_metric_thresholds_and_coverage_informed_crap_gate() -> None:
     assert "shard: [0, 1]" in workflow
     assert workflow.count("-- just coverage-shard") == 1
     assert "needs: [changes, coverage-shard]" in workflow
-    assert "needs: [changes, quality, coverage-shard, crap-threshold, docker-build]" in workflow
+    assert "needs: [changes, quality, coverage-shard, crap-threshold, deps-audit, runtime-smoke]" in workflow
     assert workflow.count("uv run coverage combine ") == 1
     assert workflow.count("uv run coverage json ") == 1
     assert workflow.count("uv run python -m devtools.crap_threshold ") == 1
@@ -64,7 +64,7 @@ def test_fixed_metric_thresholds_and_coverage_informed_crap_gate() -> None:
     assert 'test "$COVERAGE" = success' in workflow
     assert re.search(r"(?m)^  unit:\s*$", workflow) is None
     assert re.search(r"(?m)^radon-threshold:\s*$", justfile) is not None
-    assert re.search(r"(?m)^crap-threshold:\s*$", justfile) is not None
+    assert re.search(r"(?m)^gate-crap:\s*$", justfile) is not None
     assert "pytest-crap" not in pyproject_text
     assert "pytest-crap" not in justfile
     assert "--crap" not in justfile
@@ -95,7 +95,7 @@ def test_import_linter_and_tach_are_both_required_static_gates() -> None:
         "runtime-observations-independent",
         "admission-observer-independent-from-composition",
     }
-    check_recipe = justfile.partition("check:")[2].partition("\n")[0]
+    check_recipe = justfile.partition("gate-static:")[2].partition("\n")[0]
     assert "import-contracts" in check_recipe
     assert "module-boundaries" in check_recipe
     assert "uv run lint-imports" in justfile
@@ -120,7 +120,7 @@ def test_full_ci_is_premerge_or_explicit_not_repeated_on_main_or_nightly() -> No
 
 def test_full_suite_has_one_recipe_without_compatibility_aliases() -> None:
     result = subprocess.run(
-        ["just", "--dry-run", "crap-threshold"],
+        ["just", "--dry-run", "gate-crap"],
         cwd=ROOT,
         capture_output=True,
         text=True,
