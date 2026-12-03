@@ -1,9 +1,30 @@
 import json
+import subprocess
+import sys
 from pathlib import Path
 
+import coverage
 import pytest
-from coverage import Coverage
 from devtools.crap_threshold import LIMIT, collect, main, violations
+
+
+def _real_coverage(source: Path, report: Path) -> None:
+    # Isolate coverage's collector and bypass subprocess auto-instrumentation.
+    code = """\
+import sys
+sys.path.insert(0, sys.argv[1])
+from coverage import Coverage
+source, report = sys.argv[2:]
+measurement = Coverage(data_file=None, config_file=False, include=[source])
+measurement.start()
+exec(compile(open(source, encoding="utf-8").read(), source, "exec"), {})
+measurement.stop()
+measurement.json_report(outfile=report)
+"""
+    subprocess.run(
+        [sys.executable, "-S", "-c", code, str(Path(coverage.__file__).parent.parent), str(source), str(report)],
+        check=True,
+    )
 
 
 def _case(tmp_path: Path, complexity: int) -> tuple[Path, Path]:
@@ -146,14 +167,8 @@ def test_duplicate_functions_use_real_coverage_positions(tmp_path: Path) -> None
         "    return 3\n",
         encoding="utf-8",
     )
-    measurement = Coverage(data_file=None, config_file=False, include=[str(source)])
-    measurement.start()
-    try:
-        exec(compile(source.read_text(encoding="utf-8"), str(source), "exec"), {})
-    finally:
-        measurement.stop()
     report = tmp_path / "coverage.json"
-    measurement.json_report(outfile=str(report))
+    _real_coverage(source, report)
     assert collect(report, src)["sample.py::run"] == 6.0
 
 
@@ -162,14 +177,8 @@ def test_one_line_duplicate_with_branches_is_ambiguous(tmp_path: Path) -> None:
     src.mkdir()
     source = src / "sample.py"
     source.write_text("def run(a, b): return a and b\ndef run(a, b): return a and b\n", encoding="utf-8")
-    measurement = Coverage(data_file=None, config_file=False, include=[str(source)])
-    measurement.start()
-    try:
-        exec(compile(source.read_text(encoding="utf-8"), str(source), "exec"), {})
-    finally:
-        measurement.stop()
     report = tmp_path / "coverage.json"
-    measurement.json_report(outfile=str(report))
+    _real_coverage(source, report)
     with pytest.raises(ValueError, match="ambiguous coverage for one-line duplicate function"):
         collect(report, src)
 
