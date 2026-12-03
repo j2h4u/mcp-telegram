@@ -121,11 +121,18 @@ def test_schema_is_closed_finite_and_imports_the_isolated_source(schema: dict[st
     assert Path(semantic_normalization.__file__).resolve() == source / "semantic_normalization.py"
     Draft202012Validator.check_schema(schema)
     definitions = _mapping(schema["$defs"])
-    assert 300 < len(definitions) <= len(PROFILE_FIELD_MANIFEST) + 2
+    assert 300 < len(definitions) <= len(PROFILE_FIELD_MANIFEST) + 3
     assert len(json.dumps(schema, separators=(",", ":"))) < 230_000
+    from mcp_telegram.entity_profile.field_manifest import TYPES_RICH_TEXT
+
+    assert _mapping(definitions["profile_rich_text"])["anyOf"] == [
+        {"$ref": f"#/$defs/{name}"} for name in TYPES_RICH_TEXT
+    ]
     assert schema["additionalProperties"] is False
     for name, value in definitions.items():
         definition = _mapping(value)
+        if name == "profile_rich_text":
+            continue
         assert definition["additionalProperties"] is False
         if name in PROFILE_FIELD_MANIFEST:
             assert _mapping(_mapping(definition["properties"])["constructor"])["const"] == name

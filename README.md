@@ -90,7 +90,7 @@ The in-progress TG-126 transport contract routes every application write and
 replay through the daemon's existing priority gateway with the original request
 budget/deadline. Its final synchronous write claim must recheck cancellation,
 known account floors, authentication scope, protection generation and pacing.
-The target Telethon 1.45 adapter is repository-owned and version-guarded; the
+The Telethon 1.46 adapter is repository-owned and version-guarded; the
 project does not patch a virtualenv or add a second queue.
 
 The deployed `config.toml` must contain the fixed integer marker:

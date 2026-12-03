@@ -1,4 +1,4 @@
-"""Finite, reviewed User/UserFull output-field inventory for installed TL layer 229.
+"""Finite, reviewed User/UserFull output-field inventory for installed TL layer 233.
 
 Generated from constructor signatures, then classified by semantic ownership.
 No runtime schema discovery or unrestricted TL serialization is used. Input-only
@@ -100,6 +100,7 @@ TYPES_MESSAGE_ENTITY = (
     "MessageEntityDiffInsert",
     "MessageEntityDiffReplace",
     "MessageEntityDiffDelete",
+    "MessageEntityTonAddress",
 )
 TYPES_MESSAGE_EXTENDED_MEDIA = ("MessageExtendedMediaPreview", "MessageExtendedMedia")
 TYPES_MESSAGE_MEDIA = (
@@ -122,6 +123,7 @@ TYPES_MESSAGE_MEDIA = (
     "MessageMediaPaidMedia",
     "MessageMediaToDo",
     "MessageMediaVideoStream",
+    "MessageMediaWidget",
 )
 TYPES_NOTIFICATION_SOUND = (
     "NotificationSoundDefault",
@@ -216,6 +218,7 @@ TYPES_RICH_TEXT = (
     "TextDate",
     "TextDiff",
     "TextButton",
+    "TextTonAddress",
 )
 TYPES_STARS_AMOUNT = ("StarsAmount", "StarsTonAmount")
 TYPES_STAR_GIFT = ("StarGift", "StarGiftUnique")
@@ -317,20 +320,20 @@ PROFILE_FIELD_MANIFEST: Mapping[str, ProfileConstructorRule] = {
     "BotMenuButtonCommands": ProfileConstructorRule(0x4258C205, {}),
     "BotMenuButtonDefault": ProfileConstructorRule(0x7533A588, {}),
     "BotVerification": ProfileConstructorRule(
-        0xF93CD45C,
+        0xF72E0ED9,
         {
             "bot_id": ProfileFieldRule(("int",)),
             "icon": ProfileFieldRule(("int",)),
-            "description": ProfileFieldRule(("str",)),
+            "description": ProfileFieldRule(("TextWithEntities",)),
         },
     ),
     "BotVerifierSettings": ProfileConstructorRule(
-        0xB0CD6617,
+        0xA12AEFFF,
         {
             "icon": ProfileFieldRule(("int",)),
             "company": ProfileFieldRule(("str",)),
             "can_modify_custom_description": ProfileFieldRule(("bool",), optional=True, flag=True),
-            "custom_description": ProfileFieldRule(("str",), optional=True),
+            "custom_description": ProfileFieldRule(("TextWithEntities",), optional=True),
         },
     ),
     "BusinessAwayMessage": ProfileConstructorRule(
@@ -407,7 +410,7 @@ PROFILE_FIELD_MANIFEST: Mapping[str, ProfileConstructorRule] = {
         },
     ),
     "Channel": ProfileConstructorRule(
-        0xD49F34C6,
+        0x7AD15240,
         {
             "id": ProfileFieldRule(("int",)),
             "title": ProfileFieldRule(("str",)),
@@ -441,6 +444,9 @@ PROFILE_FIELD_MANIFEST: Mapping[str, ProfileConstructorRule] = {
             "broadcast_messages_allowed": ProfileFieldRule(("bool",), optional=True, flag=True),
             "monoforum": ProfileFieldRule(("bool",), optional=True, flag=True),
             "forum_tabs": ProfileFieldRule(("bool",), optional=True, flag=True),
+            "forum_sidebar": ProfileFieldRule(("bool",), optional=True, flag=True),
+            "in_news": ProfileFieldRule(("bool",), optional=True, flag=True),
+            "pinned_msg_id": ProfileFieldRule(("int",), optional=True),
             "access_hash": ProfileFieldRule(("int",), classification=ProfileFieldClass.CAPABILITY, optional=True),
             "username": ProfileFieldRule(("str",), optional=True),
             "restriction_reason": ProfileFieldRule(("RestrictionReason",), optional=True, vector=True),
@@ -2632,6 +2638,7 @@ PROFILE_FIELD_MANIFEST: Mapping[str, ProfileConstructorRule] = {
             "bot_business": ProfileFieldRule(("bool",), optional=True, flag=True),
             "bot_has_main_app": ProfileFieldRule(("bool",), optional=True, flag=True),
             "bot_forum_view": ProfileFieldRule(("bool",), optional=True, flag=True),
+            "bot_forum_sidebar": ProfileFieldRule(("bool",), optional=True, flag=True),
             "bot_forum_can_manage_topics": ProfileFieldRule(("bool",), optional=True, flag=True),
             "bot_can_manage_bots": ProfileFieldRule(("bool",), optional=True, flag=True),
             "bot_guestchat": ProfileFieldRule(("bool",), optional=True, flag=True),
@@ -2677,7 +2684,7 @@ PROFILE_FIELD_MANIFEST: Mapping[str, ProfileConstructorRule] = {
         },
     ),
     "UserFull": ProfileConstructorRule(
-        0x06CBE645,
+        0xB90C2AFD,
         {
             "id": ProfileFieldRule(("int",)),
             "settings": ProfileFieldRule(("PeerSettings",), classification=ProfileFieldClass.PRIVATE_FACT),
@@ -2789,6 +2796,12 @@ PROFILE_FIELD_MANIFEST: Mapping[str, ProfileConstructorRule] = {
                 ("TextWithEntities",), classification=ProfileFieldClass.PRIVATE_FACT, optional=True, clear_on_none=True
             ),
             "bot_manager_id": ProfileFieldRule(("int",), classification=ProfileFieldClass.PRIVATE_FACT, optional=True),
+            "wallet_card": ProfileFieldRule(
+                ("wallet.Card",), classification=ProfileFieldClass.PRIVATE_FACT, optional=True
+            ),
+            "share_theme": ProfileFieldRule(
+                ("ShareThemeDefault", "ShareThemeEmojiBackdrop", "ShareThemeGift", "InputShareThemeGift"), optional=True
+            ),
         },
     ),
     "UserProfilePhoto": ProfileConstructorRule(
@@ -2836,6 +2849,8 @@ PROFILE_FIELD_MANIFEST: Mapping[str, ProfileConstructorRule] = {
     "Username": ProfileConstructorRule(
         0xB4073647,
         {
+            "deletable": ProfileFieldRule(("bool",), optional=True, flag=True),
+            "expired": ProfileFieldRule(("bool",), optional=True, flag=True),
             "username": ProfileFieldRule(("str",)),
             "editable": ProfileFieldRule(("bool",), optional=True, flag=True),
             "active": ProfileFieldRule(("bool",), optional=True, flag=True),
@@ -3036,4 +3051,73 @@ PROFILE_FIELD_MANIFEST: Mapping[str, ProfileConstructorRule] = {
             "ton_amount": ProfileFieldRule(("int",)),
         },
     ),
+    "MessageEntityTonAddress": ProfileConstructorRule(
+        0xFDABBFCD, {"offset": ProfileFieldRule(("int",)), "length": ProfileFieldRule(("int",))}
+    ),
+    "TextTonAddress": ProfileConstructorRule(0x3CD2A36A, {"text": ProfileFieldRule(TYPES_RICH_TEXT)}),
+    "ShareThemeDefault": ProfileConstructorRule(0x95ACE84F, {}),
+    "ShareThemeEmojiBackdrop": ProfileConstructorRule(
+        0x64B334E1,
+        {
+            "backdrop_id": ProfileFieldRule(("int",), optional=True),
+            "emojis": ProfileFieldRule(
+                ("ReactionEmpty", "ReactionEmoji", "ReactionCustomEmoji", "ReactionPaid"), optional=True, vector=True
+            ),
+        },
+    ),
+    "ShareThemeGift": ProfileConstructorRule(0xEBECE66D, {"stargift": ProfileFieldRule(TYPES_STAR_GIFT)}),
+    "InputShareThemeGift": ProfileConstructorRule(0x3FB92B5B, {}, protocol_only=True),
+    "MessageMediaWidget": ProfileConstructorRule(
+        0x2238F214,
+        {
+            "width": ProfileFieldRule(("int",)),
+            "height": ProfileFieldRule(("int",)),
+            "payload": ProfileFieldRule(("bytes",), classification=ProfileFieldClass.CAPABILITY),
+            "is_copy": ProfileFieldRule(("bool",), optional=True, flag=True),
+            "can_query": ProfileFieldRule(("bool",), optional=True, flag=True),
+            "background_query": ProfileFieldRule(("bool",), optional=True, flag=True),
+            "public_data": ProfileFieldRule(("str",), optional=True),
+            "public_data_hash": ProfileFieldRule(("int",), optional=True),
+            "chat_data": ProfileFieldRule(("str",), classification=ProfileFieldClass.PRIVATE_FACT, optional=True),
+            "widget_id": ProfileFieldRule(("int",), optional=True),
+        },
+    ),
+    "wallet.Card": ProfileConstructorRule(
+        0x8ED043B1,
+        {
+            "address": ProfileFieldRule(("str",)),
+            "balance": ProfileFieldRule(("int",)),
+            "stickers": ProfileFieldRule(("wallet.CardSticker",), optional=True, vector=True),
+            "bg_nft_item": ProfileFieldRule(("wallet.NftItem",), optional=True),
+        },
+    ),
+    "wallet.CardSticker": ProfileConstructorRule(
+        0xF3010CBA,
+        {
+            "coordinates": ProfileFieldRule(("MediaAreaCoordinates",)),
+            "nft": ProfileFieldRule(("wallet.NftItem",)),
+        },
+    ),
+    "wallet.NftItem": ProfileConstructorRule(
+        0x173DFAF3,
+        {
+            "address": ProfileFieldRule(("str",)),
+            "owner_address": ProfileFieldRule(("str",)),
+            "index": ProfileFieldRule(("str",)),
+            "collection_address": ProfileFieldRule(("str",), optional=True),
+            "name": ProfileFieldRule(("str",), optional=True),
+            "description": ProfileFieldRule(("str",), optional=True),
+            "image": ProfileFieldRule(("WebDocument", "WebDocumentNoProxy"), optional=True),
+            "image_small": ProfileFieldRule(("WebDocument", "WebDocumentNoProxy"), optional=True),
+            "content_url": ProfileFieldRule(("WebDocument", "WebDocumentNoProxy"), optional=True),
+            "lottie": ProfileFieldRule(("WebDocument", "WebDocumentNoProxy"), optional=True),
+            "attributes": ProfileFieldRule(("wallet.NftAttribute",), optional=True, vector=True),
+            "extra": ProfileFieldRule(("DataJSON",), optional=True),
+            "gift": ProfileFieldRule(TYPES_STAR_GIFT, optional=True),
+        },
+    ),
+    "wallet.NftAttribute": ProfileConstructorRule(
+        0x4C1EF10E, {"trait_type": ProfileFieldRule(("str",)), "value": ProfileFieldRule(("str",))}
+    ),
+    "DataJSON": ProfileConstructorRule(0x7D748D04, {"data": ProfileFieldRule(("str",))}),
 }

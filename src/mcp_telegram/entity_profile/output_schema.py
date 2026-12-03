@@ -7,7 +7,7 @@ from typing import cast
 from ..models import DialogType
 from ..structured import TELEGRAM_CONTENT_OUTPUT_SCHEMA, TelegramContentKind, telegram_content
 from .contracts import ProfileFieldClass
-from .field_manifest import PROFILE_FIELD_MANIFEST, ProfileFieldRule
+from .field_manifest import PROFILE_FIELD_MANIFEST, TYPES_RICH_TEXT, ProfileFieldRule
 
 _PRIMITIVES: dict[str, dict[str, object]] = {
     "bool": {"type": "boolean"},
@@ -42,7 +42,11 @@ def _union(choices: list[dict[str, object]]) -> dict[str, object]:
 
 
 def _field_schema(rule: ProfileFieldRule) -> dict[str, object] | None:
-    choices = [schema for name in rule.value_types if (schema := _atom_schema(name)) is not None]
+    choices: list[dict[str, object]] = (
+        [{"$ref": "#/$defs/profile_rich_text"}]
+        if rule.value_types == TYPES_RICH_TEXT
+        else [schema for name in rule.value_types if (schema := _atom_schema(name)) is not None]
+    )
     if not choices and not rule.vector:
         return None
     if rule.vector:
@@ -104,6 +108,7 @@ def build_profile_fields_output_schema() -> dict[str, object]:
         "additionalProperties": False,
         "$defs": {
             "telegram_content": content,
+            "profile_rich_text": {"anyOf": [{"$ref": f"#/$defs/{name}"} for name in TYPES_RICH_TEXT]},
             "profile_bytes": {
                 "type": "object",
                 "properties": {

@@ -113,7 +113,7 @@ from mcp_telegram.telegram_rpc_scheduler import (
     TelegramRpcAdmissionScheduler,
     TelegramRpcScope,
 )
-from mcp_telegram.telegram_transport import GuardedConnectionTcpFull, GuardedMTProtoSender
+from mcp_telegram.telegram_transport import GuardedConnectionTcpFull, GuardedMTProtoSender, TransportAuthority
 from mcp_telegram.telegram_update_admission import GateMessageBox
 from sqlite_writer_helpers import event_manager, inline_writer
 from tests.daemon_api_policy import make_daemon_api_policy
@@ -2219,7 +2219,7 @@ def test_telethon_public_helper_and_update_loop_contract_is_pinned() -> None:
     from telethon.client.users import UserMethods
     from telethon.tl.custom.message import Message
 
-    assert telethon.__version__ == "1.45.0"
+    assert telethon.__version__ == "1.46.0"
     assert "await self(" in inspect.getsource(TelegramClient.get_me)
     sender_source = inspect.getsource(Message.get_sender)
     assert "await self._client.get_entity" in sender_source
@@ -2242,6 +2242,15 @@ def test_telethon_public_helper_and_update_loop_contract_is_pinned() -> None:
     )
     assert call_source.index("result = await future") < call_source.rindex("self.session.process_entities(result)")
     assert call_source.index("except (errors.ServerError") < call_source.index("await asyncio.sleep(2)")
+
+
+@pytest.mark.parametrize("unsupported", ["1.45.0", "1.46.1"])
+def test_owned_transport_rejects_unverified_telethon_versions(
+    monkeypatch: pytest.MonkeyPatch, unsupported: str
+) -> None:
+    monkeypatch.setattr("mcp_telegram.telegram_transport.version.__version__", unsupported)
+    with pytest.raises(RuntimeError, match="unsupported Telethon transport contract"):
+        GuardedMTProtoSender(None, authority=cast(TransportAuthority, object()))
 
 
 @pytest.mark.asyncio

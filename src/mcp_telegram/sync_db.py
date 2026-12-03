@@ -32,7 +32,8 @@ _RICH_TERMINAL_REPAIR_MIGRATION = 105
 _RICH_ELIGIBILITY_REPAIR_MIGRATION = 106
 _RETAINED_PEER_IDENTITY_MIGRATION = 107
 _RICH_CLEANUP_MIGRATION = 108
-_CURRENT_SCHEMA_VERSION = _RICH_CLEANUP_MIGRATION
+_BOT_VERIFICATION_RICH_TEXT_MIGRATION = 109
+_CURRENT_SCHEMA_VERSION = _BOT_VERIFICATION_RICH_TEXT_MIGRATION
 _TODO_MEDIA_MIGRATION = 103
 _RICH_COMPOSITION_MIGRATION = 102
 _TOPIC_ATTRIBUTION_CORRECTION_MIGRATION = 101
@@ -5154,7 +5155,41 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:  # noqa: PLR0915
         )
     if _CURRENT_SCHEMA_VERSION >= _RICH_CLEANUP_MIGRATION:
         current = _apply_migration_108(conn, current)
+    current = _apply_migration_109(conn, current)
     logger.info("sync_db migrations applied through version %d", _CURRENT_SCHEMA_VERSION)
+
+
+def _apply_migration_109(conn: sqlite3.Connection, current: int) -> int:
+    """Preserve retained bot verification text in the current TL representation."""
+    if (
+        _CURRENT_SCHEMA_VERSION < _BOT_VERIFICATION_RICH_TEXT_MIGRATION
+        or current >= _BOT_VERIFICATION_RICH_TEXT_MIGRATION
+    ):
+        return current
+    statements: list[str] = []
+    for table, column, path, predicate in (
+        ("entity_profile_semantic_snapshots", "fields_json", '$."full_user.bot_verification".description', "1"),
+        (
+            "entity_profile_semantic_snapshots",
+            "fields_json",
+            '$."full_user.bot_info".verifier_settings.custom_description',
+            "1",
+        ),
+        *(
+            ("entity_profile_change_events", column, path, f"change_key='{key}'")
+            for column in ("before_json", "after_json")
+            for key, path in (
+                ("full_user.bot_verification", "$.description"),
+                ("full_user.bot_info", "$.verifier_settings.custom_description"),
+            )
+        ),
+    ):
+        statements.append(
+            f"UPDATE {table} SET {column}=json_set({column},'{path}', "
+            f"json_object('constructor','TextWithEntities','text',json_extract({column},'{path}'),'entities',json_array())) "
+            f"WHERE {predicate} AND CASE WHEN json_valid({column}) THEN json_type({column},'{path}') END='text'"
+        )
+    return _apply_migration(conn, current, _BOT_VERIFICATION_RICH_TEXT_MIGRATION, statements)
 
 
 def _apply_migration_108(conn: sqlite3.Connection, current: int) -> int:
