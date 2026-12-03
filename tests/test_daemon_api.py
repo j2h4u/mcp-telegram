@@ -1887,8 +1887,8 @@ async def test_list_dialogs_limits_expensive_projection_after_folder_and_name_fi
     conn.set_trace_callback(None)
     dialogs = cast(list[dict[str, object]], _response_data(result)["dialogs"])
     assert [item["id"] for item in dialogs] == [19]
-    aggregate = [query for query in queries if "message_aggregates AS" in query]
-    assert len(aggregate) == 1 and "[19]" in aggregate[0]
+    aggregate = [query for query in queries if "FROM messages" in query and "AS local_message_count" in query]
+    assert len(aggregate) == 1 and "json_each('[19]')" in aggregate[0]
     assert sum("FROM scheduled_reconciliation_state WHERE dialog_id=" in query for query in queries) == 0
 
 
