@@ -403,6 +403,9 @@ def build_durable_coordinator(
         return read
 
     status_readers = {
+        DemandKind.MESSAGE_FACT_REFRESH: snapshot_reader(
+            cast(MessageFactRefreshDemandAdapter, adapters[DemandKind.MESSAGE_FACT_REFRESH]).snapshot_status
+        ),
         DemandKind.READ_RECEIPT_BATCH: snapshot_reader(
             cast(ReadReceiptDemandAdapter, adapters[DemandKind.READ_RECEIPT_BATCH]).snapshot_status
         ),

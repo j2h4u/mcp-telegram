@@ -197,7 +197,7 @@ def enrich_reaction_events(
     ]
 
 
-async def enrich_read_at(  # noqa: PLR0913
+async def refresh_read_at_facts(  # noqa: PLR0913
     conn: sqlite3.Connection,
     gateway: TelegramReadReceiptGateway | None,
     dialog_id: int,
@@ -211,8 +211,8 @@ async def enrich_read_at(  # noqa: PLR0913
     cycle_reason_counts: dict[str, int] | None = None,
     cycle_metrics: dict[str, int] | None = None,
     accepted_revisions: list[str] | None = None,
-) -> list[ReadMessage]:
-    """Best-effort enrich own outgoing User-DM messages with Telegram dates.
+) -> None:
+    """Refresh persisted read dates for outgoing User-DM messages.
 
     ``read_at`` is an event timestamp, never a probe timestamp.  Probe state is
     kept in ``message_read_facts`` so missing/forbidden dates remain nullable
@@ -220,15 +220,14 @@ async def enrich_read_at(  # noqa: PLR0913
     """
     _validate_read_at_ttl_seconds(read_at_ttl_seconds)
     if gateway is None or DialogType.parse(dialog_type) != DialogType.USER:
-        return list(messages)
+        return
     candidate_ids = _outgoing_candidate_ids(messages, dialog_id)
     if not candidate_ids:
-        return list(messages)
+        return
     if conn.in_transaction:
         raise RuntimeError("read-date enrichment requires an idle connection")
     now = int(checked_at if checked_at is not None else time.time())
     counts = await _refresh_stale_read_at_facts(
-        conn,
         gateway,
         dialog_id,
         [message for message in messages if message.message_id in candidate_ids],
@@ -242,8 +241,6 @@ async def enrich_read_at(  # noqa: PLR0913
     )
     if cycle_counts is not None:
         cycle_counts.extend(counts)
-    values = read_at_map(conn, dialog_id, candidate_ids)
-    return [dataclasses.replace(message, read_at=values.get(message.message_id)) for message in messages]
 
 
 def _validate_read_at_ttl_seconds(read_at_ttl_seconds: int) -> None:
@@ -479,7 +476,6 @@ def _advance_read_date_cutoff(
 
 
 async def _refresh_stale_read_at_facts(  # noqa: PLR0913 - preserves per-result metrics after commit
-    conn: sqlite3.Connection,
     gateway: TelegramReadReceiptGateway,
     dialog_id: int,
     messages: Sequence[ReadMessage],
@@ -495,7 +491,9 @@ async def _refresh_stale_read_at_facts(  # noqa: PLR0913 - preserves per-result 
     """Refresh stale probes, retaining committed earlier facts on a later failure."""
     complete = missing = unavailable = 0
     message_by_id = {message.message_id: message for message in messages}
-    candidate_ids = stale_read_at_ids(conn, dialog_id, tuple(message_by_id), stale_before_utc)
+    candidate_ids = await writer.run(
+        lambda db: stale_read_at_ids(db, dialog_id, tuple(message_by_id), stale_before_utc)
+    )
     for message_id in candidate_ids:
         result_complete, result_missing, result_unavailable = await _refresh_one_stale_read_at_fact(
             gateway,

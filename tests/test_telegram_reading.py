@@ -21,7 +21,7 @@ from mcp_telegram.models import ReadMessage
 from mcp_telegram.reactions.projection import project_reaction_event
 from mcp_telegram.sync_transactions import enable_runtime_writes, write_transaction
 from mcp_telegram.telegram_demand import RpcAttemptBudgetExhaustedError
-from mcp_telegram.telegram_fact_queries import enrich_read_at, persist_read_at, stale_read_at_ids
+from mcp_telegram.telegram_fact_queries import persist_read_at, refresh_read_at_facts, stale_read_at_ids
 from mcp_telegram.telegram_read_receipts import (
     TelethonTelegramReadReceiptGateway,
     classify_read_date_exception,
@@ -218,7 +218,7 @@ async def test_read_at_rejects_complete_result_without_date(
             return ReadDateFetchResult(status="complete")
 
     with pytest.raises(ValueError, match="complete read-date result"):
-        await enrich_read_at(
+        await refresh_read_at_facts(
             conn,
             Gateway(),
             42,
@@ -243,7 +243,7 @@ async def test_read_at_rejects_unknown_result_status(
             return ReadDateFetchResult(status="unexpected")
 
     with pytest.raises(ValueError, match="unsupported read-date status"):
-        await enrich_read_at(
+        await refresh_read_at_facts(
             conn,
             Gateway(),
             42,
@@ -285,7 +285,7 @@ async def test_read_at_telemetry_counts_local_admission_deferral_as_transient(
             del entity, message_id
             raise TelegramRpcAdmissionDeferred(retry_after_seconds=3)
 
-    await enrich_read_at(
+    await refresh_read_at_facts(
         conn,
         Gateway(),
         42,
@@ -361,7 +361,7 @@ async def test_read_at_enrichment_only_probes_outgoing_user_dm_and_never_falls_b
         ReadMessage(message_id=2, sent_at=1_001, dialog_id=42, out=0),
         ReadMessage(message_id=3, sent_at=1_002, dialog_id=99, out=1),
     ]
-    enriched = await enrich_read_at(
+    await refresh_read_at_facts(
         conn,
         Gateway(),
         42,
@@ -371,7 +371,6 @@ async def test_read_at_enrichment_only_probes_outgoing_user_dm_and_never_falls_b
         read_at_ttl_seconds=600,
         checked_at=2_000,
     )
-    assert [message.read_at for message in enriched] == [None, None, None]
     assert calls == [1]
     assert conn.execute(
         "SELECT read_at, checked_at, status FROM message_read_facts WHERE dialog_id=42 AND message_id=1"
@@ -379,7 +378,7 @@ async def test_read_at_enrichment_only_probes_outgoing_user_dm_and_never_falls_b
 
     # Group-shaped dialogs are outside the private User-DM contract and must
     # not trigger a Telegram RPC even when they contain an outgoing message.
-    await enrich_read_at(
+    await refresh_read_at_facts(
         conn,
         Gateway(),
         42,
@@ -419,7 +418,7 @@ async def test_read_at_suppresses_terminal_duplicate_ids_in_source_order(
         ReadMessage(message_id=1, sent_at=1_001, dialog_id=42, out=1),
         ReadMessage(message_id=3, sent_at=1_002, dialog_id=42, out=1),
     ]
-    enriched = await enrich_read_at(
+    await refresh_read_at_facts(
         conn,
         Gateway(),
         42,
@@ -431,19 +430,16 @@ async def test_read_at_suppresses_terminal_duplicate_ids_in_source_order(
     )
 
     assert calls == [3, 1]
-    assert [message.message_id for message in enriched] == [3, 1, 3]
-    assert [message.read_at for message in enriched] == [
-        1_700_000_003,
-        1_700_000_001,
-        1_700_000_003,
-    ]
+    assert conn.execute(
+        "SELECT message_id, read_at FROM message_read_facts WHERE dialog_id=42 ORDER BY message_id"
+    ).fetchall() == [(1, 1_700_000_001), (3, 1_700_000_003)]
 
 
 @pytest.mark.asyncio
 async def test_read_at_rejects_boolean_ttl_before_shortcut(make_synced_db: Callable[[], sqlite3.Connection]) -> None:
     """TTL validation applies even when no gateway or eligible dialog exists."""
     with pytest.raises(ValueError, match="read_at_ttl_seconds"):
-        await enrich_read_at(
+        await refresh_read_at_facts(
             make_synced_db(),
             None,
             42,
@@ -626,7 +622,7 @@ async def test_read_at_projects_telegram_date_for_own_dm_only(
         ReadMessage(message_id=8, sent_at=1_000, dialog_id=42, out=1),
         ReadMessage(message_id=9, sent_at=1_001, dialog_id=42, out=0),
     ]
-    enriched = await enrich_read_at(
+    await refresh_read_at_facts(
         conn,
         Gateway(),
         42,
@@ -638,7 +634,6 @@ async def test_read_at_projects_telegram_date_for_own_dm_only(
     )
 
     assert calls == [8]
-    assert [message.read_at for message in enriched] == [1_700_000_200, None]
     assert conn.execute(
         "SELECT read_at, status FROM message_read_facts WHERE dialog_id=42 AND message_id=8"
     ).fetchone() == (1_700_000_200, "complete")
@@ -659,7 +654,7 @@ async def test_read_at_unavailable_is_nullable_but_probe_status_is_persisted(
             return ReadDateFetchResult(status="unavailable")
 
     messages = [ReadMessage(message_id=7, sent_at=1_000, dialog_id=42, out=1)]
-    enriched = await enrich_read_at(
+    await refresh_read_at_facts(
         conn,
         Gateway(),
         42,
@@ -671,7 +666,6 @@ async def test_read_at_unavailable_is_nullable_but_probe_status_is_persisted(
     )
 
     assert calls == [7]
-    assert enriched[0].read_at is None
     # checked_at/status are local probe metadata, never an event timestamp.
     assert conn.execute(
         "SELECT read_at, checked_at, status FROM message_read_facts WHERE dialog_id=42 AND message_id=7"
@@ -700,7 +694,7 @@ async def test_read_at_retry_deadline_uses_maximum_of_ttl_and_flood_wait(
                 ),
             )
 
-    await enrich_read_at(
+    await refresh_read_at_facts(
         conn,
         Gateway(),
         42,
@@ -766,7 +760,7 @@ async def test_read_at_propagates_persistence_operational_error_after_prior_comm
     ]
 
     with pytest.raises(sqlite3.OperationalError, match="persistence failed"):
-        await enrich_read_at(
+        await refresh_read_at_facts(
             conn,
             Gateway(),
             42,

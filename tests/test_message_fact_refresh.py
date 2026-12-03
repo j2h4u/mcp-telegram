@@ -11,7 +11,6 @@ from typing import cast
 import pytest
 
 from mcp_telegram.message_fact_refresh import (
-    _NEXT_REACTION_RELEASE_SQL,
     _NEXT_READ_AT_RELEASE_SQL,
     MessageFactRefreshDemandAdapter,
     MessageFactRefreshDeps,
@@ -20,7 +19,6 @@ from mcp_telegram.message_fact_refresh import (
     _cutoff_backlog_suppressed,
     _next_release_at,
     _reaction_candidates,
-    _reaction_release_at,
     _read_at_candidates,
     _terminal_read_at_suppressed,
     refresh_message_facts_once,
@@ -28,7 +26,7 @@ from mcp_telegram.message_fact_refresh import (
 from mcp_telegram.models import ReadMessage
 from mcp_telegram.reactions import ReactionDetailRefresher
 from mcp_telegram.reactions.detail import ReactionDetailResult
-from mcp_telegram.telegram_demand import RpcAttemptBudget, RpcAttemptBudgetExhaustedError
+from mcp_telegram.telegram_demand import DemandStatus, RpcAttemptBudget, RpcAttemptBudgetExhaustedError
 from mcp_telegram.telegram_demand_progress import SliceOutcome, SliceOutcomeKind
 from mcp_telegram.telegram_fact_queries import (
     _persist_message_too_old,
@@ -146,6 +144,16 @@ def _policy(*, reaction_max: int = 10, read_at_max: int = 10) -> MessageFactRefr
         pause_seconds=0.01,
         read_at_ttl_seconds=600,
     )
+
+
+def _reaction_status(conn: sqlite3.Connection, now: float) -> DemandStatus | None:
+    deps = MessageFactRefreshDeps(
+        conn,
+        cast(ReactionDetailRefresher, object()),
+        cast(TelegramReadReceiptGateway, object()),
+        writer=inline_writer(conn),
+    )
+    return _message_adapter(deps, _policy(read_at_max=0)).status(now)
 
 
 def _message_adapter(*args: object, **kwargs: object) -> MessageFactRefreshDemandAdapter:
@@ -636,7 +644,6 @@ def test_open_reaction_pacing_boundary_does_not_hide_due_read_dates() -> None:
     )
     policy = MessageFactRefreshPolicy(10, 1, 0, 600, 5, 600)
     status = _message_adapter(deps, policy).status(100)
-    assert _reaction_release_at(conn, 100) == 700
     assert not any("FROM message_reaction_aggregate_state a" in query for query in queries)
     assert status is not None
     assert status.release_at == 0
@@ -713,7 +720,8 @@ async def test_late_page_partial_candidate_outranks_earlier_missing_candidate() 
 def test_due_reaction_window_without_pacing_reads_normal_release() -> None:
     conn = _make_db()
     _seed_reaction_candidates(conn, count=1)
-    assert _reaction_release_at(conn, 100) == 0
+    status = _reaction_status(conn, 100)
+    assert status is not None and status.release_at == 1
     conn.close()
 
 
@@ -731,14 +739,15 @@ def test_terminal_reaction_does_not_hide_future_retry_release() -> None:
         )
         conn.commit()
 
-        assert _reaction_release_at(conn, 100) == 120
+        status = _reaction_status(conn, 100)
+        assert status is not None and status.release_at == 120
         assert _reaction_candidates(conn, stale_before_utc=100, limit=5) == []
         assert _reaction_candidates(conn, stale_before_utc=120, limit=5) == [(1, 2, 1, None)]
     finally:
         conn.close()
 
 
-def test_read_at_status_cache_keeps_release_without_requerying() -> None:
+def test_read_at_status_uses_one_release_query_per_selection() -> None:
     conn = _make_db()
     conn.executescript(
         """
@@ -770,7 +779,7 @@ def test_read_at_status_cache_keeps_release_without_requerying() -> None:
     assert second is not None and second.release_at == 0
     assert third is not None and third.release_at == 0
     assert fourth is not None and fourth.release_at == 0
-    assert sum("MIN(CASE WHEN f.dialog_id IS NULL" in query for query in queries) == 6
+    assert sum("MIN(CASE WHEN f.dialog_id IS NULL" in query for query in queries) == 4
     conn.close()
 
 
@@ -918,7 +927,8 @@ def test_broadcast_reaction_details_are_excluded_from_all_scheduler_paths() -> N
             (2, 1, 1, None),
             (3, 1, 1, None),
         ]
-        assert _next_release_at(conn, _NEXT_REACTION_RELEASE_SQL, (0,)) == 200
+        status = _reaction_status(conn, 1000)
+        assert status is not None and status.release_at == 200
 
         claimed = _claim_reaction_pages(
             conn,
@@ -1272,7 +1282,6 @@ async def test_witness_invalidated_during_rpc_cannot_advance_cutoff(change: str)
 
     accepted: list[str] = []
     await _refresh_stale_read_at_facts(
-        conn,
         Gateway(),
         20,
         [ReadMessage(message_id=1, sent_at=100, dialog_id=20, out=1)],
@@ -1414,7 +1423,6 @@ async def test_fresh_recheck_skip_is_counted_separately(
 
     metrics: dict[str, int] = {}
     await _refresh_stale_read_at_facts(
-        conn,
         Gateway(),
         20,
         [ReadMessage(message_id=1, sent_at=1000, dialog_id=20, out=1)],
@@ -1501,7 +1509,6 @@ async def test_corrected_invalid_witness_during_rpc_is_not_quarantined() -> None
 
     accepted: list[str] = []
     await _refresh_stale_read_at_facts(
-        conn,
         Gateway(),
         20,
         [ReadMessage(message_id=1, sent_at=300, dialog_id=20, out=1)],

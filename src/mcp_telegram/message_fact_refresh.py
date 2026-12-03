@@ -17,7 +17,7 @@ from typing import cast
 from .models import ReadMessage
 from .reactions import ReactionDetailRefresher
 from .sqlite_writer import SQLiteWriter
-from .sync_transactions import write_transaction
+from .sync_transactions import read_snapshot, write_transaction
 from .telegram_demand import (
     AcquisitionKind,
     DemandStatus,
@@ -27,7 +27,7 @@ from .telegram_demand import (
     durable_demand_context,
 )
 from .telegram_demand_progress import SliceOutcome, SliceOutcomeKind, WorkKey, WorkRevision
-from .telegram_fact_queries import enrich_read_at
+from .telegram_fact_queries import refresh_read_at_facts
 from .telegram_read_receipts import READ_AT_REQUEST_METHOD, READ_RECEIPT_REQUEST_METHOD
 from .telegram_reading import READ_DATE_REASONS, TelegramReadReceiptGateway
 from .telegram_rpc_consumers import DemandKind
@@ -72,10 +72,6 @@ ORDER BY
 LIMIT ?
 """
 
-# ponytail: New read-at facts may take up to 60 seconds to become visible to scheduling.
-_REACTION_DISCOVERY_REFRESH_SECONDS = 60
-
-
 _READ_AT_CANDIDATES_SQL = """
 SELECT m.dialog_id, m.message_id, m.sent_at
 FROM messages m
@@ -95,33 +91,6 @@ WHERE sd.status = 'synced'
   AND (f.dialog_id IS NULL OR (f.next_attempt_at IS NOT NULL AND f.next_attempt_at <= ?))
 ORDER BY m.sent_at DESC, m.dialog_id, m.message_id
 LIMIT ?
-"""
-
-
-_NEXT_REACTION_RELEASE_SQL = """
-SELECT MIN(
-  CASE
-    WHEN d.dialog_id IS NULL OR d.aggregate_generation < a.generation OR d.status = 'stale' THEN 0
-    ELSE COALESCE(d.next_attempt_at, ?)
-  END
-)
-FROM message_reaction_aggregate_state a
-JOIN synced_dialogs sd ON sd.dialog_id=a.dialog_id AND sd.status='synced'
-  AND NOT EXISTS (
-      SELECT 1 FROM dialogs directory
-      WHERE directory.dialog_id=a.dialog_id AND directory.type='channel'
-  )
-JOIN full_history_enrollment fhe ON fhe.dialog_id=a.dialog_id AND fhe.enabled=1
-LEFT JOIN message_reaction_event_status d ON d.dialog_id=a.dialog_id AND d.message_id=a.message_id
-WHERE EXISTS (
-    SELECT 1 FROM messages m
-    WHERE m.dialog_id=a.dialog_id AND m.message_id=a.message_id AND m.is_deleted=0
-  )
-  AND a.can_see_list IS NOT 0
-  AND (a.aggregate_row_count > 0 OR d.status IN ('partial','unavailable'))
-  AND (d.dialog_id IS NULL OR d.aggregate_generation < a.generation
-       OR d.status = 'stale'
-       OR (d.status IN ('partial','unavailable') AND d.next_attempt_at IS NOT NULL))
 """
 
 
@@ -233,17 +202,6 @@ def _reaction_pacing_release_at(conn: sqlite3.Connection) -> float | None:
     return None if row is None else float(cast(int | float, row[0]))
 
 
-def _reaction_release_at(conn: sqlite3.Connection, now: float) -> float | None:
-    """Combine raw reaction due state with the durable pacing window."""
-    pacing_release = _reaction_pacing_release_at(conn)
-    if pacing_release is not None and pacing_release > now:
-        return pacing_release
-    raw_release = _next_release_at(conn, _NEXT_REACTION_RELEASE_SQL, (0,))
-    if raw_release is None:
-        return None
-    return raw_release if pacing_release is None else max(raw_release, pacing_release)
-
-
 class MessageFactRefreshDemandAdapter(DurableDemandAdapter):
     """Read the durable optional-fact candidate state.
 
@@ -268,37 +226,40 @@ class MessageFactRefreshDemandAdapter(DurableDemandAdapter):
         if type(account_id) is not int or account_id <= 0:
             raise ValueError("account_id must be a positive integer")
         self._account_id = account_id
-        self._read_at_release_at: float | None = None
-        self._read_at_checked_at: float | None = None
         self._reaction_candidate_limit = min(
             policy.reaction_max_messages_per_cycle, policy.reaction_detail_max_pages_per_cycle
         )
 
     def _selected(
-        self, now: float, excluded: frozenset[WorkRevision] = frozenset(), *, target: str | None = None
+        self,
+        conn: sqlite3.Connection,
+        now: float,
+        excluded: frozenset[WorkRevision] = frozenset(),
+        *,
+        target: str | None = None,
     ) -> tuple[WorkRevision, str, _ReactionCandidate | ReadMessage] | None:
         if target is not None:
             if target.startswith("reaction:"):
-                return self._reaction_selection(now, excluded, target=target)[0]
+                return self._reaction_selection(conn, now, excluded, target=target)[0]
             if target.startswith("read_at:"):
-                return self._read_at_selection(now, excluded, target=target)
+                return self._read_at_selection(conn, now, excluded, target=target)
             return None
-        selected, fallback = self._reaction_selection(now, excluded, target=target)
-        return selected or self._read_at_selection(now, excluded, target=target) or fallback
+        selected, fallback = self._reaction_selection(conn, now, excluded, target=target)
+        return selected or self._read_at_selection(conn, now, excluded, target=target) or fallback
 
     def _reaction_selection(
-        self, now: float, excluded: frozenset[WorkRevision], *, target: str | None = None
+        self, conn: sqlite3.Connection, now: float, excluded: frozenset[WorkRevision], *, target: str | None = None
     ) -> tuple[
         tuple[WorkRevision, str, _ReactionCandidate | ReadMessage] | None,
         tuple[WorkRevision, str, _ReactionCandidate | ReadMessage] | None,
     ]:
         future_reaction: tuple[WorkRevision, str, _ReactionCandidate | ReadMessage] | None = None
-        pacing_release = _reaction_pacing_release_at(self._deps.conn)
+        pacing_release = _reaction_pacing_release_at(conn)
         limit = max(
             5, self._reaction_candidate_limit, _excluded_sibling_count(excluded, self.demand_kind, self._account_id) + 1
         )
         candidates = _reaction_candidates(
-            self._deps.conn,
+            conn,
             stale_before_utc=2**63 - 1,
             limit=limit,
             keys=None if target is None else [_parse_work_target(target, "reaction")],
@@ -306,6 +267,7 @@ class MessageFactRefreshDemandAdapter(DurableDemandAdapter):
         for dialog_id, message_id, generation, offset in candidates:
             selected, delayed = self._reaction_candidate_work(
                 (dialog_id, message_id, generation, offset),
+                conn=conn,
                 now=now,
                 pacing_release=pacing_release,
                 excluded=excluded,
@@ -329,6 +291,7 @@ class MessageFactRefreshDemandAdapter(DurableDemandAdapter):
         self,
         candidate: _ReactionCandidate,
         *,
+        conn: sqlite3.Connection,
         now: float,
         pacing_release: float | None,
         excluded: frozenset[WorkRevision],
@@ -336,7 +299,7 @@ class MessageFactRefreshDemandAdapter(DurableDemandAdapter):
         dialog_id, message_id = candidate[:2]
         state = cast(
             tuple[object, ...] | None,
-            self._deps.conn.execute(
+            conn.execute(
                 "SELECT next_attempt_at FROM message_reaction_event_status WHERE dialog_id=? AND message_id=?",
                 (dialog_id, message_id),
             ).fetchone(),
@@ -348,10 +311,10 @@ class MessageFactRefreshDemandAdapter(DurableDemandAdapter):
         return (selected if not delayed and available else None), delayed and available
 
     def _read_at_selection(
-        self, now: float, excluded: frozenset[WorkRevision], *, target: str | None = None
+        self, conn: sqlite3.Connection, now: float, excluded: frozenset[WorkRevision], *, target: str | None = None
     ) -> tuple[WorkRevision, str, _ReactionCandidate | ReadMessage] | None:
         read_at = _read_at_candidates(
-            self._deps.conn,
+            conn,
             stale_before_utc=2**63 - 1 if target is not None else int(now),
             limit=max(
                 5,
@@ -363,7 +326,7 @@ class MessageFactRefreshDemandAdapter(DurableDemandAdapter):
         for message in read_at:
             row = cast(
                 tuple[object] | None,
-                self._deps.conn.execute(
+                conn.execute(
                     "SELECT status, read_at, reason FROM message_read_facts WHERE dialog_id=? AND message_id=?",
                     (message.dialog_id, message.message_id),
                 ).fetchone(),
@@ -384,11 +347,22 @@ class MessageFactRefreshDemandAdapter(DurableDemandAdapter):
         target: str | None = None,
     ) -> DemandStatus | None:
         """Return the first missing or TTL-expired candidate release boundary."""
-        selected_item = self._selected(now, excluded, target=target)
+        return self._status(self._deps.conn, now, excluded, target=target)
+
+    def snapshot_status(
+        self, conn: sqlite3.Connection, now: float, excluded: frozenset[WorkRevision]
+    ) -> DemandStatus | None:
+        with read_snapshot(conn):
+            return self._status(conn, now, excluded)
+
+    def _status(
+        self, conn: sqlite3.Connection, now: float, excluded: frozenset[WorkRevision], *, target: str | None = None
+    ) -> DemandStatus | None:
+        selected_item = self._selected(conn, now, excluded, target=target)
         if selected_item is None:
             return None
         selected, selected_kind, _ = selected_item
-        release_at = self._selection_release_at(now, selected_item, target=target)
+        release_at = self._selection_release_at(conn, now, selected_item, target=target)
         return DemandStatus(
             release_at=release_at,
             selected=selected,
@@ -397,6 +371,7 @@ class MessageFactRefreshDemandAdapter(DurableDemandAdapter):
 
     def _selection_release_at(
         self,
+        conn: sqlite3.Connection,
         now: float,
         selected_item: tuple[WorkRevision, str, _ReactionCandidate | ReadMessage],
         *,
@@ -404,61 +379,40 @@ class MessageFactRefreshDemandAdapter(DurableDemandAdapter):
     ) -> float:
         _, selected_kind, candidate = selected_item
         if selected_kind == "read_at":
-            if target is None:
-                self._message_fact_release_at(now)
             return (
-                self._read_at_target_release(cast(ReadMessage, candidate))
+                self._read_at_target_release(conn, cast(ReadMessage, candidate))
                 if target is not None
-                else self._read_at_selection_release(now)
+                else self._read_at_selection_release(conn, now)
             )
         if selected_kind == "reaction":
-            return self._reaction_selection_release(cast(_ReactionCandidate, candidate))
-        return self._message_fact_release_at(now)
+            return self._reaction_selection_release(conn, cast(_ReactionCandidate, candidate))
+        raise AssertionError("unknown message fact selection")
 
-    def _message_fact_release_at(self, now: float) -> float:
-        releases: list[float] = []
-        if self._policy.reaction_max_messages_per_cycle > 0:
-            reaction_release = _reaction_release_at(self._deps.conn, now)
-            if reaction_release is not None:
-                releases.append(reaction_release)
-        if self._policy.read_at_max_messages_per_cycle > 0 and (
-            self._read_at_checked_at is None or now - self._read_at_checked_at >= _REACTION_DISCOVERY_REFRESH_SECONDS
-        ):
-            self._read_at_release_at = _next_release_at(
-                self._deps.conn,
-                _NEXT_READ_AT_RELEASE_SQL,
-                (),
-            )
-            self._read_at_checked_at = self._deps.clock()
-        if self._policy.read_at_max_messages_per_cycle > 0 and self._read_at_release_at is not None:
-            releases.append(self._read_at_release_at)
-        return min(releases, default=now)
-
-    def _read_at_target_release(self, target: ReadMessage) -> float:
+    def _read_at_target_release(self, conn: sqlite3.Connection, target: ReadMessage) -> float:
         row = cast(
             tuple[object] | None,
-            self._deps.conn.execute(
+            conn.execute(
                 "SELECT next_attempt_at FROM message_read_facts WHERE dialog_id=? AND message_id=?",
                 (target.dialog_id, target.message_id),
             ).fetchone(),
         )
         return 0.0 if row is None or row[0] is None else float(cast(int | float, row[0]))
 
-    def _read_at_selection_release(self, now: float) -> float:
-        release_at = _next_release_at(self._deps.conn, _NEXT_READ_AT_RELEASE_SQL, ())
+    def _read_at_selection_release(self, conn: sqlite3.Connection, now: float) -> float:
+        release_at = _next_release_at(conn, _NEXT_READ_AT_RELEASE_SQL, ())
         return now if release_at is None else release_at
 
-    def _reaction_selection_release(self, target: _ReactionCandidate) -> float:
+    def _reaction_selection_release(self, conn: sqlite3.Connection, target: _ReactionCandidate) -> float:
         dialog_id, message_id, _, _ = target
         row = cast(
             tuple[object, ...] | None,
-            self._deps.conn.execute(
+            conn.execute(
                 "SELECT next_attempt_at FROM message_reaction_event_status WHERE dialog_id=? AND message_id=?",
                 (dialog_id, message_id),
             ).fetchone(),
         )
         retry_at = 0.0 if row is None or row[0] is None else float(cast(int | float, row[0]))
-        pacing_release = _reaction_pacing_release_at(self._deps.conn)
+        pacing_release = _reaction_pacing_release_at(conn)
         return max(retry_at, pacing_release or 0.0)
 
     async def run_slice(self, budget: RpcAttemptBudget) -> SliceOutcome:
@@ -469,21 +423,21 @@ class MessageFactRefreshDemandAdapter(DurableDemandAdapter):
         selected = budget.selected
         if selected is None:
             raise ValueError("message fact demand requires a selected revision")
-        readiness = self._slice_readiness(budget, selected, now)
-        if readiness is not None:
-            return readiness
-        current = self._selected(now, target=selected.key.target)
-        if current is None or current[0] != selected:
-            return SliceOutcome(selected, SliceOutcomeKind.STALE)
-        return await self._run_selected_slice(budget, selected, current, now)
-
-    def _slice_readiness(self, budget: RpcAttemptBudget, selected: WorkRevision, now: float) -> SliceOutcome | None:
-        status = self.status(now, target=selected.key.target)
-        if status is None or status.selected != selected:
+        current, status = await self._deps.writer.run(lambda conn: self._validate_selected(conn, selected, now))
+        if current is None or status is None or status.selected != selected:
             return SliceOutcome(selected, SliceOutcomeKind.STALE)
         if not status.is_ready(now) or (budget.exhausted and not budget.can_prepare_retry):
             return SliceOutcome(selected, SliceOutcomeKind.DEFERRED)
-        return None
+        return await self._run_selected_slice(budget, selected, current, now)
+
+    def _validate_selected(
+        self, conn: sqlite3.Connection, selected: WorkRevision, now: float
+    ) -> tuple[tuple[WorkRevision, str, _ReactionCandidate | ReadMessage] | None, DemandStatus | None]:
+        current = self._selected(conn, now, target=selected.key.target)
+        if current is None or current[0] != selected:
+            return None, None
+        release_at = self._selection_release_at(conn, now, current, target=selected.key.target)
+        return current, DemandStatus(release_at=release_at, selected=current[0])
 
     async def _run_selected_slice(
         self,
@@ -499,8 +453,6 @@ class MessageFactRefreshDemandAdapter(DurableDemandAdapter):
         read_at_due = selected_kind == "read_at"
         accepted_revisions: list[str] = []
         terminal_revisions: set[str] = set()
-        if read_at_due:
-            self._read_at_checked_at = None
         with durable_demand_context(DemandKind.MESSAGE_FACT_REFRESH):
             with rpc_attempt_budget(budget):
                 await refresh_message_facts_once(
@@ -970,13 +922,15 @@ async def _refresh_read_at_cycle(  # noqa: PLR0913 - accepted receipt capture is
     messages = (
         list(candidates)
         if candidates is not None
-        else _read_at_candidates(
-            deps.conn,
-            stale_before_utc=checked_at,
-            limit=policy.read_at_max_messages_per_cycle,
+        else await deps.writer.run(
+            lambda conn: _read_at_candidates(
+                conn, stale_before_utc=checked_at, limit=policy.read_at_max_messages_per_cycle
+            )
         )
     )
-    terminal_suppressed = _terminal_read_at_suppressed(deps.conn)
+    terminal_suppressed, cutoff_backlog_suppressed = await deps.writer.run(
+        lambda conn: (_terminal_read_at_suppressed(conn), _cutoff_backlog_suppressed(conn, checked_at))
+    )
     cycle_metrics = {
         "first_attempts": 0,
         "retry_attempts": 0,
@@ -984,7 +938,7 @@ async def _refresh_read_at_cycle(  # noqa: PLR0913 - accepted receipt capture is
         "message_too_old_responses": 0,
         "invalid_cutoff_witnesses": 0,
         "locally_classified": 0,
-        "cutoff_backlog_suppressed": _cutoff_backlog_suppressed(deps.conn, checked_at),
+        "cutoff_backlog_suppressed": cutoff_backlog_suppressed,
         "cutoff_skipped": 0,
         "fresh_skipped": 0,
     }
@@ -1038,7 +992,7 @@ async def _process_read_at_groups(  # noqa: PLR0913 - exact receipt inputs are e
     measurement_complete = True
     for index, grouped in enumerate(grouped_messages):
         counts: list[int] = []
-        await enrich_read_at(
+        await refresh_read_at_facts(
             deps.conn,
             deps.read_receipt_gateway,
             grouped[0].dialog_id,
