@@ -15,7 +15,7 @@ import conftest
     ("cov_source", "no_cov", "hard_limit", "expected_soft"),
     [
         (None, False, resource.RLIM_INFINITY, 512 * 1024 * 1024),
-        ("src/mcp_telegram", False, resource.RLIM_INFINITY, 1280 * 1024 * 1024),
+        ("src/mcp_telegram", False, resource.RLIM_INFINITY, 1536 * 1024 * 1024),
         ("src/mcp_telegram", True, resource.RLIM_INFINITY, 512 * 1024 * 1024),
         ("src/mcp_telegram", True, 256 * 1024 * 1024, 256 * 1024 * 1024),
         ("src/mcp_telegram", False, 768 * 1024 * 1024, 768 * 1024 * 1024),
@@ -55,7 +55,7 @@ def test_live_pytest_process_uses_budget_from_coverage_options(pytestconfig: pyt
     soft_limit, hard_limit = resource.getrlimit(resource.RLIMIT_AS)
     cov_source = pytestconfig.getoption("cov_source", default=None)
     no_cov = pytestconfig.getoption("no_cov", default=False)
-    expected = 1280 * 1024 * 1024 if cov_source and not no_cov else 512 * 1024 * 1024
+    expected = 1536 * 1024 * 1024 if cov_source and not no_cov else 512 * 1024 * 1024
     if hard_limit != resource.RLIM_INFINITY:
         expected = min(expected, hard_limit)
     assert soft_limit == expected
@@ -64,7 +64,7 @@ def test_live_pytest_process_uses_budget_from_coverage_options(pytestconfig: pyt
 @pytest.mark.skipif(sys.platform != "linux", reason="uses Linux process memory accounting")
 def test_coverage_budget_allows_thread_at_observed_virtual_peak() -> None:
     _, hard = resource.getrlimit(resource.RLIMIT_AS)
-    if hard != resource.RLIM_INFINITY and hard < 1280 * 1024 * 1024:
+    if hard != resource.RLIM_INFINITY and hard < 1536 * 1024 * 1024:
         pytest.skip("inherited hard limit cannot accommodate coverage budget")
     program = r"""
 import mmap, resource, sys, threading
@@ -73,7 +73,7 @@ resource.setrlimit(resource.RLIMIT_AS, (cap, cap))
 threading.stack_size(16 * 1024 * 1024)
 def status(name):
     return int(next(line.split()[1] for line in open('/proc/self/status') if line.startswith(name + ':'))) * 1024
-target = (1024 - 14) * 1024 * 1024
+target = 1_302_844 * 1024
 mapping = mmap.mmap(-1, target - status('VmSize'))
 assert status('VmRSS') < 64 * 1024 * 1024
 try:
@@ -87,7 +87,7 @@ else:
     print('started')
 """
     outcomes = []
-    for cap in (1024, 1280):
+    for cap in (1280, 1536):
         result = subprocess.run([sys.executable, "-c", program, str(cap)], capture_output=True, text=True, check=True)
         outcomes.append(result.stdout.strip())
     assert outcomes == ["refused", "started"]
