@@ -334,39 +334,23 @@ _LIST_DIALOG_MESSAGE_AGGREGATES_SQL = """
 WITH selected_dialogs AS MATERIALIZED (
     SELECT CAST(value AS INTEGER) AS dialog_id
     FROM json_each(:dialog_ids_json)
-), message_aggregates AS (
-    SELECT
-        ids.dialog_id,
-        SUM(CASE WHEN m.is_deleted = 0 THEN 1 ELSE 0 END) AS local_message_count,
-        SUM(CASE
-            WHEN sd.status = 'synced'
-             AND m.is_deleted = 0
-             AND m.is_service = 0
-             AND m."out" = 0
-             AND m.message_id > COALESCE(sd.read_inbox_max_id, -1)
-            THEN 1 ELSE 0 END
-        ) AS unread_in,
-        SUM(CASE
-            WHEN sd.status = 'synced'
-             AND m.is_deleted = 0
-             AND m.is_service = 0
-             AND m."out" = 1
-             AND m.message_id > COALESCE(sd.read_outbox_max_id, -1)
-            THEN 1 ELSE 0 END
-        ) AS unread_out
-    FROM selected_dialogs ids
-    LEFT JOIN synced_dialogs sd USING(dialog_id)
-    CROSS JOIN messages m
-    WHERE m.dialog_id = ids.dialog_id
-    GROUP BY ids.dialog_id
 )
 SELECT
     ids.dialog_id,
-    COALESCE(a.local_message_count, 0) AS local_message_count,
-    COALESCE(a.unread_in, 0) AS unread_in,
-    COALESCE(a.unread_out, 0) AS unread_out
+    (SELECT COUNT(*) FROM messages m
+     WHERE m.dialog_id = ids.dialog_id AND m.is_deleted = 0) AS local_message_count,
+    CASE WHEN sd.status = 'synced' THEN
+        (SELECT COUNT(*) FROM messages m
+         WHERE m.dialog_id = ids.dialog_id AND m.is_deleted = 0 AND m.is_service = 0
+           AND m."out" = 0 AND m.message_id > COALESCE(sd.read_inbox_max_id, -1))
+    ELSE 0 END AS unread_in,
+    CASE WHEN sd.status = 'synced' THEN
+        (SELECT COUNT(*) FROM messages m
+         WHERE m.dialog_id = ids.dialog_id AND m.is_deleted = 0 AND m.is_service = 0
+           AND m."out" = 1 AND m.message_id > COALESCE(sd.read_outbox_max_id, -1))
+    ELSE 0 END AS unread_out
 FROM selected_dialogs ids
-LEFT JOIN message_aggregates a USING(dialog_id)
+LEFT JOIN synced_dialogs sd USING(dialog_id)
 """
 
 # Unread summary is intentionally sourced only from the persisted Telegram

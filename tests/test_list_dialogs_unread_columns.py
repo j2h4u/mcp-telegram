@@ -380,11 +380,10 @@ async def test_list_dialogs_candidate_aggregate_filters_before_messages() -> Non
         )
         aggregate_details = [cast(str, row[3]) for row in aggregate_plan]
         message_access = [detail for detail in aggregate_details if re.search(r"\b(?:SCAN|SEARCH) m\b", detail)]
-        assert len(message_access) == 1
-        assert "SEARCH" in message_access[0]
-        assert "dialog_id=?" in message_access[0]
-        assert "COVERING INDEX idx_messages_dialog_summary" in message_access[0]
-        assert "SCAN m" not in message_access[0]
+        assert len(message_access) == 3
+        assert all("SEARCH m USING COVERING INDEX idx_messages_dialog_summary" in detail for detail in message_access)
+        assert all("dialog_id=? AND is_deleted=?" in detail for detail in message_access)
+        assert sum("is_service=? AND out=? AND message_id>?" in detail for detail in message_access) == 2
         no_message_row = cast(
             sqlite3.Row | None,
             conn.execute(
@@ -408,6 +407,28 @@ async def test_list_dialogs_candidate_aggregate_filters_before_messages() -> Non
         finally:
             conn.set_progress_handler(None, 0)
         assert vm_steps < 100_000
+
+
+def test_dialog_aggregate_counts_retained_and_unread_messages() -> None:
+    with _make_db() as conn:
+        for dialog_id, status in ((1, "synced"), (2, "access_lost"), (3, "syncing")):
+            _insert_synced_dialog(conn, dialog_id, status=status, read_inbox_max_id=None, read_outbox_max_id=2)
+        for dialog_id in (1, 2, 3, 4):
+            conn.executemany(
+                "INSERT INTO messages (dialog_id,message_id,sent_at,out,is_service,is_deleted) VALUES (?,?,0,?,?,?)",
+                [
+                    (dialog_id, 1, 0, 0, 0),
+                    (dialog_id, 2, 1, 0, 0),
+                    (dialog_id, 3, 1, 0, 0),
+                    (dialog_id, 4, 0, 1, 0),
+                    (dialog_id, 5, 1, 0, 1),
+                ],
+            )
+        rows = cast(
+            list[tuple[int, int, int, int]],
+            conn.execute(_LIST_DIALOG_MESSAGE_AGGREGATES_SQL, {"dialog_ids_json": "[1,2,3,4,5]"}).fetchall(),
+        )
+        assert rows == [(1, 4, 1, 1), (2, 4, 0, 0), (3, 4, 0, 0), (4, 4, 0, 0), (5, 0, 0, 0)]
 
 
 async def test_list_dialogs_empty_final_selection_skips_message_aggregate() -> None:

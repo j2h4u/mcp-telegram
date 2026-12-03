@@ -1616,8 +1616,18 @@ class ReadingService:
         source = self._conn if conn is None else conn
         return own_only_basis_by_dialog(source)
 
+    @staticmethod
+    def _scheduled_directory_coverage(
+        conn: sqlite3.Connection, coverage: dict[str, object] | None
+    ) -> dict[str, object]:
+        return coverage if coverage is not None else read_dialog_directory_coverage(conn).to_wire()
+
     def _scheduled_account_coverage(
-        self, conn: sqlite3.Connection | None = None, *, account_id: int | None = None
+        self,
+        conn: sqlite3.Connection | None = None,
+        *,
+        account_id: int | None = None,
+        directory_coverage: dict[str, object] | None = None,
     ) -> tuple[int, dict[str, object]] | dict[str, object]:
         """Read scheduled account and baseline coverage without acquiring or mutating facts."""
         source = self._conn if conn is None else conn
@@ -1643,7 +1653,7 @@ class ReadingService:
                     "error": "scheduled_account_mismatch",
                     "message": "The local scheduled queue account does not match the verified Telegram account.",
                 }
-            directory = read_dialog_directory_coverage(source).to_wire()
+            directory = self._scheduled_directory_coverage(source, directory_coverage)
             state_count_rows = cast(
                 list[tuple[object, object]],
                 source.execute(
@@ -3692,7 +3702,7 @@ class ReadingService:
         return req.get("order") or ("last_message_at_desc" if req.get("folder_id") is not None else "dialog_id_asc")
 
     def _directory_account_coverage(self, conn: sqlite3.Connection, account: int, directory: dict) -> dict[str, object]:
-        result = self._scheduled_account_coverage(conn, account_id=account)
+        result = self._scheduled_account_coverage(conn, account_id=account, directory_coverage=directory)
         if not isinstance(result, dict):
             return result[1]
         return {
@@ -4010,7 +4020,7 @@ class ReadingService:
             )
 
     def _legacy_scheduled_coverage(self, conn: sqlite3.Connection, directory_coverage: dict) -> tuple[dict, dict]:
-        coverage_result = self._scheduled_account_coverage(conn)
+        coverage_result = self._scheduled_account_coverage(conn, directory_coverage=directory_coverage)
         if isinstance(coverage_result, dict):
             return {}, {
                 "state": "unknown",

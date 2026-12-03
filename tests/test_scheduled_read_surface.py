@@ -5,11 +5,14 @@ import sqlite3
 import time
 from collections.abc import AsyncIterator, Iterator, Mapping
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Literal, cast
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from mcp_telegram import dialog_directory_coverage
+from mcp_telegram.auth_scope import AUTH_SCOPE_VERSION, TelegramAuthScope
 from mcp_telegram.fts import INSERT_FTS_SQL, stem_text
 from mcp_telegram.pagination import decode_navigation_token, encode_history_navigation, encode_search_navigation
 from mcp_telegram.reading import ReadingService
@@ -28,6 +31,7 @@ from tests.test_daemon_api import (
     _seed_dialog_row,
     make_server,
 )
+from tests.test_mcp_account_protection import _local_daemon
 
 FUTURE_BASE = int(time.time()) + 86_400
 LIFECYCLE_FIELDS = {
@@ -48,6 +52,45 @@ EXTENDED_LIFECYCLE_FIELDS = {
     "dialog_name_source",
     "dialog_type",
 }
+
+
+@pytest.mark.parametrize("arguments", [{}, {"navigation": "start"}], ids=["legacy", "page"])
+async def test_list_dialogs_reuses_directory_coverage_in_scheduled_projection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arguments: dict[str, object]
+) -> None:
+    daemon, conn, feedback, _ = _local_daemon(tmp_path, object())
+    try:
+        conn.execute("UPDATE dialog_directory_state SET account_id=42 WHERE singleton=1")
+        conn.execute("UPDATE dialog_directory_publication SET account_id=42,generation=1 WHERE singleton=1")
+        conn.execute("UPDATE scheduled_sync_state SET account_id=42,directory_generation=1 WHERE key='account'")
+        conn.executemany(
+            "INSERT INTO dialogs(dialog_id,name,type,identity_complete) VALUES (?,?,?,1)",
+            [(101, "first", "user"), (102, "second", "user")],
+        )
+        conn.commit()
+        daemon.self_id = 42
+        await daemon._publish_auth_scope(TelegramAuthScope(AUTH_SCOPE_VERSION, 42, 2, 99))
+        expected = dialog_directory_coverage.read_dialog_directory_coverage(conn).to_wire()
+        calls = 0
+        original = dialog_directory_coverage.read_dialog_identity_coverage_aggregate
+
+        def count_aggregate(reader: sqlite3.Connection) -> tuple[object, object, object, object] | None:
+            nonlocal calls
+            calls += 1
+            return original(reader)
+
+        monkeypatch.setattr(dialog_directory_coverage, "read_dialog_identity_coverage_aggregate", count_aggregate)
+        result = await daemon._list_dialogs(arguments)
+        assert result["ok"] is True
+        data = result["data"]
+        assert [row["id"] for row in data["dialogs"]] == [101, 102]
+        assert data["directory_coverage"] == expected
+        assert data["scheduled_coverage"]["directory_coverage"] == expected
+        assert data["scheduled_coverage"]["state"] == "partial"
+        assert calls == 1
+    finally:
+        conn.close()
+        feedback.close()
 
 
 def _create_draft_projection(conn: sqlite3.Connection) -> None:

@@ -21,6 +21,10 @@ class _StaleReactionWriterError(Exception):
     """Abort an owned unit when its final generation CAS fails."""
 
 
+def _cancelled(event: asyncio.Event | None) -> bool:
+    return event is not None and event.is_set()
+
+
 @dataclass(frozen=True, slots=True)
 class ReactionDetailPolicy:
     unavailable_retry_seconds: int = 600
@@ -103,23 +107,18 @@ class ReactionDetailRefresher:
         if self._conn.in_transaction:
             raise RuntimeError("reaction detail refresh requires an idle connection")
         when = int(self._now() if now is None else now)
-        if cancellation_event is not None and cancellation_event.is_set():
+        if _cancelled(cancellation_event):
             return ReactionDetailResult("cancelled")
-        visibility = cast(
-            tuple[int | None] | None,
-            self._conn.execute(
-                "SELECT can_see_list FROM message_reaction_aggregate_state WHERE dialog_id=? AND message_id=?",
-                (dialog_id, message_id),
-            ).fetchone(),
-        )
-        if visibility is not None and visibility[0] == 0:
+        state = await self._writer.run(lambda conn: self._read_expected_state(conn, dialog_id, message_id, generation))
+        if _cancelled(cancellation_event):
+            return ReactionDetailResult("cancelled")
+        if state is None:
             return ReactionDetailResult("unavailable", failure_kind="visibility_unavailable")
-        state = self._expected_state(self._conn, dialog_id, message_id, generation)
         if not state.matches_request(generation, offset):
             return ReactionDetailResult("stale_writer")
         self._observe("reaction.detail", "attempt")
         fetched = await self._fetch_page(entity, message_id, offset)
-        if cancellation_event is not None and cancellation_event.is_set():
+        if _cancelled(cancellation_event):
             return ReactionDetailResult("cancelled")
         result = await self._writer.run(
             lambda conn: self._persist_fetch_result(
@@ -131,6 +130,20 @@ class ReactionDetailRefresher:
         )
         self._observe_result(result, fetched)
         return result
+
+    def _read_expected_state(
+        self, conn: sqlite3.Connection, dialog_id: int, message_id: int, generation: int
+    ) -> _ExpectedDetailState | None:
+        visibility = cast(
+            tuple[int | None] | None,
+            conn.execute(
+                "SELECT can_see_list FROM message_reaction_aggregate_state WHERE dialog_id=? AND message_id=?",
+                (dialog_id, message_id),
+            ).fetchone(),
+        )
+        if visibility is not None and visibility[0] == 0:
+            return None
+        return self._expected_state(conn, dialog_id, message_id, generation)
 
     def _observe_result(self, result: ReactionDetailResult, fetched: ReactionDetailFetchResult) -> None:
         """Publish the settled outcome on the loop after owner completion."""

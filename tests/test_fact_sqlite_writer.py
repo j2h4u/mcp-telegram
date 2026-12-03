@@ -3,11 +3,13 @@
 import asyncio
 import sqlite3
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
 import pytest
 
+from mcp_telegram import telegram_fact_queries
 from mcp_telegram.fact_hydration import FactHydrationDemandAdapter, MessageFactHydrationWorker
 from mcp_telegram.hydration_queue import HydrationPriority
 from mcp_telegram.media_hydration import RichCompositionHydrationHandler
@@ -30,7 +32,7 @@ from mcp_telegram.sync_db import ensure_sync_schema
 from mcp_telegram.sync_transactions import write_transaction
 from mcp_telegram.telegram_demand import RpcAttemptBudget
 from mcp_telegram.telegram_demand_progress import SliceOutcomeKind
-from mcp_telegram.telegram_fact_queries import enrich_read_at
+from mcp_telegram.telegram_fact_queries import refresh_read_at_facts
 from mcp_telegram.telegram_reading import ReadDateFetchResult
 from tests.test_fact_demand_adapters import _HydrationHandler
 
@@ -116,13 +118,37 @@ def _seed(conn: sqlite3.Connection) -> None:
 
 
 @pytest.mark.asyncio
-async def test_fact_flows_use_owner_with_readonly_loop_connection(tmp_path: Path) -> None:
+async def test_fact_flows_use_owner_with_readonly_loop_connection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     path = tmp_path / "sync.db"
     ensure_sync_schema(path)
     writer = await SQLiteWriter.open(path)
     conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     loop_thread = threading.get_ident()
     observations: list[tuple[str, str]] = []
+    reads: list[str] = []
+
+    for name in ("stale_read_at_ids",):
+        original = cast(Callable[..., object], getattr(telegram_fact_queries, name))
+
+        def counted(
+            *args: object, _name: str = name, _original: Callable[..., object] = original, **kwargs: object
+        ) -> object:
+            assert threading.get_ident() != loop_thread
+            reads.append(_name)
+            return _original(*args, **kwargs)
+
+        monkeypatch.setattr(telegram_fact_queries, name, counted)
+
+    original_reaction_read = ReactionDetailRefresher._read_expected_state
+
+    def reaction_read(*args: object, **kwargs: object) -> object:
+        assert threading.get_ident() != loop_thread
+        reads.append("reaction")
+        return cast(Callable[..., object], original_reaction_read)(*args, **kwargs)
+
+    monkeypatch.setattr(ReactionDetailRefresher, "_read_expected_state", reaction_read)
 
     class Gateway:
         async def fetch_reaction_page(
@@ -153,7 +179,7 @@ async def test_fact_flows_use_owner_with_readonly_loop_connection(tmp_path: Path
         assert conn.execute("SELECT status FROM message_reaction_event_status").fetchone() == ("complete",)
         assert observations == [("reaction.detail", "attempt"), ("reaction.detail", "complete")]
 
-        enriched = await enrich_read_at(
+        await refresh_read_at_facts(
             conn,
             gateway,
             1,
@@ -163,7 +189,10 @@ async def test_fact_flows_use_owner_with_readonly_loop_connection(tmp_path: Path
             read_at_ttl_seconds=60,
             checked_at=100,
         )
-        assert enriched[0].read_at == 5
+        assert conn.execute("SELECT read_at FROM message_read_facts WHERE dialog_id=1 AND message_id=2").fetchone() == (
+            5,
+        )
+        assert reads == ["reaction", "stale_read_at_ids"]
         worker = MessageFactHydrationWorker(
             object(),
             conn,
@@ -186,5 +215,86 @@ async def test_fact_flows_use_owner_with_readonly_loop_connection(tmp_path: Path
         with pytest.raises(sqlite3.OperationalError, match="readonly"):
             conn.execute("DELETE FROM messages")
     finally:
+        conn.close()
+        await writer.aclose()
+
+
+async def test_read_receipt_selection_does_not_block_loop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "sync.db"
+    ensure_sync_schema(path)
+    writer = await SQLiteWriter.open(path)
+    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    entered, release = threading.Event(), threading.Event()
+    original = telegram_fact_queries.stale_read_at_ids
+
+    def blocked(db: sqlite3.Connection, dialog_id: int, ids: list[int], now: int) -> list[int]:
+        entered.set()
+        assert release.wait(10)
+        return original(db, dialog_id, ids, now)
+
+    class Gateway:
+        async def fetch_outbox_read_date(self, entity: object, message_id: int) -> ReadDateFetchResult:
+            return ReadDateFetchResult(read_at=5, status="complete")
+
+    monkeypatch.setattr(telegram_fact_queries, "stale_read_at_ids", blocked)
+    try:
+        await writer.run(_seed)
+        task = asyncio.create_task(
+            refresh_read_at_facts(
+                conn,
+                Gateway(),
+                1,
+                [ReadMessage(dialog_id=1, message_id=2, sent_at=1, out=1)],
+                writer=writer,
+                dialog_type="user",
+                read_at_ttl_seconds=60,
+                checked_at=100,
+            )
+        )
+        assert await asyncio.to_thread(entered.wait, 5)
+        await asyncio.wait_for(asyncio.sleep(0.01), timeout=2)
+        assert not task.done()
+        release.set()
+        await task
+        assert conn.execute("SELECT read_at FROM message_read_facts WHERE dialog_id=1 AND message_id=2").fetchone() == (
+            5,
+        )
+    finally:
+        release.set()
+        conn.close()
+        await writer.aclose()
+
+
+async def test_reaction_cancelled_while_writer_busy_skips_rpc(tmp_path: Path) -> None:
+    path = tmp_path / "sync.db"
+    ensure_sync_schema(path)
+    writer = await SQLiteWriter.open(path)
+    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    entered, release = threading.Event(), threading.Event()
+    cancelled = asyncio.Event()
+
+    class Gateway:
+        async def fetch_reaction_page(
+            self, entity: object, message_id: int, *, offset: str | None, limit: int
+        ) -> ReactionDetailFetchResult:
+            raise AssertionError("cancelled refresh must not fetch")
+
+    def block(_conn: sqlite3.Connection) -> None:
+        entered.set()
+        assert release.wait(10)
+
+    try:
+        await writer.run(_seed)
+        hold = asyncio.create_task(writer.run(block))
+        assert await asyncio.to_thread(entered.wait, 5)
+        refresher = ReactionDetailRefresher(conn, Gateway(), writer=writer)
+        task = asyncio.create_task(refresher.refresh_one(1, 2, 1, entity=1, cancellation_event=cancelled))
+        await asyncio.sleep(0)
+        cancelled.set()
+        release.set()
+        await hold
+        assert (await task).status == "cancelled"
+    finally:
+        release.set()
         conn.close()
         await writer.aclose()

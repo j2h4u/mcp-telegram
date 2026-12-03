@@ -83,6 +83,7 @@ from mcp_telegram.sync_worker import FullSyncDemandAdapter, FullSyncDmEnrollment
 from mcp_telegram.telegram_demand import (
     AcquisitionKind,
     DemandStatus,
+    DurableDemandAdapter,
     RpcAttemptBudget,
     RpcAttemptBudgetExhaustedError,
     current_demand_token,
@@ -91,6 +92,7 @@ from mcp_telegram.telegram_demand_coordinator import CoordinatorState, TelegramD
 from mcp_telegram.telegram_demand_progress import SliceOutcome, SliceOutcomeKind, WorkKey, WorkRevision
 from mcp_telegram.telegram_image_download import TelegramImageGateway
 from mcp_telegram.telegram_rpc_consumers import (
+    DURABLE_DEMAND_ORDER,
     DemandKind,
     TelegramRpcSource,
     demand_freshness_seconds,
@@ -1139,6 +1141,7 @@ async def test_contact_catalogue_coordinator_uses_current_revision_and_publishes
         DemandKind.DM_DELETION_RECONCILIATION,
         DemandKind.DIALOG_LIGHT_RECONCILIATION,
         DemandKind.READ_RECEIPT_BATCH,
+        DemandKind.MESSAGE_FACT_REFRESH,
     ],
 )
 async def test_composed_delta_snapshot_is_bounded_and_shutdown_waits(  # noqa: PLR0915
@@ -1228,3 +1231,54 @@ def test_delta_snapshot_selects_with_one_statement(
     next_selected = adapter.snapshot_status(dependencies.conn, 1000, frozenset({selected.selected}))
     assert next_selected is not None and next_selected.selected is not None
     assert next_selected.selected.key.target == "dialog:5"
+
+
+@pytest.mark.asyncio
+async def test_message_fact_snapshot_blocked_on_sqlite_keeps_sibling_and_shutdown_responsive(
+    composition_dependencies: tuple[DemandCompositionDependencies, dict[str, object]],
+) -> None:
+    dependencies, _ = composition_dependencies
+    conn = dependencies.conn
+    conn.execute("PRAGMA journal_mode=DELETE")
+    conn.execute("BEGIN EXCLUSIVE")
+    production = build_durable_coordinator(dependencies)
+    reader = production._snapshot_readers[DemandKind.MESSAGE_FACT_REFRESH]
+    started = threading.Event()
+    progressed = asyncio.Event()
+    stop = asyncio.Event()
+
+    def blocked(now: float, excluded: frozenset[WorkRevision]) -> DemandStatus | None:
+        started.set()
+        return reader(now, excluded)
+
+    class Idle:
+        def status(self, now: float, *, excluded: frozenset[WorkRevision] = frozenset()) -> DemandStatus | None:
+            return None
+
+        async def run_slice(self, budget: RpcAttemptBudget) -> SliceOutcome:
+            raise AssertionError("idle")
+
+    class Ready(Idle):
+        def status(self, now: float, *, excluded: frozenset[WorkRevision] = frozenset()) -> DemandStatus | None:
+            selected = WorkRevision(WorkKey(DemandKind.CONTACT_CATALOGUE, 1, "sibling"), "1")
+            return None if selected in excluded else DemandStatus(0, selected=selected)
+
+        async def run_slice(self, budget: RpcAttemptBudget) -> SliceOutcome:
+            progressed.set()
+            assert budget.selected is not None
+            return SliceOutcome(budget.selected, SliceOutcomeKind.NO_PROGRESS)
+
+    adapters = {kind: cast(DurableDemandAdapter, Idle()) for kind in DURABLE_DEMAND_ORDER}
+    adapters[DemandKind.CONTACT_CATALOGUE] = cast(DurableDemandAdapter, Ready())
+    coordinator = TelegramDemandCoordinator(adapters, stop, status_readers={DemandKind.MESSAGE_FACT_REFRESH: blocked})
+    task = asyncio.create_task(coordinator.run())
+    try:
+        assert await asyncio.to_thread(started.wait, 3)
+        await asyncio.wait_for(progressed.wait(), 3)
+        assert not coordinator._snapshot_tasks[DemandKind.MESSAGE_FACT_REFRESH].done()
+        task.cancel()
+        await asyncio.sleep(0.05)
+        assert not task.done()
+    finally:
+        conn.rollback()
+        await asyncio.gather(task, return_exceptions=True)
