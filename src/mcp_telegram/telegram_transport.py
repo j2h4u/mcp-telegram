@@ -289,7 +289,7 @@ class GuardedMTProtoSender(MTProtoSender):
         identity_change: Callable[[], AbstractContextManager[None]] | None = None,
         **kwargs: object,
     ) -> None:
-        if version.__version__ != "1.45.0":
+        if version.__version__ != "1.46.0":
             raise RuntimeError("unsupported Telethon transport contract")
         cast(Callable[..., None], super().__init__)(auth_key, **kwargs)
         self._authority = authority

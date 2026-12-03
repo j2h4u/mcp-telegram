@@ -77,4 +77,4 @@ def test_failed_upgrade_rolls_back_and_retries(tmp_path: Path, monkeypatch: pyte
     sync_db.ensure_sync_schema(path)
     with closing(sqlite3.connect(path)) as conn, conn:
         assert conn.execute("SELECT count(*) FROM hydration_jobs").fetchone() == (0,)
-        assert conn.execute("SELECT max(version) FROM schema_version").fetchone() == (108,)
+        assert conn.execute("SELECT max(version) FROM schema_version").fetchone() == (sync_db._CURRENT_SCHEMA_VERSION,)

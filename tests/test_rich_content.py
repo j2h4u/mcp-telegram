@@ -71,6 +71,10 @@ def test_constructor_inventory_and_separate_native_text() -> None:
     rich = types.RichMessage([types.PageBlockParagraph(types.TextPlain("body"))], [], [])
     assert extract_message_text(SimpleNamespace(message="native", rich_message=rich)) == "native\nbody"
     assert extract_message_text(SimpleNamespace(message="plain", rich_message=None)) == "plain"
+    ton = types.RichMessage([types.PageBlockParagraph(types.TextTonAddress(types.TextPlain("ton address")))], [], [])
+    tree, status, text_status = decode_rich_message(capture_rich_message(ton))
+    assert tree is not None and status == "complete" and text_status == "complete"
+    assert rich_message_text(tree) == "ton address"
 
 
 def test_distinct_semantic_fields_and_nested_placeholder() -> None:

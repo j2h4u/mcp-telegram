@@ -711,7 +711,7 @@ async def test_vendor_intake_waits_for_startup_and_closed_admission_does_not_ack
 
 
 def test_managed_vendor_compatibility_covers_preprocessing_and_all_checkpoint_writers() -> None:
-    assert telethon.__version__ == "1.45.0"
+    assert telethon.__version__ == "1.46.0"
     update_loop = inspect.getsource(TelegramClient._update_loop)
     assert update_loop.count("await self._preprocess_updates(") == 3
     writer = inspect.getsource(TelegramClient._save_states_and_entities)

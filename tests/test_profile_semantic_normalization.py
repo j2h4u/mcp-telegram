@@ -1,4 +1,4 @@
-"""Semantic TL229 coverage, fidelity and authority without Telegram acquisition."""
+"""Semantic TL233 coverage, fidelity and authority without Telegram acquisition."""
 
 import inspect
 import json
@@ -79,7 +79,7 @@ def _schema_value_types(annotation: object) -> set[str]:
 
 
 def test_manifest_exhaustively_matches_installed_recursive_schema() -> None:
-    assert alltlobjects.LAYER == 229
+    assert alltlobjects.LAYER == 233
     queue = deque([types.User, types.UserFull, types.UserEmpty, types.SavedStarGift])
     actual: dict[str, set[str]] = {}
     while queue:
@@ -100,9 +100,16 @@ def test_manifest_exhaustively_matches_installed_recursive_schema() -> None:
         assert all(isinstance(rule.classification, ProfileFieldClass) for rule in schema.fields.values())
         if not inspect.isfunction(cls.__init__):
             continue
-        globals_ = dict(cls.__init__.__globals__)
-        # Telethon 1.45's generated broad alias omits this namespaced definition.
-        globals_["TypeEmojiGameOutcome"] = types.messages.EmojiGameOutcome
+        globals_ = dict(vars(types))
+        globals_.update(cls.__init__.__globals__)
+        # Telethon omits namespaced types from generated type aliases.
+        globals_.update(
+            TypeEmojiGameOutcome=types.messages.EmojiGameOutcome,
+            TypeCard=types.wallet.Card,
+            TypeCardSticker=types.wallet.CardSticker,
+            TypeNftItem=types.wallet.NftItem,
+            TypeNftAttribute=types.wallet.NftAttribute,
+        )
         hints = cast(dict[str, object], typing.get_type_hints(cls.__init__, globalns=globals_))
         flags = set(re.findall(r"_(\w+) = bool\(", inspect.getsource(cls.from_reader)))
         for field, annotation in hints.items():
@@ -186,6 +193,26 @@ def test_nested_business_usernames_emoji_and_profile_flags_are_preserved() -> No
     attribute = cast(list[dict[str, object]], cast(dict[str, object], intro["sticker"])["attributes"])[0]
     assert attribute["stickerset"] == {"constructor": "InputStickerSetShortName", "short_name": "set"}
     assert snapshot.complete
+
+
+def test_layer_233_profile_fields_and_nested_privacy() -> None:
+    user = types.User(id=42, bot_forum_sidebar=True, usernames=[types.Username("alias", deletable=True, expired=True)])
+    full = _full(
+        wallet_card=types.wallet.Card(address="wallet", balance=7),
+        share_theme=types.ShareThemeEmojiBackdrop(backdrop_id=17),
+        note=types.TextWithEntities(text="TON", entities=[types.MessageEntityTonAddress(offset=0, length=3)]),
+    )
+    snapshot = _snapshot(user, full)
+    assert snapshot.complete
+    assert snapshot.schema_layer == 233
+    assert snapshot.fields["user.bot_forum_sidebar"] is True
+    aliases = cast(list[dict[str, object]], snapshot.fields["user.usernames"])
+    assert aliases[0]["deletable"] is True and aliases[0]["expired"] is True
+    assert snapshot.fields["full_user.wallet_card"] == {"constructor": "wallet.Card", "address": "wallet", "balance": 7}
+    assert snapshot.coverage["full_user.wallet_card.address"].classification is ProfileFieldClass.PRIVATE_FACT
+    assert snapshot.fields["full_user.share_theme"] == {"constructor": "ShareThemeEmojiBackdrop", "backdrop_id": 17}
+    note = cast(dict[str, object], snapshot.fields["full_user.note"])
+    assert note["entities"] == [{"constructor": "MessageEntityTonAddress", "offset": 0, "length": 3}]
 
 
 def test_photo_roles_dimensions_video_metadata_and_private_capabilities_are_separate() -> None:

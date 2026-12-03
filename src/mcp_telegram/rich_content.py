@@ -31,6 +31,7 @@ _TEXT_NODES = {
     "TextAutoPhone",
     "TextAutoUrl",
     "TextBankCard",
+    "TextTonAddress",
     "TextBotCommand",
     "TextCashtag",
     "TextHashtag",

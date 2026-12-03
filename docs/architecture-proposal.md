@@ -228,7 +228,7 @@ priority queue with its bounded attempt accounting and deadline. Immediately
 before a write, a synchronous final claim rechecks cancellation, known account
 and method cooldown floors, authentication scope, protection generation and
 pacing. Production transport uses a repository-owned, version-guarded adapter
-for Telethon 1.45 private APIs; it does not patch the installed virtualenv, fork
+for Telethon 1.46 private APIs; it does not patch the installed virtualenv, fork
 Telethon or introduce a competing queue.
 
 Runtime configuration has one fixed compatibility marker:

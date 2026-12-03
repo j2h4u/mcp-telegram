@@ -162,7 +162,7 @@ class ProfileSemanticSnapshot:
     observation: ObservationBoundary
     diagnostics: tuple[str, ...] = ()
     normalization_version: str = NORMALIZATION_VERSION
-    schema_layer: int = 229
+    schema_layer: int = 233
     endpoint: str = FULL_USER_ENDPOINT
 
     def __post_init__(self) -> None:

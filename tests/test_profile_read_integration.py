@@ -155,6 +155,65 @@ async def test_deleted_profile_last_known_at_registered_mcp_boundary(
     await service.shutdown()
 
 
+async def test_formatted_bot_verification_survives_storage_and_registered_mcp(
+    conn: sqlite3.Connection,
+    monkeypatch: pytest.MonkeyPatch,
+    registered_validator: Draft202012Validator,
+) -> None:
+    full = types.UserFull(
+        id=42,
+        settings=types.PeerSettings(),
+        notify_settings=types.PeerNotifySettings(),
+        common_chats_count=0,
+        bot_verification=types.BotVerification(
+            bot_id=7,
+            icon=8,
+            description=types.TextWithEntities("Verified", [types.MessageEntityBold(0, 8)]),
+        ),
+        bot_info=types.BotInfo(
+            verifier_settings=types.BotVerifierSettings(
+                icon=9,
+                company="Company",
+                custom_description=types.TextWithEntities("Custom", [types.MessageEntityItalic(0, 6)]),
+            )
+        ),
+    )
+    snapshot = normalize_semantic_profile(
+        types.User(id=42, first_name="Retained"),
+        full,
+        target_id=42,
+        owner_account_id=77,
+        observation=ObservationBoundary(200, 201),
+    )
+    with write_savepoint(conn):
+        assert store_semantic_snapshot(conn, snapshot, 100) is not None
+    service = _test_service(conn, limits=RefreshLimits(), account_id=77)
+
+    @asynccontextmanager
+    async def connection():
+        async def get_entity_info(**kwargs: object):
+            return await service.get_entity_info(kwargs)
+
+        yield SimpleNamespace(get_entity_info=get_entity_info)
+
+    monkeypatch.setattr(entity_info, "_bounded_daemon_connection", connection)
+    tool = await entity_info.get_entity_info(entity_info.GetEntityInfo(exact_entity_id=42))
+    assert not tool.is_error
+    result = cast(
+        dict, server._project_tool_result("get_entity_info", tool, server._CallTelemetry()).structured_content
+    )
+    registered_validator.validate(result)
+    fields = result["semantic"]["fields"]
+    description = fields["full_user.bot_verification"]["description"]
+    custom = fields["full_user.bot_info"]["verifier_settings"]["custom_description"]
+    assert description["text"]["text"] == "Verified"
+    assert description["entities"] == [{"constructor": "MessageEntityBold", "offset": 0, "length": 8}]
+    assert custom["text"]["text"] == "Custom"
+    assert custom["entities"] == [{"constructor": "MessageEntityItalic", "offset": 0, "length": 6}]
+    assert fields["user.first_name"]["text"] == "Retained"
+    await service.shutdown()
+
+
 def test_last_known_history_requires_original_provenance_and_same_observation(conn: sqlite3.Connection) -> None:
     from mcp_telegram.entity_profile.reader import _last_known_identity
 
