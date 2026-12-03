@@ -8,7 +8,10 @@ default:
     @just --list
 
 # Run all local source checks.
-check: fmt-check lint radon-threshold lock-check typecheck typecheck-pyright import-contracts module-boundaries semantic-boundaries transaction-boundaries message-boundaries telegram-rpc-boundaries config-imports policy-placement demand-cutover runtime-seams actionlint supply-chain-pins deptry compile deadcode package-smoke
+gate-static: fmt-check lint radon-threshold lock-check typecheck typecheck-pyright import-contracts module-boundaries semantic-boundaries transaction-boundaries message-boundaries telegram-rpc-boundaries config-imports policy-placement demand-cutover runtime-seams actionlint supply-chain-pins deptry compile deadcode package-smoke gate-suppression-budget
+
+# Existing operator command.
+check: gate-static
 
 # Verify uv.lock is synchronized with pyproject.toml.
 lock-check:
@@ -16,7 +19,7 @@ lock-check:
 
 # Run ruff over source, tests, and deploy helpers.
 lint:
-    uv run ruff check --preview src tests deploy scripts
+    uv run ruff check --preview src tests deploy devtools scripts
 
 # Enforce the repository-wide Radon CC limit of 10.
 radon-threshold:
@@ -82,10 +85,6 @@ actionlint:
 supply-chain-pins:
     uv run python scripts/check_supply_chain_pins.py
 
-# Build the production Docker image without running it.
-docker-build-check:
-    docker build -f deploy/Dockerfile -t mcp-telegram:ci-build-check .
-
 # Check declared dependencies against imports.
 deptry:
     uv run deptry src/mcp_telegram deploy tests devtools scripts --known-first-party mcp_telegram --known-first-party devtools --known-first-party tests --known-first-party helpers --known-first-party account_trace_fixtures --per-rule-ignores DEP004=radon
@@ -131,12 +130,15 @@ coverage-data:
     just coverage-shard 1 --cov-append
 
 # Enforce the repository-wide CRAP limit of 30 using per-function coverage.
-crap-threshold:
+gate-crap:
     coverage_file="$(mktemp /tmp/mcp-telegram-crap-coverage.XXXXXX.json)"; \
     trap 'rm -f "$coverage_file"' EXIT; \
     just coverage-data; \
     uv run coverage json -o "$coverage_file"; \
     uv run python -m devtools.crap_threshold --coverage "$coverage_file" --src src/mcp_telegram
+
+# Existing operator command.
+crap-threshold: gate-crap
 
 # Prepare the image without replacing the running container.
 runtime-prepare:
@@ -199,7 +201,7 @@ runtime-verify: runtime-build runtime-wait runtime-smoke
 
 # Auto-fix ruff findings and formatting.
 fix:
-    uv run ruff check --preview --fix src tests deploy scripts
+    uv run ruff check --preview --fix src tests deploy devtools scripts
     uv run ruff format src tests deploy devtools scripts
 
 # Remove local Python/test/tool artifacts without touching runtime data.
@@ -222,3 +224,56 @@ runtime-status:
 # Enforce ownership of synchronous runtime SQLite write units.
 transaction-boundaries:
     uv run python scripts/check_transaction_boundaries.py
+
+# Keep local suppressions explicit and budgeted.
+gate-suppression-budget:
+    uv run python scripts/check_suppression_budget.py
+
+# Audit the complete locked dependency set.
+gate-deps-vuln:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tmp="$(mktemp)"
+    trap 'rm -f "$tmp"' EXIT
+    uv export --locked --all-groups --no-emit-project --no-emit-workspace --no-emit-local --no-header --no-annotate --no-editable > "$tmp"
+    uv run pip-audit -r "$tmp" --strict --no-deps --disable-pip
+
+# Isolated Docker smoke, without touching the installed service.
+gate-runtime-smoke:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    image="mcp-telegram:qa-smoke-$$-$RANDOM"
+    trap 'docker image rm "$image" >/dev/null || true' EXIT
+    docker build -f deploy/Dockerfile -t "$image" .
+    python3 scripts/check_docker_smoke.py "$image"
+
+# Complete local qualification without deployment.
+gate-full: gate-static gate-crap gate-deps-vuln gate-runtime-smoke
+
+# Optional design and maintainability reports.
+report-fitness:
+    mkdir -p reports
+    rm -f -- reports/fitness-pyscn.tmp.json reports/fitness-smellcheck.tmp.json
+    uv run --locked pyscn analyze --select complexity,deadcode,cbo,lcom,deps,communities --min-complexity 0 --min-severity info --min-cbo 0 --json --output - src > reports/fitness-pyscn.tmp.json
+    uv run --locked --group fitness smellcheck src --ignore SC602,SC701 --min-severity info --no-cache --fail-on error --format json > reports/fitness-smellcheck.tmp.json
+    @printf 'Fitness reports: %s\n' reports/fitness-pyscn.tmp.json reports/fitness-smellcheck.tmp.json
+
+# Require reviewed dispositions for production clone findings.
+gate-clones:
+    uv run --locked python -m scripts.check_clones
+
+# Report the existing coverage data without rerunning tests.
+report-coverage:
+    uv run coverage report -m
+
+# Extended clone report.
+report-clones *args:
+    uv run --locked python -m scripts.clone_audit {{args}}
+
+# Bounded pagination/navigation-token mutation checks at idle CPU priority.
+check-mutation children="2":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    nice -n 19 uv run mutmut run --max-children {{children}}
+    uv run mutmut export-cicd-stats
+    uv run python -m scripts.check_mutation_gate mutants/mutmut-cicd-stats.json

@@ -1,14 +1,31 @@
 """Enforce the repository-wide CRAP limit using pytest coverage data."""
 
 import argparse
+import ast
 import json
+from collections import Counter
 from pathlib import Path
 from typing import Protocol, cast
 
 from .function_complexity import collect_function_complexities
 
 LIMIT = 30.0
-_MAX_DUPLICATE_COMPLEXITY = 5
+
+
+def _positional_summary(node: ast.FunctionDef | ast.AsyncFunctionDef, file_data: dict[str, object]) -> dict[str, int]:
+    lines = set(range(node.body[0].lineno, cast(int, node.body[-1].end_lineno) + 1))
+    for child in ast.walk(node):
+        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) and child is not node:
+            lines.difference_update(range(child.body[0].lineno, cast(int, child.body[-1].end_lineno) + 1))
+    arrays: dict[str, set[int]] = {}
+    for field in ("executed_lines", "missing_lines", "excluded_lines"):
+        values = file_data.get(field)
+        if not isinstance(values, list):
+            raise ValueError(f"coverage report is missing {field} for duplicate functions")
+        arrays[field] = {_expect_int(value, f"invalid {field} line") for value in values}
+    lines -= arrays["excluded_lines"]
+    covered = lines & arrays["executed_lines"]
+    return {"covered_lines": len(covered), "num_statements": len(covered | (lines & arrays["missing_lines"]))}
 
 
 class _Args(Protocol):
@@ -28,8 +45,18 @@ def _expect_int(value: object, context: str) -> int:
     return value
 
 
+def _crap(summary: dict[str, object], complexity: int, context: str) -> float:
+    num_statements = _expect_int(summary.get("num_statements"), f"invalid coverage summary for {context}")
+    covered_lines = _expect_int(summary.get("covered_lines"), f"invalid coverage summary for {context}")
+    if num_statements < 0 or covered_lines < 0 or covered_lines > num_statements:
+        raise ValueError(f"invalid coverage counts for {context}")
+    fraction = 1.0 if num_statements == 0 else covered_lines / num_statements
+    return round(complexity**2 * (1 - fraction) ** 3 + complexity, 6)
+
+
 def _metrics_for_file(path: Path, relative_path: str, file_data: object | None) -> dict[str, float]:
-    blocks = collect_function_complexities(path.read_text(encoding="utf-8"))
+    source = path.read_text(encoding="utf-8")
+    blocks = collect_function_complexities(source)
     if file_data is None:
         raise ValueError(f"coverage report is missing source file {relative_path}")
 
@@ -40,24 +67,25 @@ def _metrics_for_file(path: Path, relative_path: str, file_data: object | None) 
         f"coverage report is missing function map for {relative_path}::{first_qualname}",
     )
     metrics: dict[str, float] = {}
-    complexities: dict[str, int] = {}
+    counts = Counter(block.name for block in blocks)
+    nodes = {
+        node.lineno: node
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
     for block in blocks:
         context = f"{relative_path}::{block.name}"
         coverage = _expect_dict(functions.get(block.name), f"coverage report is missing function {context}")
         summary = _expect_dict(coverage.get("summary"), f"coverage report is missing summary for {context}")
-        num_statements = _expect_int(summary.get("num_statements"), f"invalid coverage summary for {context}")
-        covered_lines = _expect_int(summary.get("covered_lines"), f"invalid coverage summary for {context}")
-        if num_statements < 0 or covered_lines < 0 or covered_lines > num_statements:
-            raise ValueError(f"invalid coverage counts for {context}")
-
-        coverage_fraction = 1.0 if num_statements == 0 else covered_lines / num_statements
-        crap = block.complexity**2 * (1 - coverage_fraction) ** 3 + block.complexity
-        key = context
-        prior_complexity = complexities.get(key)
-        if prior_complexity is not None and max(prior_complexity, block.complexity) > _MAX_DUPLICATE_COMPLEXITY:
-            raise ValueError(f"duplicate function identity has complexity > {_MAX_DUPLICATE_COMPLEXITY} for {key}")
-        metrics[key] = max(metrics.get(key, 0.0), round(crap, 6))
-        complexities[key] = max(prior_complexity or 0, block.complexity)
+        if counts[block.name] > 1:
+            _crap(summary, block.complexity, context)
+            if nodes[block.lineno].body[0].lineno == block.lineno and block.complexity > 1:
+                raise ValueError(f"ambiguous coverage for one-line duplicate function {context}")
+            summary = _positional_summary(nodes[block.lineno], file_object)
+        metrics[context] = max(metrics.get(context, 0.0), _crap(summary, block.complexity, context))
+    unmatched = functions.keys() - counts.keys() - {""}
+    if unmatched:
+        raise ValueError(f"coverage report has unmatched functions for {relative_path}: {', '.join(sorted(unmatched))}")
     return metrics
 
 

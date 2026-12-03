@@ -61,6 +61,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -78,7 +80,7 @@ jobs:
         run: uv sync --locked
 
       - name: Static quality gate
-        run: just check
+        run: just gate-static
 
   coverage-shard:
     needs: changes
@@ -95,6 +97,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -136,6 +140,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.15.2"
@@ -157,13 +163,34 @@ jobs:
           uv run coverage json -o coverage.json
           uv run python -m devtools.crap_threshold --coverage coverage.json --src src/mcp_telegram
 
-  docker-build:
+  deps-audit:
     needs: changes
     if: needs.changes.outputs.run_heavy == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15.2"
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: just
+      - name: Audit locked dependencies
+        run: just gate-deps-vuln
+
+  runtime-smoke:
+    needs: changes
+    if: needs.changes.outputs.run_heavy == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
@@ -171,13 +198,17 @@ jobs:
         with:
           tool: just
 
-      - name: Production Docker image build
-        run: just docker-build-check
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15.2"
+
+      - name: Isolated Docker smoke
+        run: just gate-runtime-smoke
 
   ci:
     if: always()
     runs-on: ubuntu-latest
-    needs: [changes, quality, coverage-shard, crap-threshold, docker-build]
+    needs: [changes, quality, coverage-shard, crap-threshold, deps-audit, runtime-smoke]
     steps:
       - name: Check required jobs
         env:
@@ -186,13 +217,14 @@ jobs:
           QUALITY: ${{ needs.quality.result }}
           SHARDS: ${{ needs.coverage-shard.result }}
           COVERAGE: ${{ needs.crap-threshold.result }}
-          DOCKER: ${{ needs.docker-build.result }}
+          DOCKER: ${{ needs.runtime-smoke.result }}
+          AUDIT: ${{ needs.deps-audit.result }}
         run: |
           test "$CHANGES" = success
           if [ "$RUN_HEAVY" = true ]; then
             test "$QUALITY" = success && test "$SHARDS" = success && \
-              test "$COVERAGE" = success && test "$DOCKER" = success
+              test "$COVERAGE" = success && test "$AUDIT" = success && test "$DOCKER" = success
           else
             test "$RUN_HEAVY" = false && test "$QUALITY" = skipped && \
-              test "$SHARDS" = skipped && test "$COVERAGE" = skipped && test "$DOCKER" = skipped
+              test "$SHARDS" = skipped && test "$COVERAGE" = skipped && test "$AUDIT" = skipped && test "$DOCKER" = skipped
           fi

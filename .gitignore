@@ -19,3 +19,8 @@ graphify-out/
 /deploy/database/
 /deploy/backups/
 .opencode/
+
+/reports/fitness-*.tmp.json
+/.clone-audit/
+/.clone-reports/
+/mutants/

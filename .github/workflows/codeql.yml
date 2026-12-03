@@ -24,25 +24,35 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Detect code scanning availability
         id: code-scanning
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           if gh api "repos/${{ github.repository }}/code-scanning/alerts" >/dev/null 2>&1; then
             echo "upload=always" >> "$GITHUB_OUTPUT"
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.event.repository.private }}" = "true" ]; then
+            echo "::notice::Code scanning unavailable for this private repository; analysis skipped"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
           else
-            echo "upload=never" >> "$GITHUB_OUTPUT"
+            echo "::error::Code scanning availability check failed for a public repository"
+            exit 1
           fi
 
       - name: Initialize CodeQL
+        if: steps.code-scanning.outputs.enabled == 'true'
         uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: python
           queries: security-extended
 
       - name: Perform CodeQL Analysis
+        if: steps.code-scanning.outputs.enabled == 'true'
         uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: "/language:python"

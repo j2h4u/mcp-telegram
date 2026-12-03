@@ -2951,6 +2951,38 @@ async def test_recovery_without_acknowledgement_does_not_call_write_owner() -> N
     assert not server._shutdown_event.is_set()
 
 
+@pytest.mark.parametrize(
+    ("failure", "generation", "error"),
+    [
+        (ValueError(), "newer", "stale_protection_generation"),
+        (ValueError(), "current", "recovery_not_eligible"),
+        (RuntimeError(), "current", "safety_storage_failure"),
+    ],
+)
+async def test_recovery_refusal_never_restarts_or_unlocks(failure: Exception, generation: str, error: str) -> None:
+    server = make_server()
+    server._ready = False
+    authorize = AsyncMock(side_effect=failure)
+    server._account_recovery = authorize
+    safety: dict[str, object] = {"generation": generation}
+    server._account_safety_status = lambda: safety
+    reader = asyncio.StreamReader()
+    reader.feed_data(
+        b'{"method":"recover_account","expected_generation":"current","acknowledge_unknown_outcome":true}\n'
+    )
+    reader.feed_eof()
+    writer = MagicMock(spec=asyncio.StreamWriter)
+    writer.drain = AsyncMock()
+    writer.wait_closed = AsyncMock()
+
+    await server.handle_client(reader, writer)
+
+    assert json.loads(writer.write.call_args.args[0]) == {"ok": False, "error": error}
+    authorize.assert_awaited_once_with("current", True)
+    assert not server._shutdown_event.is_set()
+    assert server._ready is False
+
+
 # ---------------------------------------------------------------------------
 # _dispatch — unknown method
 # ---------------------------------------------------------------------------
