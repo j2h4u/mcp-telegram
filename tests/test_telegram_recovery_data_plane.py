@@ -211,7 +211,9 @@ async def _check_local(reader: DaemonAPIServer, old: _WireHarness, fresh: _WireH
     assert "new" in [m["text"] for m in _response_messages(result)]
     reader.self_id = 42
     dialogs = await reader._get_reading_service().list_dialogs(
-        {"verified_account_id": 42, "navigation": "start", "limit": 50}
+        reader._get_reading_service().directory_request(
+            {"navigation": "start", "limit": 50}, account_id=42, folder_snapshot_stale_after_seconds=900
+        )
     )
     assert any(row["id"] == 2 for row in dialogs["data"]["dialogs"])
     assert (len(old[3].frames), len(fresh[3].frames)) == counts

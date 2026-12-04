@@ -301,7 +301,9 @@ async def test_list_dialogs_records_reader_and_projection_phases(tmp_path: Path)
     service = make_server(writer)._get_reading_service()
     with timing_context("a" * 32) as timing:
         assert timing is not None
-        result = await service.list_dialogs({})
+        result = await service.list_dialogs(
+            service.directory_request({}, account_id=None, folder_snapshot_stale_after_seconds=900)
+        )
         assert result["ok"] is True
         phases = cast(dict[str, dict[str, float]], timing.payload()["nested_phases"])["local_projection"]
         assert set(phases) == {"executor_queue_ms", "reader_open_ms", "dialog_selection_ms", "message_projection_ms"}
@@ -324,7 +326,7 @@ async def test_cancelled_list_dialogs_exposes_started_projection_phase(
     original = reading_service.read_dialog_directory_coverage
     original_reader = service._list_dialogs_from_reader
 
-    def reader(path: Path, req: dict) -> dict:
+    def reader(path: Path, req: reading_service.DirectoryRequest | reading_service.DirectoryRejectedRequest) -> dict:
         try:
             return original_reader(path, req)
         finally:
@@ -340,7 +342,11 @@ async def test_cancelled_list_dialogs_exposes_started_projection_phase(
     try:
         with timing_context("b" * 32) as timing:
             assert timing is not None
-            task = asyncio.create_task(service.list_dialogs({}))
+            task = asyncio.create_task(
+                service.list_dialogs(
+                    service.directory_request({}, account_id=None, folder_snapshot_stale_after_seconds=900)
+                )
+            )
             assert await asyncio.to_thread(entered.wait, 5)
             task.cancel()
             with pytest.raises(asyncio.CancelledError):

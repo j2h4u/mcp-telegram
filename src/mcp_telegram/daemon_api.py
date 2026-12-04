@@ -2022,11 +2022,11 @@ class DaemonAPIServer:
             return await self._list_dialogs_audit(req)
         scope = self._auth_scope
         result = await self._get_reading_service().list_dialogs(
-            {
-                **req,
-                "verified_account_id": self._verified_folder_account(),
-                "folder_snapshot_stale_after_seconds": self._policy.folder_snapshot_stale_after_seconds,
-            }
+            ReadingService.directory_request(
+                req,
+                account_id=self._verified_folder_account(),
+                folder_snapshot_stale_after_seconds=self._policy.folder_snapshot_stale_after_seconds,
+            )
         )
         if scope != self._auth_scope or (scope is not None and self.self_id != scope.account_id):
             return self._directory_account_unverified("The verified account changed during the read.")
@@ -2047,11 +2047,11 @@ class DaemonAPIServer:
         scope = self._auth_scope
         if scope is None or self.self_id != scope.account_id:
             return self._directory_account_unverified("The current account is not verified.")
-        trusted_req = {
-            **req,
-            "verified_account_id": scope.account_id,
-            "folder_snapshot_stale_after_seconds": self._policy.folder_snapshot_stale_after_seconds,
-        }
+        trusted_req = ReadingService.directory_request(
+            req,
+            account_id=scope.account_id,
+            folder_snapshot_stale_after_seconds=self._policy.folder_snapshot_stale_after_seconds,
+        )
         result = await self._get_reading_service().list_dialogs(trusted_req)
         if self._auth_scope != scope or self.self_id != scope.account_id:
             return self._directory_account_unverified("The verified account changed during the read.")
