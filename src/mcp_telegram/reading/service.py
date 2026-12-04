@@ -584,7 +584,7 @@ class _SearchMessagesRequest:
     limit: int
     offset: int
     navigation: str | None
-    message_state: str | None
+    message_state: str
     since_utc: int | None = None
     until_utc: int | None = None
 
@@ -816,25 +816,6 @@ class ReadingService:
                     "context_message_id",
                 )
             ),
-        )
-
-    @staticmethod
-    def _parse_search_messages_request(req: Mapping[str, object]) -> _SearchMessagesRequest:
-        since_utc = _parse_request_boundary(req, "since_utc")
-        until_utc = _parse_request_boundary(req, "until_utc")
-        _validate_time_bounds(since_utc, until_utc)
-        query = _read_string_argument(req, "query", "")
-        assert query is not None
-        return _SearchMessagesRequest(
-            dialog_id=_read_optional_int_argument(req, "dialog_id") or 0,
-            dialog=_read_string_argument(req, "dialog"),
-            query=query,
-            limit=_clamp(_read_int_argument(req, "limit", 20), 1, 200),
-            offset=max(0, _read_int_argument(req, "offset", 0)),
-            navigation=_read_string_argument(req, "navigation"),
-            message_state=_read_string_argument(req, "message_state", "sent"),
-            since_utc=since_utc,
-            until_utc=until_utc,
         )
 
     @staticmethod
@@ -1267,7 +1248,6 @@ class ReadingService:
         global_mode: bool,
     ) -> str | None:
         if messages and len(messages) == request.limit:
-            assert request.message_state is not None
             next_offset = request.offset + request.limit
             nav_dialog_id = 0 if global_mode else request.dialog_id
             return encode_search_navigation(
@@ -1375,7 +1355,6 @@ class ReadingService:
             )
         )
         page = rows[request.offset : request.offset + request.limit]
-        assert request.message_state is not None
         next_navigation = (
             encode_search_navigation(
                 request.offset + request.limit,
@@ -3201,9 +3180,26 @@ class ReadingService:
     @staticmethod
     def decode_search_messages(req: dict[str, object]) -> tuple[_SearchMessagesRequest, DialogSelector | None] | dict:
         try:
-            _validate_read_arguments(req, strings=("navigation", "message_state"), non_null_strings=("query",))
+            navigation = _read_string_argument(req, "navigation")
+            message_state = _read_string_argument(req, "message_state", "sent")
+            query = req.get("query", "")
+            if not isinstance(query, str):
+                raise _InvalidReadArgumentError("query must be a string")
             selector = optional_dialog_selector(exact_id=req.get("dialog_id"), dialog=req.get("dialog"))
-            request = ReadingService._parse_search_messages_request(req)
+            since_utc = _parse_request_boundary(req, "since_utc")
+            until_utc = _parse_request_boundary(req, "until_utc")
+            _validate_time_bounds(since_utc, until_utc)
+            request = _SearchMessagesRequest(
+                dialog_id=_read_optional_int_argument(req, "dialog_id") or 0,
+                dialog=_read_string_argument(req, "dialog"),
+                query=query,
+                limit=_clamp(_read_int_argument(req, "limit", 20), 1, 200),
+                offset=max(0, _read_int_argument(req, "offset", 0)),
+                navigation=navigation,
+                message_state=message_state if message_state is not None else "",
+                since_utc=since_utc,
+                until_utc=until_utc,
+            )
         except DialogSelectorError as exc:
             return _selector_error_response(exc)
         except ValueError as exc:

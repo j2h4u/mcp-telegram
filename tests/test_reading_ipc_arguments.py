@@ -99,3 +99,32 @@ async def test_invalid_paged_dialog_arguments_preserve_account_and_error_checks_
         assert response["error"] == expected_error
     finally:
         conn.close()
+
+
+@pytest.mark.parametrize(
+    ("arguments", "error", "message"),
+    [
+        (
+            {"navigation": [], "message_state": [], "query": None, "dialog_id": "bad", "since_utc": "bad"},
+            "invalid_arguments",
+            "navigation must be a string",
+        ),
+        (
+            {"message_state": [], "query": None, "dialog_id": "bad", "since_utc": "bad"},
+            "invalid_arguments",
+            "message_state must be a string",
+        ),
+        ({"query": None, "dialog_id": "bad", "since_utc": "bad"}, "invalid_arguments", "query must be a string"),
+        ({"query": "", "message_state": None}, "invalid_query", None),
+        ({"query": "needle", "message_state": None}, "invalid_message_state", None),
+    ],
+)
+async def test_search_argument_error_precedence(arguments: dict[str, object], error: str, message: str | None) -> None:
+    server = make_server()
+    try:
+        result = await server._search_messages(arguments)
+        assert result["error"] == error
+        if message is not None:
+            assert result["message"] == message
+    finally:
+        server._conn.close()
