@@ -993,10 +993,7 @@ class RpcAdmissionObservationAggregator:
         try:
             if not _valid_membership_counts(counts, source, reason):
                 return
-            with self._state_lock:
-                aggregate = self._membership_counts.setdefault((source, reason), {})
-                for key, value in counts.items():
-                    aggregate[key] = min(2147483647, aggregate.get(key, 0) + value)
+            self._merge_membership(source, reason, counts)
             self.flush_if_due()
         except Exception:  # noqa: BLE001 - observation cannot affect persistence or scheduling.
             return
@@ -1078,6 +1075,9 @@ class RpcAdmissionObservationAggregator:
                 return
         except Exception:  # noqa: BLE001 - preserve pending summary after recorder failure.
             pass
+        self._merge_membership(source, reason, counts)
+
+    def _merge_membership(self, source: str, reason: str, counts: Mapping[str, int]) -> None:
         with self._state_lock:
             aggregate = self._membership_counts.setdefault((source, reason), {})
             for key, value in counts.items():

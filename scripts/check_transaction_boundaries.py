@@ -8,6 +8,11 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+if __name__ == "__main__" and not __package__:
+    from _ast_names import qualified_name as _qualified
+else:
+    from scripts._ast_names import qualified_name as _qualified
+
 SOURCE_ROOT = Path(__file__).parents[1] / "src" / "mcp_telegram"
 
 # Separate stores have their own transaction contracts and are outside the
@@ -106,15 +111,6 @@ _CONNECTION_NAMES = {"conn", "_conn", "connection", "_connection", "db", "_db"}
 _HELPERS = {"write_transaction", "write_savepoint"}
 _FACTORIES = {"_open_sync_db", "open_runtime_sync_db", "enable_runtime_writes", "sqlite3.connect"}
 _TRACKED_SYMBOLS = _HELPERS | _FACTORIES
-
-
-def _qualified(node: ast.AST) -> str | None:
-    if isinstance(node, ast.Name):
-        return node.id
-    if isinstance(node, ast.Attribute):
-        base = _qualified(node.value)
-        return f"{base}.{node.attr}" if base else node.attr
-    return None
 
 
 def _string(node: ast.AST, values: dict[str, str], seen: frozenset[str] = frozenset()) -> str | None:

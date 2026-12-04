@@ -112,26 +112,9 @@ MANAGE_CONTACT_OUTPUT_SCHEMA: dict[str, object] = {
     output_schema=LIST_CONTACTS_OUTPUT_SCHEMA,
 )
 async def list_contacts(args: ListContacts) -> ToolResult:
-    from ._base import (
-        DaemonNotRunningError,
-        _check_daemon_response,
-        _daemon_not_running_text,
-        daemon_connection,
-        error_result,
-        structured_result,
-    )
+    from ._base import native_read_request
 
-    try:
-        async with daemon_connection() as conn:
-            response = await conn.request(
-                {"method": "list_contacts", **args.model_dump(exclude_unset=True, exclude={"timezone"})}
-            )
-    except DaemonNotRunningError as exc:
-        return error_result(_daemon_not_running_text(exc), error_code=f"daemon_{exc.kind}")
-    if error := _check_daemon_response(response):
-        return error
-    response.pop("request_id", None)
-    return structured_result(response)
+    return await native_read_request(args, "list_contacts")
 
 
 @mcp_tool(
@@ -143,36 +126,10 @@ async def list_contacts(args: ListContacts) -> ToolResult:
     output_schema=MANAGE_CONTACT_OUTPUT_SCHEMA,
 )
 async def manage_contact(args: ManageContact) -> ToolResult:
-    from ._base import (
-        DaemonNotRunningError,
-        _check_daemon_response,
-        _daemon_not_running_text,
-        daemon_connection,
-        error_result,
-        structured_result,
-    )
+    from ._base import contact_verification_guidance, native_management_request, structured_result
 
-    try:
-        async with daemon_connection() as conn:
-            response = await conn.request(
-                {"method": "manage_contact", **args.model_dump(exclude_unset=True, exclude={"timezone"})}
-            )
-    except DaemonNotRunningError as exc:
-        if exc.kind in {"not_running", "connect_timeout"}:
-            return error_result(_daemon_not_running_text(exc), error_code=f"daemon_{exc.kind}")
-        return error_result(
-            "Contact completion is unconfirmed.\nAction: retry the exact operation with the same operation key.",
-            error_code="contact_completion_unconfirmed",
-        )
-    if error := _check_daemon_response(response):
-        return error
-    response.pop("request_id", None)
-    if response.get("verification") == "inconclusive" and response.get("outcome") in {"unknown", "acknowledged"}:
-        response["required_action"] = (
-            "The outcome remains unknown. Inspect the current local contact and reuse the exact operation key and request body to inspect it; "
-            "do not repeat the write while the outcome is unresolved."
-            if response.get("outcome") == "unknown"
-            else "The write was acknowledged, but its result could not be verified. Inspect the current local contact; "
-            "do not retry the write with the same or a new key."
-        )
+    response = await native_management_request(args, "manage_contact")
+    if isinstance(response, ToolResult):
+        return response
+    contact_verification_guidance(response, "contact")
     return structured_result(response)

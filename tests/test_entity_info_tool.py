@@ -363,6 +363,21 @@ async def test_get_entity_info_bot_renders_type_bot() -> None:
     }
 
 
+@pytest.mark.parametrize("entity_type", ["channel", "supergroup", "group"])
+async def test_community_common_fields_from_minimal_entity(entity_type: str) -> None:
+    data = {"id": -1001, "type": entity_type, "name": "Community"}
+    with _patch_daemon(_resolve_ok(-1001, "Community"), {"ok": True, "data": data}):
+        result = await get_entity_info(GetEntityInfo(entity="Community"))
+    payload = _dict(result.structured_content)
+    assert payload is not None
+    community = _dict_at(payload, "type_specific")
+    assert community["kind"] == entity_type
+    assert community["title"] == "Community"
+    assert community["restrictions"] == []
+    assert community["contacts_subscribed"] == {"items": None, "available": False, "partial": None, "reason": None}
+    assert community["membership"] == {}
+
+
 @pytest.mark.asyncio
 async def test_get_entity_info_channel_renders() -> None:
     get_resp = {

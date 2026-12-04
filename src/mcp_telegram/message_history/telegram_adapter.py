@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import time
-from collections.abc import AsyncIterator, Callable, Sequence
-from contextlib import AbstractContextManager, nullcontext
+from collections.abc import AsyncIterator, Callable, Iterator, Sequence
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from typing import Protocol, cast
 
 from telethon.errors import RPCError  # type: ignore[import-untyped]
@@ -60,6 +60,18 @@ async def _resolve_history_input(client: _TelegramHistoryClient, dialog_id: int)
         raise MessageHistoryUnavailableError(f"message history peer unavailable for dialog {dialog_id}") from exc
 
 
+@contextmanager
+def _translate_history_errors(dialog_id: int) -> Iterator[None]:
+    try:
+        yield
+    except ACCESS_LOST_ERRORS as exc:
+        raise MessageHistoryAccessLostError(
+            f"message history access lost for dialog {dialog_id}", reason_code=type(exc).__name__
+        ) from exc
+    except (RPCError, TimeoutError, OSError) as exc:
+        raise MessageHistoryUnavailableError(f"message history unavailable for dialog {dialog_id}") from exc
+
+
 class TelethonFullHistoryPageAdapter(FullHistoryPagePort):
     """Translate one exact Telegram backward page into canonical message rows."""
 
@@ -81,14 +93,8 @@ class TelethonFullHistoryPageAdapter(FullHistoryPagePort):
     async def fetch_page(self, dialog_id: int, *, before_message_id: int) -> FullHistoryPage:
         observed_at = int(time.time())
         input_entity = await _resolve_history_input(self._client, dialog_id)
-        try:
+        with _translate_history_errors(dialog_id):
             response = await _fetch_raw_history_page(self._client, input_entity, before_message_id)
-        except ACCESS_LOST_ERRORS as exc:
-            raise MessageHistoryAccessLostError(
-                f"message history access lost for dialog {dialog_id}", reason_code=type(exc).__name__
-            ) from exc
-        except (RPCError, TimeoutError, OSError) as exc:
-            raise MessageHistoryUnavailableError(f"message history unavailable for dialog {dialog_id}") from exc
         if isinstance(response, types.messages.MessagesNotModified):
             raise MessageHistoryUnavailableError("Telegram history page was not modified")
         response = _history_response(response)
@@ -193,14 +199,8 @@ class TelethonForwardGapPageAdapter(ForwardGapPagePort):
     ) -> ForwardGapPage:
         observed_at = int(time.time())
         input_entity = await _resolve_history_input(self._client, dialog_id)
-        try:
+        with _translate_history_errors(dialog_id):
             response = await _fetch_forward_history_response(self._client, input_entity, after_message_id)
-        except ACCESS_LOST_ERRORS as exc:
-            raise MessageHistoryAccessLostError(
-                f"message history access lost for dialog {dialog_id}", reason_code=type(exc).__name__
-            ) from exc
-        except (RPCError, TimeoutError, OSError) as exc:
-            raise MessageHistoryUnavailableError(f"message history unavailable for dialog {dialog_id}") from exc
         return _build_forward_gap_page(
             self._client, dialog_id, after_message_id, should_stop, (input_entity, response), observed_at
         )
@@ -316,14 +316,8 @@ class TelethonHistoryAccessProbe:
 
     async def probe_total_messages(self, dialog_id: int) -> HistoryAccessProbeResult:
         input_entity = await _resolve_history_input(self._client, dialog_id)
-        try:
+        with _translate_history_errors(dialog_id):
             response = await self._client.get_messages(entity=input_entity, limit=1)
-        except ACCESS_LOST_ERRORS as exc:
-            raise MessageHistoryAccessLostError(
-                f"message history access lost for dialog {dialog_id}", reason_code=type(exc).__name__
-            ) from exc
-        except (RPCError, TimeoutError, OSError) as exc:
-            raise MessageHistoryUnavailableError(f"message history unavailable for dialog {dialog_id}") from exc
         if not isinstance(response, Sequence):
             raise MessageHistoryUnavailableError("Telegram history probe response is not a sequence")
         response = cast(Sequence[object], response)

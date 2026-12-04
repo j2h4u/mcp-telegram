@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import cast
 
 from ..access_predicates import not_access_lost_sql
-from ..dialog_fact_observations import claim_dialog_fact
+from ..dialog_fact_observations import claim_dialog_fact, current_recovery_witness
 from ..entity_profile.membership import MembershipChange, MembershipSignalCounts
 from ..entity_profile.repository import bound_profile_account, request_membership_refreshes
 from ..history_enrollment import reset_read_position_retry, restore_access_status
@@ -242,7 +242,7 @@ def restore_access_after_revalidation(
     """Restore access while preserving snapshot metadata and requesting refresh."""
     changed = False
     with write_savepoint(conn):
-        if expected_observation_order is not None and not _current_recovery_witness(
+        if expected_observation_order is not None and not current_recovery_witness(
             conn, dialog_id, expected_observation_order
         ):
             return False
@@ -295,21 +295,6 @@ def restore_access_after_revalidation(
     if changed:
         logger.info("access_restored dialog_id=%d total_messages=%s", dialog_id, total_messages)
     return changed
-
-
-def _current_recovery_witness(conn: sqlite3.Connection, dialog_id: int, observation_order: int) -> bool:
-    rows = cast(
-        list[tuple[str, int]],
-        conn.execute(
-            "SELECT field,observation_order FROM dialog_fact_observations WHERE dialog_id=? "
-            "AND field IN ('access_state','access_recovery_witness')",
-            (dialog_id,),
-        ).fetchall(),
-    )
-    return {row[0]: row[1] for row in rows} == {
-        "access_state": observation_order,
-        "access_recovery_witness": observation_order,
-    }
 
 
 def _has_current_recovery_witness(conn: sqlite3.Connection, dialog_id: int) -> bool:

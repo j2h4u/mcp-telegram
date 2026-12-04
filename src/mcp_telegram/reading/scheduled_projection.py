@@ -11,6 +11,7 @@ from typing import Protocol, cast
 from ..daemon_message import project_read_message_content
 from ..scheduled_contracts import scheduled_message_version
 from .query_records import read_message_from_row
+from .query_records import row_value as _row_value
 
 SCHEDULED_MESSAGES_TABLE_SQL = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'scheduled_messages'"
 SCHEDULED_MESSAGES_FTS_TABLE_SQL = (
@@ -334,12 +335,11 @@ def build_scheduled_search_query(  # noqa: PLR0913
         "limit": limit,
         "offset": offset,
     }
-    if since_utc is not None:
-        clauses.append("sm.scheduled_at >= :since_utc")
-        params["since_utc"] = since_utc
-    if until_utc is not None:
-        clauses.append("sm.scheduled_at < :until_utc")
-        params["until_utc"] = until_utc
+    filters, filter_params = _scheduled_list_filters(
+        sender_id=None, sender_name=None, topic_id=None, since_utc=since_utc, until_utc=until_utc
+    )
+    clauses.extend(filters)
+    params.update(filter_params)
     if dialog_id:
         clauses.append("sm.dialog_id = :dialog_id")
         params["dialog_id"] = dialog_id
@@ -407,13 +407,6 @@ def _optional_int(value: object | None) -> int | None:
     if value is None:
         return None
     return int(cast(int | str, value))
-
-
-def _row_value(row: object, key: str) -> object | None:
-    try:
-        return cast(object | None, row[key])  # type: ignore[index]
-    except AttributeError, IndexError, KeyError, TypeError:
-        return None
 
 
 def scheduled_summary_by_dialog(

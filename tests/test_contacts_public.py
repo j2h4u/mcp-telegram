@@ -349,8 +349,15 @@ async def test_inconclusive_result_gives_outcome_specific_guidance(
     assert result.is_error is not True
     content = cast(dict[str, object], result.structured_content)
     hint = cast(str, content["required_action"])
-    assert ("operation key and request body" if outcome == "unknown" else "acknowledged") in hint
-    assert ("do not repeat" if outcome == "unknown" else "do not retry") in hint
+    subject = "contact" if tool == "manage_contact" else "note"
+    expected = (
+        f"The outcome remains unknown. Inspect the current local {subject} and reuse the exact operation key and request body to inspect it; "
+        "do not repeat the write while the outcome is unresolved."
+        if outcome == "unknown"
+        else f"The write was acknowledged, but its result could not be verified. Inspect the current local {subject}; "
+        "do not retry the write with the same or a new key."
+    )
+    assert hint == expected
     schema = mcp_server.tool_by_name[tool].output_schema
     assert schema is not None
     validate(content, schema)

@@ -13,7 +13,12 @@ from typing import cast
 from ..formatter import resolve_sender_label
 from ..models import ReadReactionEvent
 from ..topic_identity import TOPIC_IDENTITY_SCHEMA, TopicIdentity, project_topic
-from .structured import MEDIA_OUTPUT_SCHEMA, serialize_message_content
+from .structured import (
+    MEDIA_OUTPUT_SCHEMA,
+    MESSAGE_LIFECYCLE_PROPERTIES,
+    MESSAGE_LIFECYCLE_REQUIRED,
+    serialize_message_content,
+)
 
 _SNIPPET_MAX_LEN = 150
 _SNIPPET_LEAD = 50
@@ -34,20 +39,8 @@ SEARCH_HIT_SCHEMA: dict[str, object] = {
         "content": {"type": ["object", "null"]},
         "media": MEDIA_OUTPUT_SCHEMA,
         "anchor_call": {"type": "object"},
-        "message_state": {"type": "string", "enum": ["sent", "scheduled", "unknown_missing"]},
-        "visibility": {
-            "type": "string",
-            "description": "author_only before publication, chat_visible after publication.",
-        },
-        "unpublished": {"type": "boolean"},
+        **MESSAGE_LIFECYCLE_PROPERTIES,
         "published": {"type": "boolean"},
-        "unseen": {"type": "boolean"},
-        "scheduled_at": {"type": ["integer", "null"]},
-        "published_at": {"type": ["integer", "null"]},
-        "inclusion_basis": {"type": ["array", "null"], "items": {"type": "string"}},
-        "repeat_period": {"type": ["integer", "null"]},
-        "expected_version": {"type": ["string", "null"]},
-        "scheduled_coverage": {"type": ["object", "null"]},
         "dialog_type": {"type": ["string", "null"]},
         "reaction_events": {
             "type": "array",
@@ -73,13 +66,7 @@ SEARCH_HIT_SCHEMA: dict[str, object] = {
         "dialog_name_source",
         "msg_id",
         "anchor_call",
-        "message_state",
-        "visibility",
-        "unpublished",
-        "published",
-        "unseen",
-        "scheduled_at",
-        "published_at",
+        *MESSAGE_LIFECYCLE_REQUIRED,
         "inclusion_basis",
         "repeat_period",
         "expected_version",

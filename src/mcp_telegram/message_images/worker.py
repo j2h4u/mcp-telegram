@@ -11,7 +11,7 @@ from typing import cast
 
 from telethon.errors import FileReferenceExpiredError, FilerefUpgradeNeededError, RPCError
 
-from ..entity_profile.membership import MembershipSignalCounts
+from ..entity_profile.membership import MembershipSignalCounts, observe_membership_counts
 from ..entity_profile.repository import bound_profile_account
 from ..flood import TelegramRpcThrottled
 from ..image_authorization import ScopeToken
@@ -385,7 +385,9 @@ class MessageImageWorker:
                 return updated if count == 1 else None
 
         updated = await self._writer.run(apply)
-        _observe_membership(self._membership_observer, membership_counts)
+        observe_membership_counts(
+            self._membership_observer, membership_counts, logger=logger, failure_event="membership_observer_failed"
+        )
         if updated is None:
             self._revoke_opening()
             return None
@@ -607,14 +609,3 @@ class MessageImageWorker:
             )
         except OSError:
             raise RuntimeError("image storage unavailable") from None
-
-
-def _observe_membership(
-    observer: Callable[[MembershipSignalCounts], None] | None, counts: list[MembershipSignalCounts]
-) -> None:
-    if observer is not None:
-        for count in counts:
-            try:
-                observer(count)
-            except Exception:  # noqa: BLE001
-                logger.debug("membership_observer_failed")

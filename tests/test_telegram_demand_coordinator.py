@@ -421,6 +421,21 @@ async def test_throttle_exception_preserves_later_floor_than_gate_hint() -> None
     assert coordinator.inspect_work(adapter.selected)["retry_after_seconds"] == 3600
 
 
+async def test_throttle_does_not_replace_indefinite_gate_hold() -> None:
+    kind = DemandKind.ENTITY_PROFILE_REFRESH
+    clock = _Clock()
+    adapters = _adapters({kind: DemandStatus(0)})
+    adapter = adapters[kind]
+    adapter.run_error = TelegramRpcThrottled(5)
+    coordinator = TelegramDemandCoordinator(adapters, clock=clock, monotonic_clock=clock)
+    coordinator._rpc_eligibility = lambda _: TelegramRpcAdmissionDeferred(5, eligible_at=None, reason="server")
+    await coordinator._execute_slice(kind)
+    clock.value += 100
+    coordinator.scan()
+    assert kind not in coordinator.ready_kinds
+    assert coordinator.inspect_work(adapter.selected)["retry_after_seconds"] is None
+
+
 async def test_capacity_notification_is_snapshotted_again_before_each_slice() -> None:
     kind = DemandKind.DELTA_GAP_FILL
     adapters = _adapters({kind: DemandStatus(0)})

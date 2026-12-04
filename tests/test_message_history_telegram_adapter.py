@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from typing import cast
 
@@ -331,16 +332,26 @@ async def test_access_loss_is_translated_at_telegram_boundary(adapter_kind: str)
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("adapter_kind", ["full", "forward", "probe"])
 @pytest.mark.parametrize(
     "error",
-    [TelegramRpcAdmissionDeferred(retry_after_seconds=3), TelegramRpcThrottled(retry_after_seconds=4)],
+    [
+        TelegramRpcAdmissionDeferred(retry_after_seconds=3),
+        TelegramRpcThrottled(retry_after_seconds=4),
+        asyncio.CancelledError(),
+    ],
 )
-async def test_forward_gap_passes_scheduler_outcomes_without_translation(error: BaseException) -> None:
-    client = _ForwardClient()
+async def test_history_passes_scheduler_outcomes_without_translation(adapter_kind: str, error: BaseException) -> None:
+    client = _ForwardClient() if adapter_kind == "forward" else _Client()
     client.error = error
 
     with pytest.raises(type(error)) as caught:
-        await TelethonForwardGapPageAdapter(client).fetch_page(7, after_message_id=0, should_stop=lambda: False)
+        if adapter_kind == "full":
+            await TelethonFullHistoryPageAdapter(client).fetch_page(7, before_message_id=0)
+        elif adapter_kind == "forward":
+            await TelethonForwardGapPageAdapter(client).fetch_page(7, after_message_id=0, should_stop=lambda: False)
+        else:
+            await TelethonHistoryAccessProbe(client).probe_total_messages(7)
 
     assert caught.value is error
 

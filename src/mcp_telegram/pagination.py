@@ -599,13 +599,6 @@ def _require_navigation_optional_int_field(data: dict[str, object], field_name: 
     return cast("int | None", value)
 
 
-def _require_navigation_optional_str_field(data: dict[str, object], field_name: str) -> str | None:
-    value = data.get(field_name)
-    if value is not None and not isinstance(value, str):
-        raise ValueError(f"Invalid navigation token: {field_name} must be a string when present")
-    return cast("str | None", value)
-
-
 def _require_navigation_value_matches(actual: object, expected: object, message: str) -> None:
     if actual != expected:
         raise ValueError(message)
@@ -687,14 +680,14 @@ def decode_account_trace_navigation(
         f"Navigation token belongs to topic scope {exact_topic_id}, not {context.expected_exact_topic_id}",
     )
 
-    sent_after = _require_navigation_optional_str_field(data, "sent_after")
+    sent_after = _optional_str(data, "sent_after")
     _require_navigation_value_matches(
         sent_after,
         context.expected_sent_after,
         f"Navigation token belongs to sent_after {sent_after}, not {context.expected_sent_after}",
     )
 
-    sent_before = _require_navigation_optional_str_field(data, "sent_before")
+    sent_before = _optional_str(data, "sent_before")
     _require_navigation_value_matches(
         sent_before,
         context.expected_sent_before,

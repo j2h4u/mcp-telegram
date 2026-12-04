@@ -30,7 +30,7 @@ from typing import Protocol, cast
 
 from .access_lifecycle import AccessLossResult, set_access_lost
 from .dialog_identity import ensure_dialog_identity_baseline
-from .entity_profile.membership import MembershipSignalCounts
+from .entity_profile.membership import MembershipSignalCounts, observe_membership_counts
 from .entity_profile.repository import bound_profile_account
 from .entity_store import EntitySnapshot, upsert_entity_stub
 from .flood import TelegramRpcThrottled, _raise_if_latched
@@ -248,18 +248,6 @@ _FULL_MEMBERSHIP_OBSERVER: ContextVar[Callable[[MembershipSignalCounts], None] |
 _FULL_ACCESS_LOSS_OBSERVER: ContextVar[Callable[[MembershipSignalCounts], None] | None] = ContextVar(
     "full_access_loss_observer", default=None
 )
-
-
-def _report_membership(
-    observer: Callable[[MembershipSignalCounts], None] | None, counts: list[MembershipSignalCounts]
-) -> None:
-    if observer is None:
-        return
-    for item in counts:
-        try:
-            observer(item)
-        except Exception:  # noqa: BLE001 - observability must not affect committed work
-            logger.debug("membership_observation_failed")
 
 
 class FullSyncWorker:
@@ -597,7 +585,12 @@ class FullSyncWorker:
         except ReceivedMessageScopeChangedError:
             self._last_total_stale = True
             return None
-        _report_membership(_FULL_ACCESS_LOSS_OBSERVER.get(), [result.membership_counts])
+        observe_membership_counts(
+            _FULL_ACCESS_LOSS_OBSERVER.get(),
+            [result.membership_counts],
+            logger=logger,
+            failure_event="membership_observation_failed",
+        )
         return None
 
     def _capture_total_probe_scope(self, probe: TotalMessagesProbe, owner: int | None) -> ScopeToken | None:
@@ -777,7 +770,7 @@ class FullSyncWorker:
             self._last_page_accepted = False
             result = False
         else:
-            _report_membership(observer, staged)
+            observe_membership_counts(observer, staged, logger=logger, failure_event="membership_observation_failed")
         return result
 
     async def _defer_automatic_group_page(self, persist_retry: Callable[[sqlite3.Connection], None]) -> bool:
@@ -893,7 +886,12 @@ class FullSyncWorker:
                     conn, dialog_id, exc.reason_code, profile_owner_account_id, observation_order, observed_at
                 )
             )
-            _report_membership(_FULL_ACCESS_LOSS_OBSERVER.get(), [result.membership_counts])
+            observe_membership_counts(
+                _FULL_ACCESS_LOSS_OBSERVER.get(),
+                [result.membership_counts],
+                logger=logger,
+                failure_event="membership_observation_failed",
+            )
             if not result.changed:
                 self._last_page_stale = True
             return _FetchedBatchPage(None, (), None, (sync_progress, True))
@@ -1033,7 +1031,7 @@ class FullSyncWorker:
             self._last_page_stale = True
             self._last_page_accepted = False
             return sync_progress, False
-        _report_membership(observer, staged)
+        observe_membership_counts(observer, staged, logger=logger, failure_event="membership_observation_failed")
         return result
 
     def _authorized_page_transaction[T](

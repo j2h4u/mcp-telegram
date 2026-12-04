@@ -2743,6 +2743,19 @@ class DaemonAPIServer:
             return resolved
         return read_draft_request(self._conn, resolved, account_id=self.self_id)
 
+    def _verified_directory_scope(self) -> TelegramAuthScope | None:
+        scope = self._auth_scope
+        return scope if scope is not None and self.self_id == scope.account_id else None
+
+    def _directory_scope_current(self, scope: TelegramAuthScope) -> bool:
+        return self._auth_scope == scope and self.self_id == scope.account_id
+
+    @staticmethod
+    def _directory_command_payload(req: dict[str, object]) -> dict[str, object]:
+        return {
+            key: value for key, value in req.items() if key not in {"method", "request_id", "operation_id", "timezone"}
+        }
+
     async def _get_folder(self, req: dict[str, object]) -> dict[str, object]:
         from .folders.commands import read_folder
 
@@ -2753,7 +2766,7 @@ class DaemonAPIServer:
         if type(folder_id) is not int:
             return {"ok": False, "error": "invalid_arguments", "required_action": "Supply an exact folder ID."}
         data = read_folder(self._conn, scope.account_id, folder_id)
-        if self._auth_scope != scope or self.self_id != scope.account_id:
+        if not self._directory_scope_current(scope):
             return self._directory_account_unverified("The connected account changed during the read.")
         return {"ok": True, **data}
 
@@ -2764,12 +2777,10 @@ class DaemonAPIServer:
 
         if self._folder_commands is None:
             return {"ok": False, "error": "daemon_not_ready", "required_action": "Folder commands are not ready."}
-        scope = self._auth_scope
-        if scope is None or self.self_id != scope.account_id:
+        scope = self._verified_directory_scope()
+        if scope is None:
             return self._directory_account_unverified("The connected account is not verified.")
-        payload = {
-            key: value for key, value in req.items() if key not in {"method", "request_id", "operation_id", "timezone"}
-        }
+        payload = self._directory_command_payload(req)
         try:
             command = FolderCommandArguments.model_validate(payload, strict=True)
         except ValidationError:
@@ -2779,15 +2790,15 @@ class DaemonAPIServer:
                 "required_action": "Check action-specific folder arguments.",
             }
         result = await self._folder_commands.execute(command.model_dump(exclude_unset=True))
-        if self._auth_scope != scope or self.self_id != scope.account_id:
+        if not self._directory_scope_current(scope):
             return self._directory_account_unverified("The connected account changed during the command.")
         return result
 
     async def _manage_contact_note(self, req: dict[str, object]) -> dict[str, object]:
         if self._contact_note_commands is None:
             return {"ok": False, "error": "daemon_not_ready", "required_action": "Contact note commands are not ready."}
-        scope = self._auth_scope
-        if scope is None or self.self_id != scope.account_id:
+        scope = self._verified_directory_scope()
+        if scope is None:
             return self._directory_account_unverified("The connected account is not verified.")
         allowed = {
             "method",
@@ -2804,7 +2815,7 @@ class DaemonAPIServer:
         if set(req) - allowed:
             return {"ok": False, "error": "invalid_arguments", "required_action": "Check contact note arguments."}
         result = await self._contact_note_commands.execute(req)
-        if self._auth_scope != scope or self.self_id != scope.account_id:
+        if not self._directory_scope_current(scope):
             return self._directory_account_unverified("The connected account changed during the command.")
         if "error" in result:
             return {
@@ -2820,18 +2831,16 @@ class DaemonAPIServer:
         from .contacts.arguments import ContactListArguments
         from .contacts.repository import read_contacts
 
-        scope = self._auth_scope
-        if scope is None or self.self_id != scope.account_id:
+        scope = self._verified_directory_scope()
+        if scope is None:
             return self._directory_account_unverified("The connected account is not verified.")
-        payload = {
-            key: value for key, value in req.items() if key not in {"method", "request_id", "operation_id", "timezone"}
-        }
+        payload = self._directory_command_payload(req)
         try:
             args = ContactListArguments.model_validate(payload, strict=True)
         except ValidationError:
             return {"ok": False, "error": "invalid_arguments", "required_action": "Check limit and after_entity_id."}
         data = read_contacts(self._conn, scope.account_id, limit=args.limit, after_entity_id=args.after_entity_id)
-        if self._auth_scope != scope or self.self_id != scope.account_id:
+        if not self._directory_scope_current(scope):
             return self._directory_account_unverified("The connected account changed during the read.")
         return {"ok": True, **data}
 
@@ -2842,12 +2851,10 @@ class DaemonAPIServer:
 
         if self._contact_commands is None:
             return {"ok": False, "error": "daemon_not_ready", "required_action": "Contact commands are not ready."}
-        scope = self._auth_scope
-        if scope is None or self.self_id != scope.account_id:
+        scope = self._verified_directory_scope()
+        if scope is None:
             return self._directory_account_unverified("The connected account is not verified.")
-        payload = {
-            key: value for key, value in req.items() if key not in {"method", "request_id", "operation_id", "timezone"}
-        }
+        payload = self._directory_command_payload(req)
         try:
             command = ContactCommandArguments.model_validate(payload, strict=True)
         except ValidationError:
@@ -2857,7 +2864,7 @@ class DaemonAPIServer:
                 "required_action": "Check action-specific contact arguments.",
             }
         result = await self._contact_commands.execute(command.model_dump(exclude_unset=True, exclude={"timezone"}))
-        if self._auth_scope != scope or self.self_id != scope.account_id:
+        if not self._directory_scope_current(scope):
             return self._directory_account_unverified("The connected account changed during the command.")
         return result
 

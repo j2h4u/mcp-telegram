@@ -55,7 +55,7 @@ from ..sync_read_model import (
 from ..sync_transactions import read_snapshot
 from ..temporal import parse_utc_boundary
 from .draft_projection import draft_message_key, read_drafts
-from .query_records import read_message_from_row
+from .query_records import read_message_from_row, row_value
 from .scheduled_projection import (
     build_scheduled_global_list_query,
     build_scheduled_list_query,
@@ -313,6 +313,39 @@ def _selector_error_response(exc: DialogSelectorError) -> dict[str, object]:
     return {"ok": False, "error": exc.code, "message": str(exc)}
 
 
+class _InvalidReadArgumentError(ValueError):
+    pass
+
+
+def _read_int_argument(req: Mapping[str, object], field: str, default: int) -> int:
+    value = req.get(field)
+    if value is None:
+        return default
+    if not isinstance(value, int):
+        raise _InvalidReadArgumentError(f"{field} must be an integer")
+    return value
+
+
+def _validate_read_arguments(
+    req: Mapping[str, object],
+    *,
+    integers: tuple[str, ...] = (),
+    strings: tuple[str, ...] = (),
+    non_null_strings: tuple[str, ...] = (),
+) -> None:
+    for field in integers:
+        value = req.get(field)
+        if value is not None and not isinstance(value, int):
+            raise _InvalidReadArgumentError(f"{field} must be an integer")
+    for field in strings:
+        value = req.get(field)
+        if value is not None and not isinstance(value, str):
+            raise _InvalidReadArgumentError(f"{field} must be a string")
+    for field in non_null_strings:
+        if field in req and not isinstance(req[field], str):
+            raise _InvalidReadArgumentError(f"{field} must be a string")
+
+
 def _coerce_int(value: object, default: int) -> int:
     try:
         return int(cast(int | str, value))
@@ -330,6 +363,24 @@ def _parse_request_boundary(req: Mapping[str, object], field: str) -> int | None
 def _validate_time_bounds(since_utc: int | None, until_utc: int | None) -> None:
     if since_utc is not None and until_utc is not None and since_utc >= until_utc:
         raise ValueError("since_utc must be earlier than until_utc")
+
+
+def _bound_response_rows[T](
+    items: Sequence[T], budget: int, project: Callable[[T], dict[str, object]]
+) -> tuple[list[T], bool]:
+    selected: list[T] = []
+    payload_bytes = 0
+    for item in items:
+        row = project(item)
+        row_bytes = len(json.dumps(row, ensure_ascii=False, separators=(",", ":")).encode())
+        rich = row.get("rich_message")
+        if row.get("message_state") == "draft" and isinstance(rich, dict):
+            row_bytes += len(json.dumps(rich_message_text(cast(dict[str, object], rich)), ensure_ascii=False).encode())
+        if selected and payload_bytes + row_bytes > budget:
+            return selected, True
+        selected.append(item)
+        payload_bytes += row_bytes
+    return selected, False
 
 
 @dataclass(frozen=True)
@@ -561,6 +612,23 @@ class _DialogMessageAggregate:
     unread_out: int = 0
 
 
+type _SelectedDialog = tuple[Mapping[str, object], tuple[int, int | None, int], tuple[str, ...] | None]
+
+
+class _DialogPageData(TypedDict):
+    dialogs: list[dict[str, object]]
+    snapshot_age_h: int | None
+    bootstrap_pending: bool
+    scope: str
+    directory_coverage: dict[str, object]
+    scheduled_coverage: dict[str, object]
+
+
+class _DialogPageSuccess(TypedDict):
+    ok: Literal[True]
+    data: _DialogPageData
+
+
 @dataclass(frozen=True)
 class _NextNavContext:
     messages: Sequence[object]
@@ -594,13 +662,6 @@ def _fetchall_rows(cursor: sqlite3.Cursor) -> list[object]:
     return [cast(object, row) for row in rows]
 
 
-def _row_value(row: object, key: str, default: object | None = None) -> object | None:
-    try:
-        return cast(object | None, row[key])  # type: ignore[index]
-    except AttributeError, IndexError, KeyError, TypeError:
-        return default
-
-
 def _object_to_int(value: object | None, default: int = 0) -> int:
     if isinstance(value, int):
         return value
@@ -632,7 +693,7 @@ def _message_id_from_item(item: object) -> int:
     if isinstance(item, Mapping):
         row = _row_mapping(item)
         return _object_to_int(row["message_id"])
-    row_message_id = _row_value(item, "message_id")
+    row_message_id = row_value(item, "message_id")
     if row_message_id is not None:
         return _object_to_int(row_message_id)
     return _object_to_int(getattr(item, "message_id", None))
@@ -641,7 +702,7 @@ def _message_id_from_item(item: object) -> int:
 def _message_sent_at(item: object) -> int | None:
     if isinstance(item, ReadMessage):
         return item.sent_at
-    return _object_to_int_or_none(_row_value(item, "sent_at"))
+    return _object_to_int_or_none(row_value(item, "sent_at"))
 
 
 def _status_from_row(row: object | None) -> str | None:
@@ -716,7 +777,7 @@ class ReadingService:
         return _ListMessagesRequest(
             dialog_id=req.get("dialog_id", 0) or 0,
             dialog=req.get("dialog"),
-            limit=_clamp(req.get("limit", 50), 1, 500),
+            limit=_clamp(_read_int_argument(req, "limit", 50), 1, 500),
             navigation=req.get("navigation"),
             direction=req.get("direction", "newest"),
             sender_id=req.get("sender_id"),
@@ -725,7 +786,7 @@ class ReadingService:
             unread_after_id=req.get("unread_after_id"),
             unread=bool(req.get("unread")),
             context_message_id=req.get("context_message_id"),
-            context_size=_clamp(req.get("context_size", 10), 2, 50),
+            context_size=_clamp(_read_int_argument(req, "context_size", 10), 2, 50),
             message_state=req.get("message_state", "all"),
             read_scope=req.get("read_scope", "dialog"),
             since_utc=since_utc,
@@ -741,8 +802,8 @@ class ReadingService:
             dialog_id=req.get("dialog_id", 0) or 0,
             dialog=req.get("dialog"),
             query=req.get("query", ""),
-            limit=_clamp(req.get("limit", 20), 1, 200),
-            offset=max(0, req.get("offset", 0)),
+            limit=_clamp(_read_int_argument(req, "limit", 20), 1, 200),
+            offset=max(0, _read_int_argument(req, "offset", 0)),
             navigation=req.get("navigation"),
             message_state=req.get("message_state", "sent"),
             since_utc=since_utc,
@@ -952,13 +1013,10 @@ class ReadingService:
             until_utc=request.until_utc,
         )
 
-    async def _list_messages_history_result(
-        self,
-        dialog_id: int,
-        request: _ListMessagesRequest,
-        direction: str,
-    ) -> dict:
-        nav_result = self._decode_history_navigation(
+    def _decode_request_history_navigation(
+        self, dialog_id: int, request: _ListMessagesRequest, direction: str
+    ) -> tuple[int | None, str] | dict:
+        return self._decode_history_navigation(
             request.navigation,
             _HistoryNavigationContext(
                 dialog_id=dialog_id,
@@ -970,6 +1028,14 @@ class ReadingService:
                 until_utc=request.until_utc,
             ),
         )
+
+    async def _list_messages_history_result(
+        self,
+        dialog_id: int,
+        request: _ListMessagesRequest,
+        direction: str,
+    ) -> dict:
+        nav_result = self._decode_request_history_navigation(dialog_id, request, direction)
         if isinstance(nav_result, dict):
             return nav_result
         anchor_msg_id, direction = nav_result
@@ -1065,7 +1131,7 @@ class ReadingService:
                 },
             )
             identities = read_dialog_identities(
-                self._conn, {_object_to_int(_row_value(row, "dialog_id")) for row in rows}
+                self._conn, {_object_to_int(row_value(row, "dialog_id")) for row in rows}
             )
         messages = [
             dataclasses.replace(
@@ -1223,27 +1289,16 @@ class ReadingService:
             )
             raw_rows = _fetchall_rows(self._conn.execute(sql, params))
         with timing_phase("response_shape"):
-            dialog_ids = {_object_to_int(_row_value(raw_row, "dialog_id")) for raw_row in raw_rows}
+            dialog_ids = {_object_to_int(row_value(raw_row, "dialog_id")) for raw_row in raw_rows}
             if request.dialog_id:
                 dialog_ids.add(request.dialog_id)
             identities = read_dialog_identities(self._conn, dialog_ids)
             rows: list[dict[str, object]] = [
-                {
-                    **scheduled_row_to_wire(
-                        cast(Mapping[str, object], raw_row),
-                        inclusion_basis=own_basis.get(_object_to_int(_row_value(raw_row, "dialog_id"))),
-                        account_id=self._deps.self_id,
-                    ),
-                    "dialog_name": identities[_object_to_int(_row_value(raw_row, "dialog_id"))].display_name,
-                    "dialog_name_source": identities[
-                        _object_to_int(_row_value(raw_row, "dialog_id"))
-                    ].display_name_source,
-                    "dialog_type": identities[_object_to_int(_row_value(raw_row, "dialog_id"))].dialog_type.value,
-                    "scheduled_coverage": self._scheduled_dialog_coverage(
-                        _object_to_int(_row_value(raw_row, "dialog_id"))
-                    ),
-                }
+                self._scheduled_row_projection(
+                    raw_row, dialog_id, identities[dialog_id], own_basis.get(dialog_id), self._deps.self_id
+                )
                 for raw_row in raw_rows
+                for dialog_id in [_object_to_int(row_value(raw_row, "dialog_id"))]
             ]
             next_nav = self._search_next_navigation(
                 request,
@@ -1371,10 +1426,10 @@ class ReadingService:
             )
         )
         return {
-            _object_to_int(_row_value(row, "dialog_id")): _DialogMessageAggregate(
-                local_message_count=_object_to_int(_row_value(row, "local_message_count")),
-                unread_in=_object_to_int(_row_value(row, "unread_in")),
-                unread_out=_object_to_int(_row_value(row, "unread_out")),
+            _object_to_int(row_value(row, "dialog_id")): _DialogMessageAggregate(
+                local_message_count=_object_to_int(row_value(row, "local_message_count")),
+                unread_in=_object_to_int(row_value(row, "unread_in")),
+                unread_out=_object_to_int(row_value(row, "unread_out")),
             )
             for row in rows
         }
@@ -1396,12 +1451,12 @@ class ReadingService:
         )
         enrollment: dict[int, bool] = {}
         for row in rows:
-            raw_enabled = _row_value(row, "enabled")
+            raw_enabled = row_value(row, "enabled")
             if isinstance(raw_enabled, bool) or raw_enabled not in (0, 1):
                 raise SyncReadModelContractError(
-                    f"invalid persisted history enrollment for dialog {_row_value(row, 'dialog_id')!r}"
+                    f"invalid persisted history enrollment for dialog {row_value(row, 'dialog_id')!r}"
                 )
-            enrollment[_object_to_int(_row_value(row, "dialog_id"))] = raw_enabled == 1
+            enrollment[_object_to_int(row_value(row, "dialog_id"))] = raw_enabled == 1
         return enrollment
 
     def _dialog_row_matches_filter(
@@ -1448,8 +1503,8 @@ class ReadingService:
         identities: Mapping[int, DialogIdentity],
         conn: sqlite3.Connection,
         scheduled_coverages: Mapping[int, dict[str, object]] | None = None,
-    ) -> list[tuple[Mapping[str, object], tuple[int, int | None, int], tuple[str, ...] | None]]:
-        selected_rows: list[tuple[Mapping[str, object], tuple[int, int | None, int], tuple[str, ...] | None]] = []
+    ) -> list[_SelectedDialog]:
+        selected_rows: list[_SelectedDialog] = []
         for row in sql_rows:
             dialog_id = _object_to_int(row["dialog_id"])
             identity = identities[dialog_id]
@@ -1482,16 +1537,16 @@ class ReadingService:
     def _project_list_dialog_rows(
         self,
         conn: sqlite3.Connection,
-        selected_rows: Sequence[tuple[Mapping[str, object], tuple[int, int | None, int], tuple[str, ...] | None]],
+        selected_rows: Sequence[_SelectedDialog],
         request: _ListDialogsRequest,
-        directory_coverage: dict,
+        directory_coverage: dict[str, object],
         scheduled_coverage: dict[str, object],
-    ) -> dict:
+    ) -> _DialogPageSuccess:
         dialog_ids = [_object_to_int(row["dialog_id"]) for row, _, _ in selected_rows]
         aggregates = self._fetch_list_dialog_aggregates(conn, dialog_ids)
         enrollment_by_dialog = self._fetch_history_enrollment(conn, dialog_ids)
         read_model_now = int(time.time())
-        dialogs: list[dict] = []
+        dialogs: list[dict[str, object]] = []
         max_snapshot: int | None = None
         for row, summary, inclusion_basis in selected_rows:
             dialog_id = _object_to_int(row["dialog_id"])
@@ -1800,9 +1855,9 @@ class ReadingService:
                     "FROM scheduled_sync_state WHERE key='account'"
                 )
             )
-            if account is None or _row_value(account, "account_id") is None:
+            if account is None or row_value(account, "account_id") is None:
                 return account_id, {"state": "unknown", "reason": "scheduled_account_unbound"}
-            if _row_value(account, "account_id") != account_id:
+            if row_value(account, "account_id") != account_id:
                 return {
                     "ok": False,
                     "error": "scheduled_account_mismatch",
@@ -1871,7 +1926,7 @@ class ReadingService:
         acquisition_due: int,
     ) -> dict[str, object]:
         directory_generation = directory.get("publication_generation")
-        enumerated_generation = _object_to_int_or_none(_row_value(account, "directory_generation"))
+        enumerated_generation = _object_to_int_or_none(row_value(account, "directory_generation"))
         generation_matches = enumerated_generation is not None and enumerated_generation == directory_generation
         incomplete_count = sum(state_counts.get(state, 0) for state in ("unknown", "inaccessible"))
         coverage_state = (
@@ -1892,9 +1947,9 @@ class ReadingService:
                 "missing": baseline_missing_count,
             },
             "acquisition_due_dialog_count": acquisition_due,
-            "next_retry_at": _object_to_int_or_none(_row_value(account, "next_retry_at")),
-            "last_snapshot_at": _object_to_int_or_none(_row_value(account, "last_snapshot_at")),
-            "last_error": _object_to_str_or_none(_row_value(account, "last_error")),
+            "next_retry_at": _object_to_int_or_none(row_value(account, "next_retry_at")),
+            "last_snapshot_at": _object_to_int_or_none(row_value(account, "last_snapshot_at")),
+            "last_error": _object_to_str_or_none(row_value(account, "last_error")),
         }
 
     def _scheduled_dialog_coverage(self, dialog_id: int, conn: sqlite3.Connection | None = None) -> dict[str, object]:
@@ -1904,7 +1959,7 @@ class ReadingService:
             if (
                 type(self._deps.self_id) is not int
                 or account is None
-                or _row_value(account, "account_id") != self._deps.self_id
+                or row_value(account, "account_id") != self._deps.self_id
             ):
                 return {"state": "unknown", "reason": "scheduled_account_not_bound"}
             row = _fetchone_row(
@@ -1927,15 +1982,15 @@ class ReadingService:
                 "acquisition_pending": False,
             }
         return {
-            "state": _row_value(row, "coverage_state"),
-            "reason": _row_value(row, "coverage_reason"),
-            "baseline_observed_at": _object_to_int_or_none(_row_value(row, "baseline_observed_at")),
-            "directory_generation": _object_to_int_or_none(_row_value(row, "directory_generation")),
+            "state": row_value(row, "coverage_state"),
+            "reason": row_value(row, "coverage_reason"),
+            "baseline_observed_at": _object_to_int_or_none(row_value(row, "baseline_observed_at")),
+            "directory_generation": _object_to_int_or_none(row_value(row, "directory_generation")),
             **_scheduled_acquisition_projection(
-                _row_value(row, "acquisition_block"),
-                _row_value(row, "access_lost"),
-                _row_value(row, "repair_due_at"),
-                _row_value(row, "discovery_due_at"),
+                row_value(row, "acquisition_block"),
+                row_value(row, "access_lost"),
+                row_value(row, "repair_due_at"),
+                row_value(row, "discovery_due_at"),
             ),
         }
 
@@ -2109,41 +2164,38 @@ class ReadingService:
     ) -> tuple[list[dict], dict[int, DialogIdentity]]:
         identities = read_dialog_identities(
             self._conn,
-            {_object_to_int(_row_value(row, "dialog_id")) for row in selected}
+            {_object_to_int(row_value(row, "dialog_id")) for row in selected}
             | ({dialog_id} if dialog_id is not None else set()),
         )
         own_basis = self._own_only_basis_by_dialog()
         rows: list[dict] = []
         for raw_row in selected:
-            row_dialog_id = _object_to_int(_row_value(raw_row, "dialog_id"))
-            row = {
-                **scheduled_row_to_wire(
-                    cast(Mapping[str, object], raw_row),
-                    inclusion_basis=own_basis.get(row_dialog_id),
-                    account_id=account_id,
-                ),
-                "dialog_name": identities[row_dialog_id].display_name,
-                "dialog_name_source": identities[row_dialog_id].display_name_source,
-                "dialog_type": identities[row_dialog_id].dialog_type.value,
-                "scheduled_coverage": self._scheduled_dialog_coverage(row_dialog_id),
-            }
-            rows.append(row)
+            row_dialog_id = _object_to_int(row_value(raw_row, "dialog_id"))
+            rows.append(
+                self._scheduled_row_projection(
+                    raw_row, row_dialog_id, identities[row_dialog_id], own_basis.get(row_dialog_id), account_id
+                )
+            )
         return rows, identities
 
-    def _bound_scheduled_queue_rows(self, rows: list[dict]) -> tuple[list[dict], bool]:
-        bounded_rows: list[dict] = []
-        payload_bytes = 0
-        budget_truncated = False
-        for row in rows:
-            row_bytes = len(json.dumps(row, ensure_ascii=False, separators=(",", ":")).encode())
-            if row.get("message_state") == "draft" and isinstance(row.get("rich_message"), dict):
-                row_bytes += len(json.dumps(rich_message_text(row["rich_message"]), ensure_ascii=False).encode())
-            if bounded_rows and payload_bytes + row_bytes > self._deps.draft_response_budget_bytes:
-                budget_truncated = True
-                break
-            bounded_rows.append(row)
-            payload_bytes += row_bytes
-        return bounded_rows, budget_truncated
+    def _scheduled_row_projection(
+        self,
+        raw_row: object,
+        dialog_id: int,
+        identity: DialogIdentity,
+        inclusion_basis: tuple[str, ...] | None,
+        account_id: int | None,
+    ) -> dict[str, object]:
+        return {
+            **scheduled_row_to_wire(raw_row, inclusion_basis=inclusion_basis, account_id=account_id),
+            "dialog_name": identity.display_name,
+            "dialog_name_source": identity.display_name_source,
+            "dialog_type": identity.dialog_type.value,
+            "scheduled_coverage": self._scheduled_dialog_coverage(dialog_id),
+        }
+
+    def _bound_scheduled_queue_rows(self, rows: list[dict[str, object]]) -> tuple[list[dict[str, object]], bool]:
+        return _bound_response_rows(rows, self._deps.draft_response_budget_bytes, lambda row: row)
 
     def _bound_history_result(self, result: dict, req: _ListMessagesDbRequest, state: str) -> dict:
         rows = result["data"]["messages"]
@@ -2198,8 +2250,8 @@ class ReadingService:
         direction: str,
         fingerprint: str,
     ) -> str:
-        last_dialog_id = _object_to_int(_row_value(last, "dialog_id"))
-        scheduled_at = _object_to_int_or_none(_row_value(last, "scheduled_at"))
+        last_dialog_id = _object_to_int(row_value(last, "dialog_id"))
+        scheduled_at = _object_to_int_or_none(row_value(last, "scheduled_at"))
         return encode_scheduled_queue_navigation(
             ScheduledQueueNavigationToken(
                 account_id=account_id,
@@ -2210,7 +2262,7 @@ class ReadingService:
                 time_bucket=0 if scheduled_at is None else 1,
                 scheduled_at=scheduled_at,
                 anchor_dialog_id=last_dialog_id,
-                message_id=_object_to_int(_row_value(last, "message_id")),
+                message_id=_object_to_int(row_value(last, "message_id")),
             )
         )
 
@@ -2245,25 +2297,14 @@ class ReadingService:
 
         with timing_phase("response_shape"):
             identity_ids = {req.dialog_id}
-            identity_ids.update(_object_to_int(_row_value(raw_row, "dialog_id")) for raw_row in raw_rows)
+            identity_ids.update(_object_to_int(row_value(raw_row, "dialog_id")) for raw_row in raw_rows)
             identities = read_dialog_identities(self._conn, identity_ids)
             rows: list[dict[str, object]] = [
-                {
-                    **scheduled_row_to_wire(
-                        cast(Mapping[str, object], raw_row),
-                        inclusion_basis=own_basis.get(_object_to_int(_row_value(raw_row, "dialog_id")), ()),
-                        account_id=account_id,
-                    ),
-                    "dialog_name": identities[_object_to_int(_row_value(raw_row, "dialog_id"))].display_name,
-                    "dialog_name_source": identities[
-                        _object_to_int(_row_value(raw_row, "dialog_id"))
-                    ].display_name_source,
-                    "dialog_type": identities[_object_to_int(_row_value(raw_row, "dialog_id"))].dialog_type.value,
-                    "scheduled_coverage": self._scheduled_dialog_coverage(
-                        _object_to_int(_row_value(raw_row, "dialog_id"))
-                    ),
-                }
+                self._scheduled_row_projection(
+                    raw_row, dialog_id, identities[dialog_id], own_basis.get(dialog_id, ()), account_id
+                )
                 for raw_row in raw_rows
+                for dialog_id in [_object_to_int(row_value(raw_row, "dialog_id"))]
             ]
             next_nav = self._maybe_encode_next_nav(
                 _NextNavContext(
@@ -2450,18 +2491,7 @@ class ReadingService:
 
     def _bounded_draft_page(self, candidates: list[DraftReadRecord]) -> tuple[list[DraftReadRecord], bool]:
         """Keep complete draft rows within the structured response byte budget."""
-        page: list[DraftReadRecord] = []
-        payload_bytes = 0
-        for record in candidates:
-            wire = ReadingService._draft_wire_row(record)
-            row_bytes = len(json.dumps(wire, ensure_ascii=False, separators=(",", ":")).encode())
-            if record.rich_message is not None:
-                row_bytes += len(json.dumps(rich_message_text(record.rich_message), ensure_ascii=False).encode())
-            if page and payload_bytes + row_bytes > self._deps.draft_response_budget_bytes:
-                return page, True
-            page.append(record)
-            payload_bytes += row_bytes
-        return page, False
+        return _bound_response_rows(candidates, self._deps.draft_response_budget_bytes, self._draft_wire_row)
 
     @staticmethod
     def _draft_wire_row(record: DraftReadRecord) -> dict[str, object]:
@@ -2832,18 +2862,7 @@ class ReadingService:
                     'Action: retry with message_state="sent".'
                 ),
             }
-        nav_result = self._decode_history_navigation(
-            request.navigation,
-            _HistoryNavigationContext(
-                dialog_id=dialog_id,
-                direction=direction,
-                message_state=request.message_state,
-                topic_id=request.topic_id,
-                unread=request.unread,
-                since_utc=request.since_utc,
-                until_utc=request.until_utc,
-            ),
-        )
+        nav_result = self._decode_request_history_navigation(dialog_id, request, direction)
         if isinstance(nav_result, dict):
             return nav_result
         anchor_msg_id, direction = nav_result
@@ -2909,6 +2928,11 @@ class ReadingService:
     async def _list_messages(self, req: dict) -> dict:
         """Return retained messages from sync.db without acquiring Telegram facts."""
         try:
+            _validate_read_arguments(
+                req,
+                integers=("sender_id", "topic_id", "unread_after_id", "context_message_id"),
+                strings=("sender_name", "navigation", "direction", "message_state", "read_scope"),
+            )
             request = self._parse_list_messages_request(req)
             if request.read_scope == "all_dialogs":
                 selector = None
@@ -2920,7 +2944,8 @@ class ReadingService:
         except DialogSelectorError as exc:
             return _selector_error_response(exc)
         except ValueError as exc:
-            return {"ok": False, "error": "invalid_time_range", "message": str(exc)}
+            error = "invalid_arguments" if isinstance(exc, _InvalidReadArgumentError) else "invalid_time_range"
+            return {"ok": False, "error": error, "message": str(exc)}
         if request.read_scope not in {"dialog", "all_dialogs"}:
             return {"ok": False, "error": "invalid_read_scope", "message": "read_scope must be dialog or all_dialogs"}
         if request.read_scope == "all_dialogs":
@@ -3164,6 +3189,7 @@ class ReadingService:
     async def _search_messages(self, req: dict) -> dict:
         """FTS5 stemmed full-text search against messages_fts."""
         try:
+            _validate_read_arguments(req, strings=("navigation", "message_state"), non_null_strings=("query",))
             selector = optional_dialog_selector(
                 exact_id=req.get("dialog_id"),
                 dialog=req.get("dialog"),
@@ -3172,7 +3198,8 @@ class ReadingService:
         except DialogSelectorError as exc:
             return _selector_error_response(exc)
         except ValueError as exc:
-            return {"ok": False, "error": "invalid_time_range", "message": str(exc)}
+            error = "invalid_arguments" if isinstance(exc, _InvalidReadArgumentError) else "invalid_time_range"
+            return {"ok": False, "error": error, "message": str(exc)}
         stemmed = stem_query(request.query)
         if not stemmed:
             return {
@@ -3602,14 +3629,14 @@ class ReadingService:
             conn.execute("BEGIN")
         try:
             rows = _fetchall_rows(conn.execute(_UNREAD_SUMMARY_SQL, {"limit": limit}))
-            total_matching = _object_to_int(_row_value(rows[0], "total_matching")) if rows else 0
-            identities = read_dialog_identities(conn, [_object_to_int(_row_value(row, "dialog_id")) for row in rows])
+            total_matching = _object_to_int(row_value(rows[0], "total_matching")) if rows else 0
+            identities = read_dialog_identities(conn, [_object_to_int(row_value(row, "dialog_id")) for row in rows])
 
             dialogs: list[dict[str, object]] = []
             for row in rows:
-                dialog_id = _object_to_int(_row_value(row, "dialog_id"))
+                dialog_id = _object_to_int(row_value(row, "dialog_id"))
                 identity = identities[dialog_id]
-                unread_mark_raw = _row_value(row, "unread_mark")
+                unread_mark_raw = row_value(row, "unread_mark")
                 dialogs.append(
                     {
                         "dialog_id": dialog_id,
@@ -3618,12 +3645,12 @@ class ReadingService:
                         "dialog_type": identity.dialog_type.value,
                         "display_name_source": identity.display_name_source,
                         "name_unavailable_reason": identity.name_unavailable_reason,
-                        "unread_count": _object_to_int_or_none(_row_value(row, "unread_count")),
+                        "unread_count": _object_to_int_or_none(row_value(row, "unread_count")),
                         "unread_mark": (None if unread_mark_raw is None else bool(_object_to_int(unread_mark_raw, 0))),
-                        "unread_mentions_count": _object_to_int(_row_value(row, "unread_mentions_count"), 0),
-                        "unread_reactions_count": _object_to_int(_row_value(row, "unread_reactions_count"), 0),
-                        "archived": bool(_object_to_int(_row_value(row, "archived"), 0)),
-                        "last_message_at": _object_to_int_or_none(_row_value(row, "last_message_at")),
+                        "unread_mentions_count": _object_to_int(row_value(row, "unread_mentions_count"), 0),
+                        "unread_reactions_count": _object_to_int(row_value(row, "unread_reactions_count"), 0),
+                        "archived": bool(_object_to_int(row_value(row, "archived"), 0)),
+                        "last_message_at": _object_to_int_or_none(row_value(row, "last_message_at")),
                     }
                 )
 
@@ -3713,7 +3740,16 @@ class ReadingService:
             or ReadingService._directory_order_error(req)
             or ReadingService._directory_bounds_error(req)
             or ReadingService._directory_navigation_error(req)
+            or ReadingService._directory_argument_error(req)
         )
+
+    @staticmethod
+    def _directory_argument_error(req: dict[str, object]) -> dict[str, object] | None:
+        try:
+            _validate_read_arguments(req, strings=("message_state", "scope"))
+        except _InvalidReadArgumentError as exc:
+            return {"ok": False, "error": "invalid_arguments", "message": str(exc)}
+        return None
 
     @staticmethod
     def _directory_selector_error(req: dict) -> dict | None:
@@ -3895,13 +3931,13 @@ class ReadingService:
     def _directory_select_candidates(  # noqa: PLR0913, PLR0917
         self,
         conn: sqlite3.Connection,
-        req: dict,
+        req: dict[str, object],
         request: _ListDialogsRequest,
         account: int,
         dialog_filter: _ListDialogsFilter,
         candidates: list[Mapping[str, object]],
         scheduled_coverage: dict[str, object],
-    ) -> tuple[list, tuple[int, int | None] | None]:
+    ) -> tuple[list[_SelectedDialog], tuple[int, int | None] | None]:
         ids = [_object_to_int(row["dialog_id"]) for row in candidates]
         identities = read_dialog_identities(conn, ids)
         summaries = (
@@ -3920,18 +3956,18 @@ class ReadingService:
 
     @staticmethod
     def _directory_take_candidates(  # noqa: PLR0913, PLR0917
-        req: dict,
+        req: Mapping[str, object],
         candidates: list[Mapping[str, object]],
         identities: Mapping[int, DialogIdentity],
         folders: Mapping[int, list[dict[str, object]]],
         archived: Mapping[int, bool | None],
         account: int,
-        selected_by_id: dict,
-    ) -> tuple[list, tuple[int, int | None] | None]:
+        selected_by_id: dict[int, _SelectedDialog],
+    ) -> tuple[list[_SelectedDialog], tuple[int, int | None] | None]:
         limit = req.get("limit") or 100
         if type(limit) is not int or not 1 <= limit <= _DIRECTORY_PAGE_LIMIT:
             raise ValueError("Invalid page limit")
-        selected = []
+        selected: list[_SelectedDialog] = []
         examined = None
         for row in candidates:
             dialog_id = _object_to_int(row["dialog_id"])
@@ -3961,7 +3997,7 @@ class ReadingService:
 
     @staticmethod
     def _directory_page_matches(  # noqa: PLR0913, PLR0917
-        req: dict,
+        req: Mapping[str, object],
         row: Mapping[str, object],
         identity: DialogIdentity,
         folders: Mapping[int, list[dict[str, object]]],
@@ -3978,9 +4014,10 @@ class ReadingService:
         return ReadingService._directory_folder_matches(req, dialog_id, folders, archived)
 
     @staticmethod
-    def _directory_time_matches(req: dict, row: Mapping[str, object]) -> bool:
+    def _directory_time_matches(req: Mapping[str, object], row: Mapping[str, object]) -> bool:
         value = _object_to_int_or_none(row["last_message_at"])
-        lower, upper = req.get("last_message_since_utc"), req.get("last_message_until_utc")
+        lower = cast(int | None, req.get("last_message_since_utc"))
+        upper = cast(int | None, req.get("last_message_until_utc"))
         return not (
             (lower is not None and (value is None or value < lower))
             or (upper is not None and (value is None or value >= upper))
@@ -3988,7 +4025,10 @@ class ReadingService:
 
     @staticmethod
     def _directory_folder_matches(
-        req: dict, dialog_id: int, folders: Mapping[int, list[dict[str, object]]], archived: Mapping[int, bool | None]
+        req: Mapping[str, object],
+        dialog_id: int,
+        folders: Mapping[int, list[dict[str, object]]],
+        archived: Mapping[int, bool | None],
     ) -> bool:
         folder_id = req.get("folder_id")
         if folder_id == 1:
@@ -4000,17 +4040,17 @@ class ReadingService:
     def _finish_dialogs_page(  # noqa: PLR0913, PLR0917
         self,
         conn: sqlite3.Connection,
-        req: dict,
+        req: dict[str, object],
         request: _ListDialogsRequest,
         account: int,
         fingerprint: str,
         upper: int | None,
         examined: tuple[int, int | None] | None,
         has_more: bool,
-        selected: list,
+        selected: list[_SelectedDialog],
         scheduled_coverage: dict[str, object],
-        directory_coverage: dict,
-    ) -> dict:
+        directory_coverage: dict[str, object],
+    ) -> dict[str, object]:
         ids = [_object_to_int(item[0]["dialog_id"]) for item in selected]
         summaries = (
             scheduled_summary_by_dialog(conn, scheduled_now=int(time.time()), dialog_ids=ids)
@@ -4030,20 +4070,22 @@ class ReadingService:
         ]
         result = self._project_list_dialog_rows(conn, selected, request, directory_coverage, scheduled_coverage)
         data = result["data"]
-        self._directory_add_page_metadata(conn, req, account, fingerprint, upper, examined, has_more, ids, data)
-        return result
+        self._directory_add_page_metadata(
+            conn, req, account, fingerprint, upper, examined, has_more, ids, cast(dict[str, object], data)
+        )
+        return cast(dict[str, object], result)
 
     def _directory_add_page_metadata(  # noqa: PLR0913, PLR0917
         self,
         conn: sqlite3.Connection,
-        req: dict,
+        req: dict[str, object],
         account: int,
         fingerprint: str,
         upper: int | None,
         examined: tuple[int, int | None] | None,
         has_more: bool,
         ids: list[int],
-        data: dict,
+        data: dict[str, object],
     ) -> None:
         self._decorate_dialog_facts(conn, req, account, account, data)
         data["navigation"] = {
@@ -4141,7 +4183,14 @@ class ReadingService:
 
     def _list_dialogs_sync(self, conn: sqlite3.Connection, req: dict) -> dict:
         """Return dialog list from the local dialogs snapshot (pure SQL)."""
-        if self._is_dialogs_page(req):
+        paged = self._is_dialogs_page(req)
+        try:
+            _validate_read_arguments(req, strings=("filter", "message_state", "scope"))
+        except _InvalidReadArgumentError as exc:
+            if paged:
+                return self._list_dialogs_page_transaction(conn, req)
+            return {"ok": False, "error": "invalid_arguments", "message": str(exc)}
+        if paged:
             return self._list_dialogs_page_transaction(conn, req)
         with read_snapshot(conn):
             result = self._list_legacy_dialogs(conn, req)
@@ -4171,9 +4220,7 @@ class ReadingService:
                     scheduled_coverage,
                     bootstrap_pending=count_total == 0,
                 )
-            identities = read_dialog_identities(
-                conn, [_object_to_int(_row_value(row, "dialog_id")) for row in sql_rows]
-            )
+            identities = read_dialog_identities(conn, [_object_to_int(row_value(row, "dialog_id")) for row in sql_rows])
             selected_rows = self._select_list_dialog_rows(
                 sql_rows,
                 request,
@@ -4198,7 +4245,9 @@ class ReadingService:
                 conn, req, request, selected_rows, directory_coverage, scheduled_coverage
             )
 
-    def _legacy_scheduled_coverage(self, conn: sqlite3.Connection, directory_coverage: dict) -> tuple[dict, dict]:
+    def _legacy_scheduled_coverage(
+        self, conn: sqlite3.Connection, directory_coverage: dict[str, object]
+    ) -> tuple[dict[int, tuple[int, int | None, int]], dict[str, object]]:
         coverage_result = self._scheduled_account_coverage(conn, directory_coverage=directory_coverage)
         if isinstance(coverage_result, dict):
             return {}, {
@@ -4219,12 +4268,12 @@ class ReadingService:
     def _project_legacy_dialog_page(  # noqa: PLR0913, PLR0917 - explicit read-model inputs
         self,
         conn: sqlite3.Connection,
-        req: dict,
+        req: Mapping[str, object],
         request: _ListDialogsRequest,
-        selected_rows: list,
-        directory_coverage: dict,
-        scheduled_coverage: dict,
-    ) -> dict:
+        selected_rows: list[_SelectedDialog],
+        directory_coverage: dict[str, object],
+        scheduled_coverage: dict[str, object],
+    ) -> dict[str, object]:
         snapshot_times = [
             value
             for row, _, _ in selected_rows
@@ -4243,11 +4292,13 @@ class ReadingService:
         result["data"]["snapshot_age_h"] = _compute_snapshot_age_h(
             max(snapshot_times) if snapshot_times else None, int(time.time())
         )
-        return result
+        return cast(dict[str, object], result)
 
-    def _select_legacy_folder_page(self, conn: sqlite3.Connection, req: dict, selected: list) -> list:
+    def _select_legacy_folder_page(
+        self, conn: sqlite3.Connection, req: Mapping[str, object], selected: list[_SelectedDialog]
+    ) -> list[_SelectedDialog]:
         folder = req.get("folder_id")
-        folder_id = None if folder is None else int(folder)
+        folder_id = None if folder is None else int(cast(int | str, folder))
         ids = [_object_to_int(row["dialog_id"]) for row, _, _ in selected]
         verified = req.get("verified_account_id")
         account = verified if type(verified) is int and verified > 0 else None

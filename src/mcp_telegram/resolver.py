@@ -96,7 +96,7 @@ MatchInfo = TypedDict(  # noqa: UP013
 )
 
 
-def _parse_numeric_query(query: str) -> int | None:
+def parse_numeric_query(query: str) -> int | None:
     normalized = query.strip()
     if not normalized:
         return None
@@ -366,7 +366,7 @@ def resolve(
     root. Pass None to skip cache-backed username resolution and metadata
     enrichment.
     """
-    entity_id = _parse_numeric_query(query)
+    entity_id = parse_numeric_query(query)
     if entity_id is not None:
         if entity_id in display_name_map:
             return Resolved(entity_id=entity_id, display_name=display_name_map[entity_id])

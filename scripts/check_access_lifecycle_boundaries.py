@@ -7,6 +7,11 @@ import ast
 import re
 from pathlib import Path
 
+if __name__ == "__main__" and not __package__:
+    from _ast_names import qualified_name as _name
+else:
+    from scripts._ast_names import qualified_name as _name
+
 SOURCE_ROOT = Path(__file__).parents[1] / "src" / "mcp_telegram"
 MOVED = {"set_access_lost", "restore_access_after_revalidation"}
 FIELDS = ("access_lost_at", "access_last_revalidated_at", "access_next_revalidate_at")
@@ -24,15 +29,6 @@ def _text(node: ast.AST) -> str | None:
             value.value for value in node.values if isinstance(value, ast.Constant) and isinstance(value.value, str)
         ]
         return "".join(parts)
-    return None
-
-
-def _name(node: ast.AST) -> str | None:
-    if isinstance(node, ast.Name):
-        return node.id
-    if isinstance(node, ast.Attribute):
-        parent = _name(node.value)
-        return f"{parent}.{node.attr}" if parent else node.attr
     return None
 
 

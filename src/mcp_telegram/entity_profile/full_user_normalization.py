@@ -10,9 +10,10 @@ boundary.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import date, datetime
+from functools import partial
 from typing import TypedDict, cast
 
 from ..contacts.profile import project_contact_profile
@@ -160,9 +161,15 @@ def _normalize_scalar(value: object, kind: str) -> object | None:
 
 
 def _normalize_scalar_fields(source: object, fields: tuple[ScalarField, ...]) -> tuple[dict[str, object], bool]:
+    return _normalize_fields(source, ((name, partial(_normalize_scalar, kind=kind)) for name, kind in fields))
+
+
+def _normalize_fields(
+    source: object, fields: Iterable[tuple[str, Callable[[object], object | None]]]
+) -> tuple[dict[str, object], bool]:
     facts: dict[str, object] = {}
     complete = True
-    for name, kind in fields:
+    for name, normalize in fields:
         raw = _attr(source, name)
         if raw is _MISSING:
             complete = False
@@ -170,7 +177,7 @@ def _normalize_scalar_fields(source: object, fields: tuple[ScalarField, ...]) ->
         if raw is None:
             facts[name] = None
             continue
-        normalized = _normalize_scalar(raw, kind)
+        normalized = normalize(raw)
         if normalized is None:
             complete = False
             continue
@@ -277,22 +284,7 @@ def _normalize_nested_fields(full_user: object) -> tuple[dict[str, object], bool
         ("business_work_hours", _normalize_business_hours),
         ("note", _normalize_note),
     )
-    facts: dict[str, object] = {}
-    complete = True
-    for name, normalizer in normalizers:
-        raw = _attr(full_user, name)
-        if raw is _MISSING:
-            complete = False
-            continue
-        if raw is None:
-            facts[name] = None
-            continue
-        value = normalizer(raw)
-        if value is None:
-            complete = False
-            continue
-        facts[name] = value
-    return facts, complete
+    return _normalize_fields(full_user, normalizers)
 
 
 def normalize_user_names(user: object) -> tuple[dict[str, object], bool]:

@@ -20,7 +20,7 @@ from telethon.tl.functions.messages import SearchRequest
 from telethon.tl.types import InputMessagesFilterEmpty, InputPeerEmpty, InputPeerSelf
 
 from .activity_substrate import ActivityClient, call_with_timeout
-from .entity_profile.membership import MembershipSignalCounts
+from .entity_profile.membership import MembershipSignalCounts, observe_membership_counts
 from .entity_profile.repository import admit_profile_peer, bound_profile_account
 from .entity_store import EntitySnapshot, apply_ordered_entity_snapshots
 from .flood import TelegramRpcThrottled
@@ -846,7 +846,9 @@ async def _run_backfill_slice(  # noqa: PLR0913
         )
     except _ArchiveScopeChangedError:
         return None
-    _observe_membership(membership_observer, membership_counts)
+    observe_membership_counts(
+        membership_observer, membership_counts, logger=logger, failure_event="membership_observer_failed"
+    )
     if next_checkpoint is None:
         return None
     if batch:
@@ -956,16 +958,7 @@ async def _run_incremental_slice(  # noqa: PLR0913
         )
     except _ArchiveScopeChangedError:
         return None
-    _observe_membership(membership_observer, membership_counts)
+    observe_membership_counts(
+        membership_observer, membership_counts, logger=logger, failure_event="membership_observer_failed"
+    )
     return result_revision
-
-
-def _observe_membership(
-    observer: Callable[[MembershipSignalCounts], None] | None, counts: list[MembershipSignalCounts]
-) -> None:
-    if observer is not None:
-        for count in counts:
-            try:
-                observer(count)
-            except Exception:  # noqa: BLE001
-                logger.debug("membership_observer_failed")

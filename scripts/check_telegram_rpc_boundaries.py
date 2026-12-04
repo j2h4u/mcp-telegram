@@ -13,6 +13,11 @@ import sys
 from collections.abc import Iterable
 from pathlib import Path
 
+if __name__ == "__main__" and not __package__:
+    from _ast_names import qualified_name as _qualified_name
+else:
+    from scripts._ast_names import qualified_name as _qualified_name
+
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_ROOT = ROOT / "src" / "mcp_telegram"
 GATE_PATH = SOURCE_ROOT / "telegram_rpc.py"
@@ -104,15 +109,6 @@ def _same_path(path: Path, expected: Path) -> bool:
 
 def _owner_path(path: Path, owners: Iterable[Path]) -> bool:
     return any(_same_path(path, owner) for owner in owners)
-
-
-def _qualified_name(node: ast.AST) -> str | None:
-    if isinstance(node, ast.Name):
-        return node.id
-    if isinstance(node, ast.Attribute):
-        parent = _qualified_name(node.value)
-        return f"{parent}.{node.attr}" if parent else node.attr
-    return None
 
 
 def _attribute_chain(node: ast.AST) -> tuple[str, ...]:

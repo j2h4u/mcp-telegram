@@ -2804,26 +2804,35 @@ def _unresolved_note_batch(conn: sqlite3.Connection, account_id: int, after: int
     return [int(row[0]) for row in rows]
 
 
+def _contact_command_callbacks(
+    ctx: _SyncMainContext,
+    gateway: UserProfilePort,
+    reconcile_profile: Callable[[int], Awaitable[bool]],
+) -> tuple[Callable[[int], InputUser | None], Callable[[int], Awaitable[bool]]]:
+    async def reconcile(entity_id: int) -> bool:
+        try:
+            return await reconcile_profile(entity_id)
+        except Exception:
+            ctx.shutdown_request.request("native_reconciliation_failed")
+            raise
+
+    def resolve(entity_id: int) -> InputUser | None:
+        reference = gateway.get_user_reference(entity_id)
+        return None if reference is None or reference.is_self else InputUser(reference.user_id, reference.access_hash)
+
+    return resolve, reconcile
+
+
 def _compose_note_command_owner(ctx: _SyncMainContext) -> ContactNoteCommandOwner:
     gateway = cast(TelethonUserProfileGateway, ctx.user_profile_port)
     if ctx.note_write_authority is None:
         raise RuntimeError("note write authority unavailable during command composition")
     entity_service = ctx.profile_owner.get()
 
-    async def request_reconciliation(entity_id: int) -> bool:
-        try:
-            return await entity_service.request_note_reconciliation(entity_id)
-        except Exception:
-            ctx.shutdown_request.request("native_reconciliation_failed")
-            raise
-
+    resolve_user, request_reconciliation = _contact_command_callbacks(
+        ctx, gateway, entity_service.request_note_reconciliation
+    )
     ctx.note_write_authority.bind_reconciliation(request_reconciliation)
-
-    def resolve_user(entity_id: int) -> InputUser | None:
-        reference = gateway.get_user_reference(entity_id)
-        if reference is None or reference.is_self:
-            return None
-        return InputUser(reference.user_id, reference.access_hash)
 
     return ContactNoteCommandOwner(
         ctx.client,
@@ -2846,18 +2855,8 @@ def _compose_contact_command_owner(ctx: _SyncMainContext) -> ContactCommandOwner
         raise RuntimeError("contact write authority unavailable during command composition")
     service = ctx.profile_owner.get()
 
-    async def reconcile(entity_id: int) -> bool:
-        try:
-            return await service.request_note_reconciliation(entity_id)
-        except Exception:
-            ctx.shutdown_request.request("native_reconciliation_failed")
-            raise
-
+    resolve, reconcile = _contact_command_callbacks(ctx, gateway, service.request_note_reconciliation)
     authority.bind_reconciliation(reconcile)
-
-    def resolve(entity_id: int) -> InputUser | None:
-        reference = gateway.get_user_reference(entity_id)
-        return None if reference is None or reference.is_self else InputUser(reference.user_id, reference.access_hash)
 
     return ContactCommandOwner(
         ctx.client,
