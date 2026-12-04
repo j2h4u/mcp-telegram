@@ -4,6 +4,7 @@ import ast
 import re
 import sqlite3
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -24,7 +25,8 @@ def test_trace_row_dict_retains_last_duplicate_column() -> None:
     conn = sqlite3.connect(":memory:")
     try:
         conn.row_factory = sqlite3.Row
-        row = conn.execute("SELECT 1 AS item, 2 AS item").fetchone()
+        row = cast(sqlite3.Row | None, conn.execute("SELECT 1 AS item, 2 AS item").fetchone())
+        assert row is not None
         assert trace_row_dict(row) == {"item": 2}
         assert trace_row_dict({"item": 3}) == {"item": 3}
     finally:

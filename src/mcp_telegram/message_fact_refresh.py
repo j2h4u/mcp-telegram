@@ -89,20 +89,28 @@ WHERE sd.status = 'synced'
   AND (x.expired_through_sent_at IS NULL OR m.sent_at > x.expired_through_sent_at)
 """
 
-_READ_AT_CANDIDATES_SQL = """
+_READ_AT_CANDIDATES_SQL = (
+    """
 SELECT m.dialog_id, m.message_id, m.sent_at
-""" + _READ_AT_ELIGIBILITY_SQL + """
+"""
+    + _READ_AT_ELIGIBILITY_SQL
+    + """
   AND (f.dialog_id IS NULL OR (f.next_attempt_at IS NOT NULL AND f.next_attempt_at <= ?))
 ORDER BY m.sent_at DESC, m.dialog_id, m.message_id
 LIMIT ?
 """
+)
 
 
-_NEXT_READ_AT_RELEASE_SQL = """
+_NEXT_READ_AT_RELEASE_SQL = (
+    """
 SELECT MIN(CASE WHEN f.dialog_id IS NULL THEN 0 ELSE f.next_attempt_at END)
-""" + _READ_AT_ELIGIBILITY_SQL + """
+"""
+    + _READ_AT_ELIGIBILITY_SQL
+    + """
   AND (f.dialog_id IS NULL OR f.next_attempt_at IS NOT NULL)
 """
+)
 
 
 _NEXT_READ_POSITION_RELEASE_SQL = """
