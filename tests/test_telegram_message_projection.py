@@ -9,9 +9,32 @@ from jsonschema import validate
 from telethon.tl.types import PeerChannel, PeerChat, PeerUser, ReactionCustomEmoji, ReactionEmoji, ReactionPaid
 
 from mcp_telegram.message_view import MESSAGE_VIEW_SCHEMA, project_message_view
+from mcp_telegram.messages.telegram_adapter import extract_message_row
 from mcp_telegram.reading.query_records import read_message_from_row
 from mcp_telegram.telegram_message_projection import MessageLike, message_to_dict
 from mcp_telegram.tools.reading import _list_messages_structured_messages, _read_messages_from_rows
+
+
+@pytest.mark.parametrize(
+    ("first_name", "title", "expected"),
+    [("Alice", "Group", "Alice"), ("", "Group", "Group"), (123, " ", " "), (None, "", None)],
+)
+def test_sender_name_matches_in_stored_and_uncached_messages(
+    first_name: object, title: object, expected: str | None
+) -> None:
+    msg = SimpleNamespace(
+        id=5,
+        date=None,
+        edit_date=None,
+        message="hello",
+        media=None,
+        out=False,
+        sender_id=1,
+        sender=SimpleNamespace(first_name=first_name, title=title),
+        reactions=None,
+    )
+    assert extract_message_row(1, msg).message.sender_first_name == expected
+    assert message_to_dict(cast(MessageLike, msg), dialog_id=1)["sender_first_name"] == expected
 
 
 def test_uncached_rich_facts_reach_existing_message_view() -> None:

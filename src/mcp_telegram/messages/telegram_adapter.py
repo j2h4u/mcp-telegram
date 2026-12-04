@@ -470,7 +470,7 @@ def _extract_sent_at(msg: object) -> int:
     return int(date.timestamp()) if isinstance(date, datetime) else 0
 
 
-def _extract_sender_first_name(msg: object) -> str | None:
+def extract_sender_first_name(msg: object) -> str | None:
     sender = _attr(msg, "sender", None)
     if sender is None:
         return None
@@ -604,7 +604,7 @@ def extract_message_row(
         sent_at=_extract_sent_at(msg),
         text=extract_message_text(msg),
         sender_id=_attr(msg, "sender_id", None),
-        sender_first_name=_extract_sender_first_name(msg),
+        sender_first_name=extract_sender_first_name(msg),
         media_kind=media_kind_value,
         media_payload=media_payload,
         formatting_entities=formatting_entities,

@@ -458,13 +458,6 @@ class DaemonApiPolicy:
     automatic_group_history: AutomaticGroupPolicy | None = None
 
 
-def _attr(obj: object, name: str, default: object | None = None) -> object | None:
-    try:
-        return cast(object | None, object.__getattribute__(obj, name))
-    except AttributeError:
-        return default
-
-
 def _automatic_group_type(value: object) -> bool | None:
     if not isinstance(value, str) or value == DialogType.UNKNOWN.value:
         return None

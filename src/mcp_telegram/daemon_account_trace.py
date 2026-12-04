@@ -292,19 +292,6 @@ def _row_mapping(row: object) -> Mapping[str, object]:
     return cast(Mapping[str, object], row)
 
 
-def _row_sequence(row: object) -> Sequence[object]:
-    return cast(Sequence[object], row)
-
-
-def _fetchone_row(cursor: sqlite3.Cursor) -> object | None:
-    return cast(object | None, cursor.fetchone())
-
-
-def _fetchall_rows(cursor: sqlite3.Cursor) -> list[object]:
-    rows = cast(Sequence[object], cursor.fetchall())
-    return [cast(object, row) for row in rows]
-
-
 def _row_int_or_none(row: Mapping[str, object], key: str) -> int | None:
     value = row[key]
     if isinstance(value, int):

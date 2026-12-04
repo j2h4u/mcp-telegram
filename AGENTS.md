@@ -282,7 +282,10 @@ check of navigation tokens in `src/mcp_telegram/pagination.py`, using
 repository and is not part of `gate-full`. `just gate-clones` is a separate
 explicit gate while the remaining findings receive individual review. The
 current review scopes are the declarative profile field manifest, migrations,
-and duplicate groups that contain executable code. WorkGraph `TG-358`
+and duplicate groups that contain executable code. Reviewed dispositions record
+exact fingerprints and counts in `.clone-acceptances.json`; the 536 reviewed
+profile-manifest pairs and previously accepted pairs remain individually checked.
+WorkGraph `TG-358`
 ("Разобрать накопленные клоны и расширить строгие правила Ruff и basedpyright")
 tracks those dispositions and rule expansion. `just report-coverage` displays
 existing `.coverage` data and runs no tests. A clone report alone does not pass

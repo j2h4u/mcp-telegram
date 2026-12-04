@@ -16,6 +16,7 @@ from .messages.telegram_adapter import (
     extract_fwd_row,
     extract_message_text,
     extract_reply_and_topic,
+    extract_sender_first_name,
 )
 from .reactions.projection import project_reaction_aggregates, project_reaction_event, project_reaction_visibility
 from .rich_content import capture_rich_message, decode_rich_message
@@ -56,20 +57,6 @@ class MessageLike(Protocol):
     sender_id: int | None
     sender: MessageSender | None
     reactions: ReactionResult | None
-
-
-def _first_non_empty_str(*values: object) -> str | None:
-    for value in values:
-        if isinstance(value, str) and value != "":
-            return value
-    return None
-
-
-def _extract_sender_first_name(msg: MessageLike) -> str | None:
-    sender = msg.sender
-    if sender is None:
-        return None
-    return _first_non_empty_str(getattr(sender, "first_name", None), getattr(sender, "title", None))
 
 
 def _timestamp_to_int(value: SupportsTimestamp | None, *, msg_id: object = None) -> int:
@@ -147,7 +134,7 @@ def message_to_dict(  # noqa: PLR0914
     self_id: int | None = None,
 ) -> dict[str, object]:
     """Convert a Telethon message object to the standard message dict."""
-    sender_first_name = _extract_sender_first_name(msg)
+    sender_first_name = extract_sender_first_name(msg)
     sent_at = _timestamp_to_int(msg.date, msg_id=msg.id)
     raw_media = msg.media
     fact = extract_media_fact(raw_media)
