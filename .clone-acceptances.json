@@ -6220,12 +6220,6 @@
     },
     {
       "detector": "pyscn",
-      "identity": "855a470a91a6db43aacfc87893aa9f5356aba858396eee9b58a7c8dfb99d0191",
-      "count": 1,
-      "reason": "_HistoryNavigationContext binds a history continuation; RpcAdmission proves scheduler admission of one scalar attempt. Different data contracts and lifetimes."
-    },
-    {
-      "detector": "pyscn",
       "identity": "861012c41f8c9332ad935b4c02c71490b664f31d9edc266530ca0cfe430f8026",
       "count": 1,
       "reason": "Access probe adapter owns probe policy and recovery observer; topic demand adapter owns its page gateway and capture/claim scope. Both validate account ID."
@@ -7411,12 +7405,6 @@
       "identity": "96c155ac66705e31c7e5d805488a78c7adfdce6a79042baa02a416064ac4b49c",
       "count": 1,
       "reason": "PhotoLocator and _FolderSummarySurface hold unrelated state: the former belongs to telegram_image_download, while the latter describes folder IDs, titles and unread counts."
-    },
-    {
-      "detector": "pyscn",
-      "identity": "8712d5dcfd0a4008a11fe34245c987bb3bd561a75ee3139ffde66e47999cb92a",
-      "count": 1,
-      "reason": "service and _FolderSummarySurface hold unrelated state: the former belongs to service, while the latter describes folder IDs, titles and unread counts."
     },
     {
       "detector": "pyscn",
@@ -8980,12 +8968,6 @@
     },
     {
       "detector": "pyscn",
-      "identity": "e5c8151327d89606fdc8664d74b302537e0d95cc864798eb8d77705ac02c954e",
-      "count": 1,
-      "reason": "Hot sweep state owns incremental sync cursors and retry progress; history context validates a user read cursor. Their timestamps and ownership differ."
-    },
-    {
-      "detector": "pyscn",
       "identity": "eb308dc202e948cd13121687ff0ccd4c028813f325e77ce6c0ac4e7f74abcc7a",
       "count": 1,
       "reason": "Cold finish context carries a claimed peer result and claim deadline; hot window state carries cursor, window and sync cadence."
@@ -9484,18 +9466,6 @@
     },
     {
       "detector": "pyscn",
-      "identity": "120279b1e6c9d6533efc4d320466de45a3f44dcb57149986c36658ccc077fed6",
-      "count": 1,
-      "reason": "History cursor binds dialog, direction and time filters; scheduled snapshot records generation, owner and repair deadlines. Different lifecycle and access responsibilities."
-    },
-    {
-      "detector": "pyscn",
-      "identity": "54f377f764e68a6c38fee02e6dc12149b0eafe59760b6ce324c253eaf3f1b94c",
-      "count": 1,
-      "reason": "Folder refresh receipt tracks committed generation and observation order; history cursor binds read filters and direction. No shared operation."
-    },
-    {
-      "detector": "pyscn",
       "identity": "d164c49e99889882de16bcbdfde32e108bd31b374a885b043bdd5d24a6cc029f",
       "count": 1,
       "reason": "Archived membership query returns nullable archival facts; read-state query aggregates inbox/outbox positions and unread counts. Both batch IDs via json_each, but their SQL, null semantics and consumers differ."
@@ -9505,12 +9475,6 @@
       "identity": "a1e3199720b9b1770dde4e2908e347ba1b465e9aed8f5367820bf05f2d1c376e",
       "count": 1,
       "reason": "Folder refresh generation receipt and scoped search request carry unrelated parameters; refresh publishes observations while search reads local indexed facts."
-    },
-    {
-      "detector": "pyscn",
-      "identity": "b447908c72a39cd967dc7063f12c6613930a9ed616c36ae759f0a09c57849f2d",
-      "count": 1,
-      "reason": "Account trace cursor binds target account, grouping and time bounds; history cursor binds message state, topic, direction and unread. Their cursor validation and privacy scopes differ."
     },
     {
       "detector": "pyscn",
@@ -10564,12 +10528,6 @@
     },
     {
       "detector": "jscpd",
-      "identity": "9778bf40a7943d4c8a486086df83669b0c41527b5c27c3b8cb8cbf9de6f431ea",
-      "count": 1,
-      "reason": "Reading list and search request parsers already share _parse_request_boundary and _validate_time_bounds; list owns direction, context and unread selectors while search owns query and offset with distinct defaults."
-    },
-    {
-      "detector": "jscpd",
       "identity": "9b92f06bee2bddbb7f01d8e231a3dcc4d9456ce2a9025a13d61f0dc67caa878c",
       "count": 1,
       "reason": "structured MESSAGE_VIEW_SCHEMA access properties describe listing/access/acquisition facts, while list_messages output extends message content with lifecycle and dialog fields. Their schema locations and purposes differ."
@@ -10621,6 +10579,42 @@
       "identity": "50b574be9ca808b0949a0268543a822e2315c49766e15c8fe0d2cccf4bfa3d5a",
       "count": 1,
       "reason": "manage_contact_note and manage_folder use the existing native_management_request owner; note additionally adds contact verification guidance while folder preserves its own response projection."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "b0bb21fb725873cef94973f00ed50101f9c1e5dc8722c7acabfa5eff21be0d81",
+      "count": 1,
+      "reason": "Both paths validate a required integer, but they implement different boundaries: navigation-token parsing rejects absent/None fields with token-specific errors, while read requests apply a caller default to absent/None and report request-field errors. Both inherit Python bool-as-int behavior; sharing would need to preserve these defaults and error contracts."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "14e54432a2339f8e315a4123726faf807fca550a18c4c9c9888d6d6a3827e09e",
+      "count": 1,
+      "reason": "_HistoryNavigationContext binds the user history continuation filters; RpcAdmission records that a single Telegram RPC attempt crossed admission. Different facts, lifetimes, and owners despite similar dataclass structure."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "16be1076f9e497fca35a6ac3af21cceff5d28683ce33114f4beca0a17f39a019",
+      "count": 1,
+      "reason": "_HistoryNavigationContext is a read-cursor contract; _HotWindowState tracks per-peer activity sweep cursors and progress. Their fields and state transitions are distinct."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "607f952785337f169c2c039ec81e0f9df1542cde6aad91b950a3c9f0d8f170d5",
+      "count": 1,
+      "reason": "_HistoryNavigationContext binds history query scope; FolderRefreshResult reports published folder refresh generation, token, acceptance and observation revisions. Different operation results and consumers."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "706f5725959118cf05bc60846152125dad5cc027e3c09eda02dfb13655267dff",
+      "count": 1,
+      "reason": "_HistoryNavigationContext binds a caller read cursor; _SnapshotAttempt tracks scheduled-message reconciliation generation, owner and retry deadlines. Different lifecycles and side effects."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "f98e984cca592a01df76c72589def2f5c91975dcf20b3296c3eb5d2a96b2b37b",
+      "count": 1,
+      "reason": "_HistoryNavigationContext binds message-history filters; _FolderSummarySurface is a folder listing projection with counts and unread facts. Distinct data contracts and consumers."
     }
   ]
 }
