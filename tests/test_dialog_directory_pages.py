@@ -1,7 +1,7 @@
 """Bounded local dialog directory traversal and signed cursors."""
 
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import cast
 
 import pytest
@@ -17,6 +17,15 @@ from mcp_telegram.reading import service as reading_service
 from mcp_telegram.reading.sqlite_projection import _DIALOG_DIRECTORY_PAGE_SQL
 from mcp_telegram.sync_db import _apply_migrations
 from tests.test_daemon_api import make_server
+
+
+async def _read_directory(reader: reading_service.ReadingService, req: Mapping[str, object]) -> dict:
+    account = req["verified_account_id"]
+    assert isinstance(account, int)
+    request = {key: value for key, value in req.items() if key != "verified_account_id"}
+    return await reader.list_dialogs(
+        reader.directory_request(request, account_id=account, folder_snapshot_stale_after_seconds=900)
+    )
 
 
 def _directory_db() -> sqlite3.Connection:
@@ -79,16 +88,16 @@ async def test_sparse_directory_pages_bound_examined_candidates_and_preserve_upp
             return original(connection, ids)
 
         monkeypatch.setattr(reading_service, "read_dialog_identities", bounded_identities)
-        page1 = await reader.list_dialogs(request)
+        page1 = await _read_directory(reader, request)
         assert page1["ok"] and page1["data"]["dialogs"] == []
         next1 = page1["data"]["navigation"]["next_navigation"]
         assert decode_dialog_directory_navigation(next1).last_dialog_id == 500
-        page2 = await reader.list_dialogs({**request, "navigation": next1})
+        page2 = await _read_directory(reader, {**request, "navigation": next1})
         assert [row["id"] for row in page2["data"]["dialogs"]] == [1000]
         assert not page2["data"]["navigation"]["has_more"]
         assert conn.total_changes == before
         assert sizes == [500, 500]
-        changed = await reader.list_dialogs({**request, "navigation": next1, "dialog_type": "bot"})
+        changed = await _read_directory(reader, {**request, "navigation": next1, "dialog_type": "bot"})
         assert changed["error"] == "invalid_navigation"
     finally:
         conn.close()
@@ -122,18 +131,18 @@ async def test_page_membership_time_scope_and_live_upper_bound() -> None:
             "last_message_until_utc": 200,
             "limit": 1,
         }
-        first = await reader.list_dialogs(req)
+        first = await _read_directory(reader, req)
         assert [row["id"] for row in first["data"]["dialogs"]] == [-9]
         nav = first["data"]["navigation"]["next_navigation"]
         assert decode_dialog_directory_navigation(nav).upper_dialog_id == 50
         conn.execute("INSERT INTO dialogs(dialog_id,name,type,last_message_at) VALUES(60,'new','user',150)")
         conn.commit()
-        second = await reader.list_dialogs({**req, "navigation": nav, "limit": 10})
+        second = await _read_directory(reader, {**req, "navigation": nav, "limit": 10})
         assert [row["id"] for row in second["data"]["dialogs"]] == [50]
         assert second["data"]["navigation"]["has_more"] is False
-        other = await reader.list_dialogs({**req, "verified_account_id": 43, "navigation": nav})
+        other = await _read_directory(reader, {**req, "verified_account_id": 43, "navigation": nav})
         assert other["error"] == "account_unverified"
-        invalid = await reader.list_dialogs({**req, "navigation": nav + "x"})
+        invalid = await _read_directory(reader, {**req, "navigation": nav + "x"})
         assert invalid["error"] == "invalid_navigation"
     finally:
         conn.close()
@@ -158,7 +167,7 @@ async def test_raw_reader_rejects_invalid_audit_selectors() -> None:
             {"limit": 0},
             {"navigation": ""},
         ):
-            result = await reader.list_dialogs({"navigation": "start", "verified_account_id": 42, **invalid})
+            result = await _read_directory(reader, {"navigation": "start", "verified_account_id": 42, **invalid})
             assert result["ok"] is False, invalid
     finally:
         conn.close()
@@ -192,7 +201,8 @@ async def test_page_composes_folder_own_and_scheduled_filters(make_synced_db: Ca
     server = make_server(conn)
     server.self_id = 42
     reader = server._get_reading_service()
-    result = await reader.list_dialogs(
+    result = await _read_directory(
+        reader,
         {
             "navigation": "start",
             "verified_account_id": 42,
@@ -200,7 +210,7 @@ async def test_page_composes_folder_own_and_scheduled_filters(make_synced_db: Ca
             "scope": "own_only",
             "message_state": "scheduled",
             "limit": 1,
-        }
+        },
     )
     assert result["ok"] is True
     rows = result["data"]["dialogs"]
@@ -219,13 +229,14 @@ async def test_page_uses_caller_transaction_and_equal_effective_bounds_are_empty
         server.self_id = 42
         reader = server._get_reading_service()
         conn.execute("INSERT INTO dialogs(dialog_id,name,type,last_message_at) VALUES(8,'pending','user',100)")
-        result = await reader.list_dialogs(
+        result = await _read_directory(
+            reader,
             {
                 "navigation": "start",
                 "verified_account_id": 42,
                 "last_message_since_utc": 100,
                 "last_message_until_utc": 100,
-            }
+            },
         )
         assert result["ok"] and result["data"]["dialogs"] == []
         assert conn.in_transaction
@@ -259,7 +270,9 @@ async def test_empty_directory_finishes_without_cursor() -> None:
         conn.commit()
         server = make_server(conn)
         server.self_id = 42
-        result = await server._get_reading_service().list_dialogs({"navigation": "start", "verified_account_id": 42})
+        result = await _read_directory(
+            server._get_reading_service(), {"navigation": "start", "verified_account_id": 42}
+        )
         assert result["data"]["dialogs"] == []
         assert result["data"]["navigation"]["has_more"] is False
         assert result["data"]["navigation"]["next_navigation"] is None
@@ -286,14 +299,16 @@ async def test_folder_paging_includes_members_before_dialog_metadata(
     server = make_server(conn)
     server.self_id = 42
     reader = server._get_reading_service()
-    legacy = await reader.list_dialogs({"verified_account_id": 42, "folder_id": 2})
+    legacy = await _read_directory(reader, {"verified_account_id": 42, "folder_id": 2})
     assert [row["id"] for row in legacy["data"]["dialogs"]] == [10, 20]
-    first = await reader.list_dialogs({"navigation": "start", "verified_account_id": 42, "folder_id": 2, "limit": 1})
+    first = await _read_directory(
+        reader, {"navigation": "start", "verified_account_id": 42, "folder_id": 2, "limit": 1}
+    )
     assert [row["id"] for row in first["data"]["dialogs"]] == [10]
     assert first["data"]["dialogs"][0]["archived"] is None
     assert first["data"]["dialogs"][0]["unread_count"] is None
     token = first["data"]["navigation"]["next_navigation"]
-    second = await reader.list_dialogs({"navigation": token, "verified_account_id": 42, "folder_id": 2, "limit": 1})
+    second = await _read_directory(reader, {"navigation": token, "verified_account_id": 42, "folder_id": 2, "limit": 1})
     assert [row["id"] for row in second["data"]["dialogs"]] == [20]
     assert folder_summaries(conn, account_id=42)[0]["dialog_count"] == 2
 
@@ -308,12 +323,12 @@ async def test_missing_dialog_access_facts_stay_unknown_and_filters_require_evid
     reader = server._get_reading_service()
     for navigation in (None, "start"):
         req = {"verified_account_id": 42, "navigation": navigation}
-        result = await reader.list_dialogs(req)
+        result = await _read_directory(reader, req)
         row = result["data"]["dialogs"][0]
         assert row["id"] == 10 and row["archived"] is None
         assert row["unread_mentions_count"] is None and row["unread_reactions_count"] is None
         for selector in ("exclude_archived", "ignore_pinned"):
-            filtered = await reader.list_dialogs({**req, selector: True})
+            filtered = await _read_directory(reader, {**req, selector: True})
             assert filtered["data"]["dialogs"] == []
     conn.close()
 
@@ -352,7 +367,7 @@ async def test_folder_time_order_across_pages(order: str, expected: list[int]) -
     }
     ids = []
     while True:
-        page = await reader.list_dialogs(req)
+        page = await _read_directory(reader, req)
         assert page["ok"]
         ids.extend(row["id"] for row in page["data"]["dialogs"])
         nav = page["data"]["navigation"]
@@ -360,7 +375,7 @@ async def test_folder_time_order_across_pages(order: str, expected: list[int]) -
         if not nav["has_more"]:
             break
         if len(ids) == 1:
-            assert (await reader.list_dialogs({**req, "navigation": nav["next_navigation"], "dialog_type": "bot"}))[
+            assert (await _read_directory(reader, {**req, "navigation": nav["next_navigation"], "dialog_type": "bot"}))[
                 "error"
             ] == "invalid_navigation"
         req["navigation"] = nav["next_navigation"]
@@ -397,11 +412,13 @@ async def test_folder_default_time_order_filtered_sparse_pages() -> None:
         "last_message_until_utc": 600,
         "limit": 30,
     }
-    first = await reader.list_dialogs(req)
+    first = await _read_directory(reader, req)
     assert first["data"]["dialogs"] == []
     nav = first["data"]["navigation"]
     assert nav["order"] == "last_message_at_desc" and nav["has_more"]
-    second = await reader.list_dialogs({**req, "order": "last_message_at_desc", "navigation": nav["next_navigation"]})
+    second = await _read_directory(
+        reader, {**req, "order": "last_message_at_desc", "navigation": nav["next_navigation"]}
+    )
     assert [row["id"] for row in second["data"]["dialogs"]] == [1]
     assert not second["data"]["navigation"]["has_more"]
     conn.close()
@@ -419,8 +436,8 @@ async def test_archived_folder_orders_by_time() -> None:
     server.self_id = 42
     reader = server._get_reading_service()
     req = {"verified_account_id": 42, "folder_id": 1, "navigation": "start", "limit": 1}
-    first = await reader.list_dialogs(req)
+    first = await _read_directory(reader, req)
     assert [row["id"] for row in first["data"]["dialogs"]] == [2]
-    second = await reader.list_dialogs({**req, "navigation": first["data"]["navigation"]["next_navigation"]})
+    second = await _read_directory(reader, {**req, "navigation": first["data"]["navigation"]["next_navigation"]})
     assert [row["id"] for row in second["data"]["dialogs"]] == [1]
     conn.close()

@@ -2036,13 +2036,17 @@ class DaemonAPIServer:
     async def _list_dialogs(self, req: dict[str, object]) -> dict:
         """Delegate list_dialogs reads to the reading service."""
         await self._reproject_due_folder_memberships()
-        if self._directory_audit_requested(req):
-            return await self._list_dialogs_audit(req)
         scope = self._auth_scope
+        if self._directory_audit_requested(req):
+            if scope is None or self.self_id != scope.account_id:
+                return self._directory_account_unverified("The current account is not verified.")
+            account_id = scope.account_id
+        else:
+            account_id = self._verified_folder_account()
         result = await self._get_reading_service().list_dialogs(
             ReadingService.directory_request(
                 req,
-                account_id=self._verified_folder_account(),
+                account_id=account_id,
                 folder_snapshot_stale_after_seconds=self._policy.folder_snapshot_stale_after_seconds,
             )
         )
@@ -2060,20 +2064,6 @@ class DaemonAPIServer:
             or req.get("last_message_since_utc") is not None
             or req.get("last_message_until_utc") is not None
         )
-
-    async def _list_dialogs_audit(self, req: dict[str, object]) -> dict:
-        scope = self._auth_scope
-        if scope is None or self.self_id != scope.account_id:
-            return self._directory_account_unverified("The current account is not verified.")
-        trusted_req = ReadingService.directory_request(
-            req,
-            account_id=scope.account_id,
-            folder_snapshot_stale_after_seconds=self._policy.folder_snapshot_stale_after_seconds,
-        )
-        result = await self._get_reading_service().list_dialogs(trusted_req)
-        if self._auth_scope != scope or self.self_id != scope.account_id:
-            return self._directory_account_unverified("The verified account changed during the read.")
-        return result
 
     @staticmethod
     def _directory_account_unverified(message: str) -> dict[str, object]:
