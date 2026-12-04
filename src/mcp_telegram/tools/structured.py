@@ -48,3 +48,17 @@ READ_STATE_OUTPUT_SCHEMA = {
     "required": ["dialog_type", "state", "header_lines"],
     "additionalProperties": False,
 }
+
+
+MESSAGE_LIFECYCLE_PROPERTIES = {
+    "message_state": {"type": "string", "enum": ["sent", "scheduled", "unknown_missing"]},
+    "visibility": {"type": "string", "description": "author_only before publication, chat_visible after publication."},
+    "unpublished": {"type": "boolean"},
+    "unseen": {"type": "boolean"},
+    "scheduled_at": {"type": ["integer", "null"]},
+    "published_at": {"type": ["integer", "null"]},
+    "repeat_period": {"type": ["integer", "null"]},
+    "expected_version": {"type": ["string", "null"]},
+    "scheduled_coverage": {"type": ["object", "null"]},
+    "inclusion_basis": {"type": ["array", "null"], "items": {"type": "string"}},
+}

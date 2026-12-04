@@ -253,6 +253,39 @@ async def test_draft_response_budget_keeps_complete_rows_reachable(message_state
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("message_state", ["draft", "all"])
+async def test_draft_budget_keeps_first_oversized_rich_row(message_state: str) -> None:
+    server = make_server()
+    server.self_id = 7
+    conn = server._conn
+    try:
+        _create_draft_projection(conn)
+        rich = {
+            "_": "RichMessage",
+            "blocks": [{"_": "PageBlockParagraph", "text": {"_": "TextPlain", "text": "x" * 150_000}}],
+        }
+        for topic_id, rich_json in [(1, json.dumps(rich)), (2, None)]:
+            conn.execute(
+                "INSERT INTO draft_current VALUES (7, 1, ?, 0, 'present', 'draft', '[]', NULL, NULL, NULL, ?, NULL, "
+                "NULL, NULL, 1, 'realtime_present', 100, 100, ?, ?, 1)",
+                (topic_id, rich_json, 100 + topic_id, topic_id),
+            )
+        conn.execute("INSERT INTO draft_sync_state VALUES (7, 'ready', 'complete', 100, 101, NULL)")
+        conn.commit()
+        request = {"dialog_id": 1, "message_state": message_state, "direction": "oldest", "limit": 5}
+        first = await server._list_messages(request)
+        assert [row["draft_scope"]["topic_id"] for row in first["data"]["messages"]] == [1]
+        assert first["data"]["messages"][0]["rich_message"] == rich
+        assert first["data"]["truncation"]["reason"] == "response_budget"
+        token = first["data"]["next_navigation"]
+        assert token is not None
+        second = await server._list_messages({**request, "navigation": token})
+        assert [row["draft_scope"]["topic_id"] for row in second["data"]["messages"]] == [2]
+    finally:
+        conn.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("message_state", ["draft", "all"])
 async def test_natural_draft_dialog_resolution_never_falls_through_to_telegram(message_state: str) -> None:
     get_entity = AsyncMock(side_effect=AssertionError("draft selector must remain local"))
     client = MagicMock()
@@ -1358,6 +1391,26 @@ async def test_list_and_search_scheduled_rows_have_identical_wire_shape() -> Non
     )
 
     assert listed["data"]["messages"] == searched["data"]["messages"]
+
+
+@pytest.mark.asyncio
+async def test_scheduled_source_projections_keep_missing_basis_defaults() -> None:
+    conn = _make_db_with_dialogs(with_fts=True)
+    try:
+        server = _make_scheduled_server(conn)
+        _create_scheduled_table(conn)
+        _insert_scheduled(conn, 11, FUTURE_BASE + 200, "needle in future")
+        conn.execute("DELETE FROM own_only_dialogs WHERE dialog_id=1")
+        conn.commit()
+
+        listed = await server._list_messages({"dialog_id": 1, "message_state": "all"})
+        searched = await server._search_messages({"dialog_id": 1, "query": "needle", "message_state": "scheduled"})
+
+        assert listed["data"]["messages"][0]["inclusion_basis"] == []
+        assert searched["data"]["messages"][0]["inclusion_basis"] is None
+        assert listed["data"]["messages"][0]["expected_version"] == searched["data"]["messages"][0]["expected_version"]
+    finally:
+        conn.close()
 
 
 @pytest.fixture

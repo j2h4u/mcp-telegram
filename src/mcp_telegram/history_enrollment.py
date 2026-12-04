@@ -43,9 +43,6 @@ class _TransitionDecision:
     fetch: bool
 
 
-_COVERAGE_STATUSES = frozenset({"not_synced", "own_only", "fragment", "syncing", "synced", "access_lost"})
-
-
 def request_delta_refresh(conn: sqlite3.Connection, dialog_id: int, now: int) -> None:
     """Queue a new refresh generation in the caller's write unit."""
     require_write_transaction(conn)
@@ -92,12 +89,7 @@ def _coverage_status(conn: sqlite3.Connection, dialog_id: int) -> str | None:
         tuple[str] | None,
         conn.execute("SELECT status FROM synced_dialogs WHERE dialog_id = ?", (dialog_id,)).fetchone(),
     )
-    if row is None:
-        return None
-    status = str(row[0])
-    if status not in _COVERAGE_STATUSES:
-        return status
-    return status
+    return None if row is None else str(row[0])
 
 
 def _store_intent(

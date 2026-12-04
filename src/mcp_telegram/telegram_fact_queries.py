@@ -70,6 +70,14 @@ class InvalidReadDateWitnessError(ValueError):
     """A Telegram age witness cannot be used for a future local message date."""
 
 
+def _reaction_event(reactor_id: object, emoji: object, reacted_at: object) -> ReadReactionEvent:
+    return ReadReactionEvent(
+        reactor_id=None if reactor_id is None else int(cast(int | str, reactor_id)),
+        emoji=str(emoji),
+        reacted_at=None if reacted_at is None else int(cast(int | str, reacted_at)),
+    )
+
+
 def reaction_event_projection_by_message(
     conn: sqlite3.Connection, keys: str
 ) -> tuple[dict[tuple[int, int], tuple[ReadReactionEvent, ...]], dict[tuple[int, int], str]]:
@@ -108,13 +116,7 @@ def reaction_event_projection_by_message(
         return {}, {}
     grouped: dict[tuple[int, int], list[ReadReactionEvent]] = {}
     for dialog_id, message_id, reactor_id, emoji, reacted_at in event_rows:
-        grouped.setdefault((int(dialog_id), int(message_id)), []).append(
-            ReadReactionEvent(
-                reactor_id=None if reactor_id is None else int(reactor_id),
-                emoji=str(emoji),
-                reacted_at=None if reacted_at is None else int(reacted_at),
-            )
-        )
+        grouped.setdefault((int(dialog_id), int(message_id)), []).append(_reaction_event(reactor_id, emoji, reacted_at))
     return (
         {key: tuple(values) for key, values in grouped.items()},
         {(int(dialog_id), int(message_id)): str(status) for dialog_id, message_id, status in status_rows},
@@ -167,13 +169,7 @@ def reaction_event_projection(
     events: dict[int, tuple[ReadReactionEvent, ...]] = {}
     grouped: dict[int, list[ReadReactionEvent]] = {}
     for row in event_rows:
-        grouped.setdefault(int(cast(int | str, row[0])), []).append(
-            ReadReactionEvent(
-                reactor_id=None if row[1] is None else int(cast(int | str, row[1])),
-                emoji=str(row[2]),
-                reacted_at=None if row[3] is None else int(cast(int | str, row[3])),
-            )
-        )
+        grouped.setdefault(int(cast(int | str, row[0])), []).append(_reaction_event(row[1], row[2], row[3]))
     for message_id, values in grouped.items():
         events[message_id] = tuple(values)
     statuses = {int(cast(int | str, row[0])): str(row[1]) for row in status_rows}

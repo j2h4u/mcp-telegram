@@ -334,12 +334,11 @@ def build_scheduled_search_query(  # noqa: PLR0913
         "limit": limit,
         "offset": offset,
     }
-    if since_utc is not None:
-        clauses.append("sm.scheduled_at >= :since_utc")
-        params["since_utc"] = since_utc
-    if until_utc is not None:
-        clauses.append("sm.scheduled_at < :until_utc")
-        params["until_utc"] = until_utc
+    filters, filter_params = _scheduled_list_filters(
+        sender_id=None, sender_name=None, topic_id=None, since_utc=since_utc, until_utc=until_utc
+    )
+    clauses.extend(filters)
+    params.update(filter_params)
     if dialog_id:
         clauses.append("sm.dialog_id = :dialog_id")
         params["dialog_id"] = dialog_id

@@ -52,6 +52,7 @@ from .message_view import (
 )
 from .search_hit import SEARCH_HIT_SCHEMA, extract_search_snippet, project_search_hit
 from .structured import (
+    MESSAGE_LIFECYCLE_PROPERTIES,
     READ_STATE_OUTPUT_SCHEMA,
     WARNINGS_OUTPUT_SCHEMA,
     StructuredWarning,
@@ -404,26 +405,14 @@ LIST_MESSAGES_OUTPUT_SCHEMA = {
                         "type": "object",
                         "properties": {
                             **cast(dict[str, object], MESSAGE_VIEW_SCHEMA["properties"]),
-                            "message_state": {"type": "string", "enum": ["sent", "scheduled", "unknown_missing"]},
-                            "visibility": {
-                                "type": "string",
-                                "description": "author_only before publication, chat_visible after publication.",
-                            },
-                            "unpublished": {"type": "boolean"},
+                            **MESSAGE_LIFECYCLE_PROPERTIES,
                             "published": {
                                 "type": "boolean",
                                 "description": "Whether this message is visible in chat history.",
                             },
-                            "unseen": {"type": "boolean"},
-                            "scheduled_at": {"type": ["integer", "null"]},
-                            "published_at": {"type": ["integer", "null"]},
-                            "repeat_period": {"type": ["integer", "null"]},
-                            "expected_version": {"type": ["string", "null"]},
-                            "scheduled_coverage": {"type": ["object", "null"]},
                             "dialog_name": {"type": ["string", "null"]},
                             "dialog_name_source": {"type": ["string", "null"]},
                             "dialog_type": {"type": ["string", "null"]},
-                            "inclusion_basis": {"type": ["array", "null"], "items": {"type": "string"}},
                         },
                         "required": [
                             "dialog_id",

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
@@ -14,7 +15,7 @@ import pytest
 from helpers import build_mock_message
 from mcp_telegram import daemon, event_handlers
 from mcp_telegram.config import RuntimeObservationConfig
-from mcp_telegram.entity_profile.membership import MembershipSignalCounts
+from mcp_telegram.entity_profile.membership import MembershipSignalCounts, observe_membership_counts
 from mcp_telegram.rpc_admission_observations import RpcAdmissionObservationAggregator
 from mcp_telegram.runtime_observations import MAX_PAYLOAD_BYTES, encode_payload
 from mcp_telegram.sync_db import _open_sync_db, ensure_sync_schema
@@ -31,6 +32,31 @@ class Recorder:
             return False
         self.rows.append(values)
         return True
+
+
+def test_committed_membership_observations_continue_after_failure(caplog: pytest.LogCaptureFixture) -> None:
+    logger = logging.getLogger("membership_observer_test")
+    caplog.set_level(logging.DEBUG, logger=logger.name)
+    first = MembershipSignalCounts(received=1)
+    second = MembershipSignalCounts(queued=2)
+    observed: list[MembershipSignalCounts] = []
+
+    def observer(count: MembershipSignalCounts) -> None:
+        observed.append(count)
+        if count is first:
+            raise ValueError("observer failed")
+
+    observe_membership_counts(observer, [first, second], logger=logger, failure_event="membership_observer_failed")
+    assert observed == [first, second]
+    assert [(record.name, record.message) for record in caplog.records] == [
+        ("membership_observer_test", "membership_observer_failed")
+    ]
+
+    def cancelled(_count: MembershipSignalCounts) -> None:
+        raise asyncio.CancelledError
+
+    with pytest.raises(asyncio.CancelledError):
+        observe_membership_counts(cancelled, [first], logger=logger, failure_event="membership_observation_failed")
 
 
 def test_membership_summary_is_bounded_and_retries_rejected_flush() -> None:

@@ -28,7 +28,7 @@ from mcp_telegram.reactions.persistence import apply_aggregate_observation
 from mcp_telegram.reactions.projection import project_reaction_visibility
 from mcp_telegram.sync_db import _apply_migration_82, ensure_sync_schema
 from mcp_telegram.sync_transactions import write_transaction
-from mcp_telegram.telegram_fact_queries import reaction_event_projection
+from mcp_telegram.telegram_fact_queries import reaction_event_projection, reaction_event_projection_by_message
 from mcp_telegram.telegram_message_projection import MessageLike, message_to_dict
 from sqlite_writer_helpers import inline_writer
 
@@ -130,6 +130,20 @@ def test_hidden_cached_actors_and_authoritative_empty_are_withdrawn(conn: sqlite
     assert conn.execute("SELECT COUNT(*) FROM message_reaction_events").fetchone() == (0,)
     assert conn.execute("SELECT COUNT(*) FROM message_reactions").fetchone() == (0,)
     assert _reaction_candidates(conn, stale_before_utc=10, limit=5) == []
+
+
+def test_reaction_projection_keeps_dialog_scope_and_event_values(conn: sqlite3.Connection) -> None:
+    _observe(conn, 1, True)
+    conn.execute("UPDATE message_reaction_event_status SET display_generation=1 WHERE dialog_id=1 AND message_id=2")
+    conn.execute(
+        "INSERT INTO message_reaction_events(dialog_id,message_id,reactor_id,emoji,reacted_at,fetched_at,detail_generation,display_generation) "
+        "VALUES(1,2,7,'👍',42,1,1,1)"
+    )
+    single, single_status = reaction_event_projection(conn, 1, [2])
+    composite, composite_status = reaction_event_projection_by_message(conn, "[[1,2],[99,2]]")
+    assert [(event.reactor_id, event.emoji, event.reacted_at) for event in single[2]] == [(7, "👍", 42)]
+    assert composite == {(1, 2): single[2]}
+    assert composite_status == {(1, 2): single_status[2]}
 
 
 @pytest.mark.asyncio

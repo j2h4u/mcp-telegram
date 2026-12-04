@@ -186,6 +186,48 @@ async def test_daemon_mutations_require_bound_owner_and_validate_complete_reques
     conn.close()
 
 
+@pytest.mark.parametrize("kind", ["folder", "contact", "note"])
+@pytest.mark.parametrize("dc_id,auth_key_id", [(3, 99), (2, 100)])
+async def test_native_mutation_rejects_changed_session_after_dispatch(
+    tmp_path: Path, kind: str, dc_id: int, auth_key_id: int
+) -> None:
+    from typing import cast
+    from unittest.mock import MagicMock
+
+    from mcp_telegram.daemon_api import DraftCommands
+
+    path = tmp_path / "sync.db"
+    ensure_sync_schema(path)
+    conn = sqlite3.connect(path, isolation_level=None)
+    server = make_server(conn)
+    server.self_id = 42
+    await server._publish_auth_scope(TelegramAuthScope(AUTH_SCOPE_VERSION, 42, 2, 99))
+
+    async def execute(_request: object) -> dict[str, object]:
+        server._auth_scope = TelegramAuthScope(AUTH_SCOPE_VERSION, 42, dc_id, auth_key_id)
+        return {"ok": True, "outcome": "unchanged"}
+
+    owner = MagicMock()
+    execute_mock = AsyncMock(side_effect=execute)
+    owner.execute = execute_mock
+    request: dict[str, object] = {"action": "delete", "operation_key": "op"}
+    if kind == "folder":
+        server.bind_folder_commands(cast(DraftCommands, owner))
+        request.update(folder_id=4, expected_version="v")
+        result = await server._manage_folder(request)
+    elif kind == "contact":
+        server.bind_contact_commands(cast(DraftCommands, owner))
+        request.update(entity_id=43, expected_version="a" * 64)
+        result = await server._manage_contact(request)
+    else:
+        server.bind_contact_note_commands(cast(DraftCommands, owner))
+        request.update(action="clear", dialog_id=43, expected_version="a" * 64)
+        result = await server._manage_contact_note(request)
+    assert result["error"] == "account_unverified"
+    execute_mock.assert_awaited_once()
+    conn.close()
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("tool", "arguments"),

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from logging import Logger
 
 from ..message_composition import decode_service_action
 
@@ -47,6 +49,23 @@ class MembershipSignalCounts:
             "ignored_already_pending": self.ignored_already_pending,
             "ignored_request_rejected": self.ignored_request_rejected,
         }
+
+
+def observe_membership_counts(
+    observer: Callable[[MembershipSignalCounts], None] | None,
+    counts: Sequence[MembershipSignalCounts],
+    *,
+    logger: Logger,
+    failure_event: str,
+) -> None:
+    """Deliver committed membership observations without affecting their owner."""
+    if observer is None:
+        return
+    for count in counts:
+        try:
+            observer(count)
+        except Exception:  # noqa: BLE001 - observation cannot undo committed work
+            logger.debug(failure_event)
 
 
 def changed_members(before: MembershipFact | None, after: MembershipFact) -> frozenset[int]:

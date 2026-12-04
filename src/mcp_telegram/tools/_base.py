@@ -532,6 +532,31 @@ def _check_daemon_response(
     )
 
 
+async def native_management_request(args: ToolArgs, method: str) -> dict[str, object] | ToolResult:
+    """Call a native management command and classify uncertain completion."""
+    try:
+        async with daemon_connection() as conn:
+            response = await conn.request(
+                {"method": method, **args.model_dump(exclude_unset=True, exclude={"timezone"})}
+            )
+    except DaemonNotRunningError as exc:
+        if exc.kind in {"not_running", "connect_timeout"}:
+            return error_result(_daemon_not_running_text(exc), error_code=f"daemon_{exc.kind}")
+        subject, preposition = {
+            "manage_contact": ("Contact", "with"),
+            "manage_contact_note": ("Contact note", "using"),
+            "manage_folder": ("Folder", "using"),
+        }[method]
+        return error_result(
+            f"{subject} completion is unconfirmed.\nAction: retry the exact operation {preposition} the same operation key.",
+            error_code=f"{method.removeprefix('manage_')}_completion_unconfirmed",
+        )
+    if error := _check_daemon_response(response):
+        return error
+    response.pop("request_id", None)
+    return response
+
+
 def _daemon_response_message(response: Mapping[str, object]) -> str:
     for key in ("message", "detail"):
         value = response.get(key)

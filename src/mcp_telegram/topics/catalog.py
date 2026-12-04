@@ -29,6 +29,14 @@ _RESTART_SCAN_REASONS = frozenset(
         "topic_cursor_missing",
     }
 )
+_PENDING_ROWS_SQL = (
+    "SELECT e.dialog_id,COALESCE(s.retry_at,0) FROM full_history_enrollment e "
+    "LEFT JOIN topic_catalog_state s ON s.dialog_id=e.dialog_id "
+    "WHERE e.enabled=1 AND (s.dialog_id IS NULL OR s.pending=1) "
+    "AND COALESCE(s.reason,'')<>'source_access_unavailable' AND "
+    + not_access_lost_sql("e.dialog_id")
+    + " ORDER BY COALESCE(s.retry_at,0),e.dialog_id"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,27 +135,13 @@ class TopicCatalogRepository:
     def next_pending(self) -> tuple[int, int] | None:
         return cast(
             tuple[int, int] | None,
-            self._conn.execute(
-                """SELECT e.dialog_id,COALESCE(s.retry_at,0) FROM full_history_enrollment e
-            LEFT JOIN topic_catalog_state s ON s.dialog_id=e.dialog_id
-            WHERE e.enabled=1 AND (s.dialog_id IS NULL OR s.pending=1)
-            AND COALESCE(s.reason,'')<>'source_access_unavailable' AND """
-                + not_access_lost_sql("e.dialog_id")
-                + " ORDER BY COALESCE(s.retry_at,0),e.dialog_id LIMIT 1"
-            ).fetchone(),
+            self._conn.execute(_PENDING_ROWS_SQL + " LIMIT 1").fetchone(),
         )
 
     def pending_rows(self) -> list[tuple[int, int]]:
         return cast(
             list[tuple[int, int]],
-            self._conn.execute(
-                """SELECT e.dialog_id,COALESCE(s.retry_at,0) FROM full_history_enrollment e
-                LEFT JOIN topic_catalog_state s ON s.dialog_id=e.dialog_id
-                WHERE e.enabled=1 AND (s.dialog_id IS NULL OR s.pending=1)
-                AND COALESCE(s.reason,'')<>'source_access_unavailable' AND """
-                + not_access_lost_sql("e.dialog_id")
-                + " ORDER BY COALESCE(s.retry_at,0),e.dialog_id",
-            ).fetchall(),
+            self._conn.execute(_PENDING_ROWS_SQL).fetchall(),
         )
 
     def selection_revision(self, dialog_id: int) -> str:

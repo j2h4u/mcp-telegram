@@ -41,34 +41,23 @@ def apply_unread_facts(  # noqa: PLR0913
     ordered = observation_order is not None or current_delivered_update() is not None
     assignments: list[str] = []
     values: list[object] = []
-    if unread_count not in (_UNSET, None) and claim_dialog_fact(conn, dialog_id, "unread_count", observation_order):
+    for field, value in (("unread_count", unread_count), ("unread_mark", unread_mark)):
+        if value in (_UNSET, None) or not claim_dialog_fact(conn, dialog_id, field, observation_order):
+            continue
         assignments.extend(
             (
                 (
-                    f"unread_count = CASE WHEN {int(ordered)} OR unread_count_observed_at IS NULL "
-                    "OR unread_count_observed_at <= ? THEN ? ELSE unread_count END"
+                    f"{field} = CASE WHEN {int(ordered)} OR {field}_observed_at IS NULL "
+                    f"OR {field}_observed_at <= ? THEN ? ELSE {field} END"
                 ),
                 (
-                    f"unread_count_observed_at = CASE WHEN {int(ordered)} OR unread_count_observed_at IS NULL "
-                    "OR unread_count_observed_at <= ? THEN ? ELSE unread_count_observed_at END"
+                    f"{field}_observed_at = CASE WHEN {int(ordered)} OR {field}_observed_at IS NULL "
+                    f"OR {field}_observed_at <= ? THEN ? ELSE {field}_observed_at END"
                 ),
             )
         )
-        values.extend((observed_at, int(cast(int, unread_count)), observed_at, observed_at))
-    if unread_mark not in (_UNSET, None) and claim_dialog_fact(conn, dialog_id, "unread_mark", observation_order):
-        assignments.extend(
-            (
-                (
-                    f"unread_mark = CASE WHEN {int(ordered)} OR unread_mark_observed_at IS NULL "
-                    "OR unread_mark_observed_at <= ? THEN ? ELSE unread_mark END"
-                ),
-                (
-                    f"unread_mark_observed_at = CASE WHEN {int(ordered)} OR unread_mark_observed_at IS NULL "
-                    "OR unread_mark_observed_at <= ? THEN ? ELSE unread_mark_observed_at END"
-                ),
-            )
-        )
-        values.extend((observed_at, int(bool(unread_mark)), observed_at, observed_at))
+        normalized = int(cast(int, value)) if field == "unread_count" else int(bool(value))
+        values.extend((observed_at, normalized, observed_at, observed_at))
     if mark_needs_refresh:
         assignments.append("needs_refresh = 1")
     if create_missing:

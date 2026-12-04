@@ -91,9 +91,9 @@ class ManageDraft(GetDraft):
 
     @model_validator(mode="after")
     def validate_format(self) -> ManageDraft:
-        body = parse_authored_body(self.model_dump(include={"text", "format"}, exclude_unset=True))
-        if body is not None and body.format != "plain" and self.drop_formatting:
-            raise ValueError("rich format cannot be combined with drop_formatting")
+        parse_authored_body(
+            self.model_dump(include={"text", "format"}, exclude_unset=True), drop_formatting=self.drop_formatting
+        )
         if self.action in {"clear", "restore"} and "format" in self.model_fields_set:
             raise ValueError("clear/restore do not accept format")
         return self

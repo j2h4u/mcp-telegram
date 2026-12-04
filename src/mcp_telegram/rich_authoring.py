@@ -59,7 +59,13 @@ def _has_markdown_media(source: str) -> bool:
     return False
 
 
-def parse_authored_body(request: Mapping[str, object]) -> AuthoredBody | None:
+def _has_embedded_media(text: str, body_format: BodyFormat) -> bool:
+    return (body_format == "rich_markdown" and _has_markdown_media(text)) or (
+        body_format == "rich_html" and _has_html_media(text)
+    )
+
+
+def parse_authored_body(request: Mapping[str, object], *, drop_formatting: bool = False) -> AuthoredBody | None:
     if "format" in request and "text" not in request:
         raise ValueError("format requires text")
     if "text" not in request:
@@ -70,11 +76,12 @@ def parse_authored_body(request: Mapping[str, object]) -> AuthoredBody | None:
         raise ValueError("text must be a string")
     if body_format not in ("plain", "rich_markdown", "rich_html"):
         raise ValueError("format must be plain, rich_markdown or rich_html")
-    if (body_format == "rich_markdown" and _has_markdown_media(text)) or (
-        body_format == "rich_html" and _has_html_media(text)
-    ):
+    body_format = cast(BodyFormat, body_format)
+    if _has_embedded_media(text, body_format):
         raise ValueError("embedded media is not supported in rich text")
-    return AuthoredBody(text, cast(BodyFormat, body_format))
+    if body_format != "plain" and drop_formatting:
+        raise ValueError("rich format cannot be combined with drop_formatting")
+    return AuthoredBody(text, body_format)
 
 
 def native_rich_input(body: AuthoredBody) -> types.TypeInputRichMessage | None:

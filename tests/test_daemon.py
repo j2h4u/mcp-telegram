@@ -39,6 +39,7 @@ from mcp_telegram.entity_profile.contracts import (
     ProjectionStatus,
     TargetKind,
     UserProfileObservation,
+    UserReference,
 )
 from mcp_telegram.feedback_db import SQLiteFeedbackStore, ensure_feedback_schema
 from mcp_telegram.feedback_service import FeedbackApplicationService
@@ -2002,3 +2003,39 @@ async def test_default_daemon_composes_current_profile_collection_gateway(
             assert paths.daemon_socket_path.exists()
     finally:
         conn.close()
+
+
+@pytest.mark.asyncio
+async def test_contact_command_callbacks_preserve_scope_and_shutdown() -> None:
+    class Gateway:
+        def get_user_reference(self, user_id: int, *, is_self: bool = False) -> UserReference | None:
+            if user_id == 1:
+                return None
+            return UserReference(user_id, 99, is_self=user_id == 2)
+
+    class Shutdown:
+        def __init__(self) -> None:
+            self.reasons: list[str] = []
+
+        def request(self, reason: str) -> None:
+            self.reasons.append(reason)
+
+    shutdown = Shutdown()
+    ctx = cast(_SyncMainContext, SimpleNamespace(shutdown_request=shutdown))
+    error = RuntimeError("profile unavailable")
+
+    async def reconcile(entity_id: int) -> bool:
+        if entity_id == 4:
+            raise error
+        return entity_id == 3
+
+    resolve, request = daemon._contact_command_callbacks(ctx, cast(daemon.UserProfilePort, Gateway()), reconcile)
+    assert resolve(1) is None
+    assert resolve(2) is None
+    peer = resolve(3)
+    assert peer is not None and (peer.user_id, peer.access_hash) == (3, 99)
+    assert await request(3)
+    with pytest.raises(RuntimeError) as caught:
+        await request(4)
+    assert caught.value is error
+    assert shutdown.reasons == ["native_reconciliation_failed"]

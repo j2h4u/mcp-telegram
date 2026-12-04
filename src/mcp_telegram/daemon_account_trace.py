@@ -56,7 +56,7 @@ from .messages.sqlite_bundle import MessageWriteResult, insert_messages_with_fts
 from .messages.telegram_adapter import extract_message_row
 from .models import DialogType
 from .observation_order import allocate_observation_order
-from .resolver import Candidates, Resolved, _parse_tme_link, latinize, resolve
+from .resolver import Candidates, Resolved, _parse_tme_link, latinize, parse_numeric_query, resolve
 from .sqlite_writer import SQLiteWriter
 from .sync_transactions import require_write_transaction, write_transaction
 from .telegram_access import ACCESS_LOST_ERRORS
@@ -1888,14 +1888,7 @@ def _parse_trace_int(value: object) -> int | None:
         return value
     if not isinstance(value, str):
         return None
-    selector = value.strip()
-    if not selector:
-        return None
-    if selector.isdigit():
-        return int(selector)
-    if selector[0] in "+-" and selector[1:].isdigit():
-        return int(selector)
-    return None
+    return parse_numeric_query(value)
 
 
 def _trace_account_from_entity_row(row: Mapping[str, object], *, resolution_source: str) -> dict[str, object]:

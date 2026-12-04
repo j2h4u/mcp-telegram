@@ -40,6 +40,7 @@ from mcp_telegram.daemon_account_trace import (
     DaemonAccountTraceService,
     _build_trace_coverage,
     _LoggerLike,
+    _parse_trace_int,
     _parse_trace_time_bound_from_string,
     _TraceCoverageBuildRequest,
     _TraceCoverageFragmentUpsertRequest,
@@ -1830,3 +1831,30 @@ async def test_trace_exact_limit_without_extra_row_has_no_next_navigation(
 
     assert coverage["observed_message_count"] == 1
     assert data["next_navigation"] is None
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (True, True),
+        (False, False),
+        (123, 123),
+        ("  +123 ", 123),
+        (" -42 ", -42),
+        ("+", None),
+        ("  ", None),
+        (1.5, None),
+    ],
+)
+def test_trace_numeric_selector_preserves_input_rules(value: object, expected: int | None) -> None:
+    assert _parse_trace_int(value) == expected
+
+
+def test_trace_numeric_selector_preserves_invalid_digit_error() -> None:
+    with pytest.raises(ValueError):
+        _parse_trace_int("²")
+
+
+def test_trace_numeric_selector_preserves_oversized_integer_error() -> None:
+    with pytest.raises(ValueError):
+        _parse_trace_int("9" * 5000)

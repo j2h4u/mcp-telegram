@@ -23,3 +23,13 @@ def claim_dialog_fact(
         ).fetchone()
         is not None
     )
+
+
+def current_recovery_witness(conn: sqlite3.Connection, dialog_id: int, observation_order: int) -> bool:
+    """Check that both access observations belong to the same supplied update."""
+    rows = conn.execute(
+        "SELECT field,observation_order FROM dialog_fact_observations WHERE dialog_id=? "
+        "AND field IN ('access_state','access_recovery_witness')",
+        (dialog_id,),
+    ).fetchall()
+    return dict(rows) == {"access_state": observation_order, "access_recovery_witness": observation_order}

@@ -483,14 +483,17 @@ class TelegramDemandCoordinator:
     def _prune_revised_invocations(self, selected: WorkRevision) -> None:
         for revision in tuple(self._invocations):
             if revision.key == selected.key and revision != selected:
-                self._invocations.pop(revision, None)
-                self._excluded.discard(revision)
-                self._exclusion_reasons.pop(revision, None)
-                self._eligibility_waits.pop(revision, None)
-                self._released_gate_waits.discard(revision)
-                self._revision_methods.pop(revision, None)
-                self._transient_waits.pop(revision, None)
-                self._transient_stages.pop(revision, None)
+                self._clear_revision(revision)
+
+    def _clear_revision(self, revision: WorkRevision) -> None:
+        self._invocations.pop(revision, None)
+        self._excluded.discard(revision)
+        self._exclusion_reasons.pop(revision, None)
+        self._eligibility_waits.pop(revision, None)
+        self._released_gate_waits.discard(revision)
+        self._revision_methods.pop(revision, None)
+        self._transient_waits.pop(revision, None)
+        self._transient_stages.pop(revision, None)
 
     def _method_for_work(
         self,
@@ -852,14 +855,7 @@ class TelegramDemandCoordinator:
         if not isinstance(outcome, SliceOutcome) or outcome.selected != selected:
             self._exclude_revision(kind, selected, budget, "invalid_slice_outcome")
         elif self._committed_outcome(outcome, selected):
-            self._invocations.pop(selected, None)
-            self._excluded.discard(selected)
-            self._exclusion_reasons.pop(selected, None)
-            self._eligibility_waits.pop(selected, None)
-            self._released_gate_waits.discard(selected)
-            self._revision_methods.pop(selected, None)
-            self._transient_waits.pop(selected, None)
-            self._transient_stages.pop(selected, None)
+            self._clear_revision(selected)
             if budget.attempts > 0 and self._canonical_progress is not None:
                 self._canonical_progress()
             self._observe("completed", kind, actual_attempts=budget.attempts)
@@ -957,13 +953,7 @@ class TelegramDemandCoordinator:
         current = self._eligibility_waits.get(selected)
         if current is None and not capacity:
             return
-        self._excluded.add(selected)
-        self._exclusion_reasons[selected] = "flood_wait"
-        if exc.latched:
-            self._eligibility_waits[selected] = None
-            return
-        assert exc.retry_after_seconds is not None
-        self._eligibility_waits[selected] = max(current or 0.0, self._monotonic_clock() + exc.retry_after_seconds)
+        self._park_throttle(selected, None, exc)
 
     def _park_throttle(self, selected: WorkRevision, method: str | None, exc: TelegramRpcThrottled) -> None:
         if method is not None:

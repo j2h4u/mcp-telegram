@@ -37,17 +37,21 @@ from ._base import (
 from .message_view import MESSAGE_VIEW_SCHEMA
 from .structured import READ_STATE_OUTPUT_SCHEMA, WARNINGS_OUTPUT_SCHEMA
 
+_ENTITY_IDENTITY_PROPERTIES = {
+    "entity": ENTITY_IDENTITY_SCHEMA,
+    "display_name_source": {"type": "string", "enum": ["name", "username", "numeric"]},
+    "name_unavailable_reason": {
+        "type": ["string", "null"],
+        "enum": ["identity_not_observed", "name_not_available", None],
+    },
+}
+
 _PENDING_ENTITIES_SCHEMA = {
     "type": "array",
     "items": {
         "type": "object",
         "properties": {
-            "entity": ENTITY_IDENTITY_SCHEMA,
-            "display_name_source": {"type": "string", "enum": ["name", "username", "numeric"]},
-            "name_unavailable_reason": {
-                "type": ["string", "null"],
-                "enum": ["identity_not_observed", "name_not_available", None],
-            },
+            **_ENTITY_IDENTITY_PROPERTIES,
         },
         "required": ["entity", "display_name_source", "name_unavailable_reason"],
         "additionalProperties": False,
@@ -91,12 +95,7 @@ GET_INBOX_OUTPUT_SCHEMA = {
                     "items": {
                         "type": "object",
                         "properties": {
-                            "entity": ENTITY_IDENTITY_SCHEMA,
-                            "display_name_source": {"type": "string", "enum": ["name", "username", "numeric"]},
-                            "name_unavailable_reason": {
-                                "type": ["string", "null"],
-                                "enum": ["identity_not_observed", "name_not_available", None],
-                            },
+                            **_ENTITY_IDENTITY_PROPERTIES,
                             "hidden_count": {"type": "integer"},
                         },
                         "required": ["entity", "display_name_source", "name_unavailable_reason", "hidden_count"],
@@ -130,13 +129,8 @@ GET_INBOX_OUTPUT_SCHEMA = {
             "items": {
                 "type": "object",
                 "properties": {
-                    "entity": ENTITY_IDENTITY_SCHEMA,
-                    "display_name_source": {"type": "string", "enum": ["name", "username", "numeric"]},
+                    **_ENTITY_IDENTITY_PROPERTIES,
                     "category": {"type": ["string", "null"]},
-                    "name_unavailable_reason": {
-                        "type": ["string", "null"],
-                        "enum": ["identity_not_observed", "name_not_available", None],
-                    },
                     "dialog_type": {"type": ["string", "null"]},
                     "unread_count": {"type": "integer"},
                     "unread_mentions_count": {
@@ -248,12 +242,7 @@ GET_UNREAD_SUMMARY_OUTPUT_SCHEMA = {
             "items": {
                 "type": "object",
                 "properties": {
-                    "entity": ENTITY_IDENTITY_SCHEMA,
-                    "display_name_source": {"type": "string", "enum": ["name", "username", "numeric"]},
-                    "name_unavailable_reason": {
-                        "type": ["string", "null"],
-                        "enum": ["identity_not_observed", "name_not_available", None],
-                    },
+                    **_ENTITY_IDENTITY_PROPERTIES,
                     "dialog_type": {"type": ["string", "null"]},
                     "unread_count": {"type": ["integer", "null"]},
                     "unread_mark": {"type": ["boolean", "null"]},

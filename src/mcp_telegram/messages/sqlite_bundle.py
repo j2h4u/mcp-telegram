@@ -12,6 +12,7 @@ from mcp_telegram.delivered_update import current_delivered_update
 
 from .. import message_contracts as _message_contracts
 from ..alert_policy import incoming_human_dm_sql
+from ..dialog_fact_observations import current_recovery_witness
 from ..entity_profile.membership import MembershipChange, MembershipFact, MembershipSignalCounts, changed_members
 from ..entity_profile.repository import bound_profile_account, request_membership_refreshes
 from ..fts import DELETE_FTS_SQL, INSERT_FTS_SQL, stem_text
@@ -652,7 +653,7 @@ def _received_message_eligible(
     if row[0] == "access_lost":
         if not revalidated_access or expected_dialog_id != dialog_id or row[1] != 1:
             return False
-        return _received_recovery_witness(conn, dialog_id, order)
+        return current_recovery_witness(conn, dialog_id, order)
     if row[1] == 1:
         return True
     return row[0] == "own_only" and _received_own_message_eligible(conn, received)
@@ -663,18 +664,6 @@ def _received_own_message_eligible(conn: sqlite3.Connection, received: _message_
         return False
     current = read_message_out(conn, received.bundle.message.dialog_id, received.bundle.message.message_id)
     return not current.found or current.outgoing
-
-
-def _received_recovery_witness(conn: sqlite3.Connection, dialog_id: int, order: int) -> bool:
-    witnesses = cast(
-        list[tuple[str, int]],
-        conn.execute(
-            "SELECT field,observation_order FROM dialog_fact_observations WHERE dialog_id=? "
-            "AND field IN ('access_state','access_recovery_witness')",
-            (dialog_id,),
-        ).fetchall(),
-    )
-    return dict(witnesses) == {"access_state": order, "access_recovery_witness": order}
 
 
 def _persist_received_message(

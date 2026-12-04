@@ -557,6 +557,15 @@ def _contacts_subscribed_structured(data: dict) -> dict[str, object]:
     }
 
 
+def _community_common_structured(data: dict) -> dict[str, object]:
+    return {
+        "title": data.get("name"),
+        "restrictions": _restriction_payloads(data.get("restrictions"), base_path="type_specific.restrictions"),
+        "contacts_subscribed": _contacts_subscribed_structured(data),
+        "membership": data.get("my_membership") or {},
+    }
+
+
 def _channel_structured(data: dict) -> dict[str, object]:
     return {
         "kind": "channel",
@@ -564,16 +573,13 @@ def _channel_structured(data: dict) -> dict[str, object]:
             "broadcast": True,
             "megagroup": False,
         },
-        "title": data.get("name"),
+        **_community_common_structured(data),
         "username": data.get("username"),
         "subscribers_count": data.get("subscribers_count"),
         "linked_chat_id": data.get("linked_chat_id"),
         "pinned_msg_id": data.get("pinned_msg_id"),
         "slow_mode_seconds": data.get("slow_mode_seconds"),
         "available_reactions": data.get("available_reactions"),
-        "restrictions": _restriction_payloads(data.get("restrictions"), base_path="type_specific.restrictions"),
-        "contacts_subscribed": _contacts_subscribed_structured(data),
-        "membership": data.get("my_membership") or {},
     }
 
 
@@ -585,15 +591,12 @@ def _supergroup_structured(data: dict) -> dict[str, object]:
             "megagroup": True,
             "forum": data.get("has_topics"),
         },
-        "title": data.get("name"),
+        **_community_common_structured(data),
         "username": data.get("username"),
         "members_count": data.get("members_count"),
         "linked_broadcast_id": data.get("linked_broadcast_id"),
         "slow_mode_seconds": data.get("slow_mode_seconds"),
         "has_topics": data.get("has_topics"),
-        "restrictions": _restriction_payloads(data.get("restrictions"), base_path="type_specific.restrictions"),
-        "contacts_subscribed": _contacts_subscribed_structured(data),
-        "membership": data.get("my_membership") or {},
     }
 
 
@@ -604,13 +607,10 @@ def _group_structured(data: dict) -> dict[str, object]:
             "broadcast": False,
             "megagroup": False,
         },
-        "title": data.get("name"),
+        **_community_common_structured(data),
         "members_count": data.get("members_count"),
         "migrated_to": data.get("migrated_to"),
         "invite_link": data.get("invite_link"),
-        "restrictions": _restriction_payloads(data.get("restrictions"), base_path="type_specific.restrictions"),
-        "contacts_subscribed": _contacts_subscribed_structured(data),
-        "membership": data.get("my_membership") or {},
         "omitted_type_specific_fields": [
             "available_reactions",
             "has_topics",

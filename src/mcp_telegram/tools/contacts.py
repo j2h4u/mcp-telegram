@@ -143,30 +143,11 @@ async def list_contacts(args: ListContacts) -> ToolResult:
     output_schema=MANAGE_CONTACT_OUTPUT_SCHEMA,
 )
 async def manage_contact(args: ManageContact) -> ToolResult:
-    from ._base import (
-        DaemonNotRunningError,
-        _check_daemon_response,
-        _daemon_not_running_text,
-        daemon_connection,
-        error_result,
-        structured_result,
-    )
+    from ._base import native_management_request, structured_result
 
-    try:
-        async with daemon_connection() as conn:
-            response = await conn.request(
-                {"method": "manage_contact", **args.model_dump(exclude_unset=True, exclude={"timezone"})}
-            )
-    except DaemonNotRunningError as exc:
-        if exc.kind in {"not_running", "connect_timeout"}:
-            return error_result(_daemon_not_running_text(exc), error_code=f"daemon_{exc.kind}")
-        return error_result(
-            "Contact completion is unconfirmed.\nAction: retry the exact operation with the same operation key.",
-            error_code="contact_completion_unconfirmed",
-        )
-    if error := _check_daemon_response(response):
-        return error
-    response.pop("request_id", None)
+    response = await native_management_request(args, "manage_contact")
+    if isinstance(response, ToolResult):
+        return response
     if response.get("verification") == "inconclusive" and response.get("outcome") in {"unknown", "acknowledged"}:
         response["required_action"] = (
             "The outcome remains unknown. Inspect the current local contact and reuse the exact operation key and request body to inspect it; "

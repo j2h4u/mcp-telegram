@@ -44,6 +44,64 @@ def test_text_structures_allowed():
     assert parse_authored_body({"text": text, "format": "rich_markdown"}) == AuthoredBody(text, "rich_markdown")
 
 
+@pytest.mark.parametrize("tool", ["draft", "scheduled"])
+@pytest.mark.parametrize("body_format", ["rich_markdown", "rich_html"])
+def test_public_rich_format_conflicts_with_drop_formatting(tool: str, body_format: str) -> None:
+    from pydantic import ValidationError
+
+    from mcp_telegram.tools.drafts import ManageDraft
+    from mcp_telegram.tools.scheduled import ManageScheduledMessage
+
+    model = ManageDraft if tool == "draft" else ManageScheduledMessage
+    payload = {"exact_dialog_id": 1, "action": "create", "operation_key": "k", "text": "hello", "format": body_format}
+    if tool == "scheduled":
+        payload["schedule_at_utc"] = "2099-01-01T00:00:00Z"
+    model.model_validate(payload)
+    with pytest.raises(ValidationError, match="rich format cannot be combined with drop_formatting"):
+        model.model_validate({**payload, "drop_formatting": True})
+    with pytest.raises(ValidationError, match="embedded media"):
+        model.model_validate({**payload, "text": "<img src='x'>", "drop_formatting": True})
+
+
+@pytest.mark.parametrize("action", ["clear", "restore", "cancel"])
+def test_public_action_format_error_order(action: str) -> None:
+    from pydantic import ValidationError
+
+    from mcp_telegram.tools.drafts import ManageDraft
+    from mcp_telegram.tools.scheduled import ManageScheduledMessage
+
+    model = ManageScheduledMessage if action == "cancel" else ManageDraft
+    payload: dict[str, object] = {"exact_dialog_id": 1, "action": action, "operation_key": "k", "expected_version": "v"}
+    if action == "restore":
+        payload["history_id"] = 1
+    if action == "cancel":
+        payload["scheduled_message_id"] = 1
+    with pytest.raises(ValidationError, match="format requires text"):
+        model.model_validate({**payload, "format": "plain"})
+    with pytest.raises(ValidationError, match="rich format cannot be combined with drop_formatting"):
+        model.model_validate({**payload, "text": "x", "format": "rich_html", "drop_formatting": True})
+    error = "cancel does not accept format" if action == "cancel" else "clear/restore do not accept format"
+    with pytest.raises(ValidationError, match=error):
+        model.model_validate({**payload, "text": "x", "format": "plain"})
+
+
+@pytest.mark.parametrize("tool", ["draft", "scheduled"])
+def test_public_explicit_null_body_fields_are_rejected(tool: str) -> None:
+    from pydantic import ValidationError
+
+    from mcp_telegram.tools.drafts import ManageDraft
+    from mcp_telegram.tools.scheduled import ManageScheduledMessage
+
+    model = ManageDraft if tool == "draft" else ManageScheduledMessage
+    payload = {"exact_dialog_id": 1, "action": "create", "operation_key": "k", "text": "hello"}
+    if tool == "scheduled":
+        payload["schedule_at_utc"] = "2099-01-01T00:00:00Z"
+    model.model_validate(payload)
+    for invalid in ({"format": None}, {"text": None}):
+        with pytest.raises(ValidationError):
+            model.model_validate({**payload, **invalid})
+
+
 def test_native_tree_survives_structured_wire_compaction():
     from mcp_telegram.tools._base import omit_none_mapping_values, structured_result
 
