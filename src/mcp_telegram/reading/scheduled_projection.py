@@ -11,6 +11,7 @@ from typing import Protocol, cast
 from ..daemon_message import project_read_message_content
 from ..scheduled_contracts import scheduled_message_version
 from .query_records import read_message_from_row
+from .query_records import row_value as _row_value
 
 SCHEDULED_MESSAGES_TABLE_SQL = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'scheduled_messages'"
 SCHEDULED_MESSAGES_FTS_TABLE_SQL = (
@@ -406,13 +407,6 @@ def _optional_int(value: object | None) -> int | None:
     if value is None:
         return None
     return int(cast(int | str, value))
-
-
-def _row_value(row: object, key: str) -> object | None:
-    try:
-        return cast(object | None, row[key])  # type: ignore[index]
-    except AttributeError, IndexError, KeyError, TypeError:
-        return None
 
 
 def scheduled_summary_by_dialog(

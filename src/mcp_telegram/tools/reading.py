@@ -53,6 +53,7 @@ from .message_view import (
 from .search_hit import SEARCH_HIT_SCHEMA, extract_search_snippet, project_search_hit
 from .structured import (
     MESSAGE_LIFECYCLE_PROPERTIES,
+    MESSAGE_LIFECYCLE_REQUIRED,
     READ_STATE_OUTPUT_SCHEMA,
     WARNINGS_OUTPUT_SCHEMA,
     StructuredWarning,
@@ -419,13 +420,7 @@ LIST_MESSAGES_OUTPUT_SCHEMA = {
                             "msg_id",
                             "sent_at",
                             "out",
-                            "message_state",
-                            "visibility",
-                            "unpublished",
-                            "published",
-                            "unseen",
-                            "scheduled_at",
-                            "published_at",
+                            *MESSAGE_LIFECYCLE_REQUIRED,
                             "repeat_period",
                             "expected_version",
                             "scheduled_coverage",

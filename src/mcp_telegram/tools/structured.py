@@ -62,3 +62,14 @@ MESSAGE_LIFECYCLE_PROPERTIES = {
     "scheduled_coverage": {"type": ["object", "null"]},
     "inclusion_basis": {"type": ["array", "null"], "items": {"type": "string"}},
 }
+
+
+MESSAGE_LIFECYCLE_REQUIRED = (
+    "message_state",
+    "visibility",
+    "unpublished",
+    "published",
+    "unseen",
+    "scheduled_at",
+    "published_at",
+)

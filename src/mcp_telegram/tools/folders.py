@@ -136,24 +136,9 @@ MANAGE_FOLDER_OUTPUT_SCHEMA = {
     output_schema=FOLDER_OUTPUT_SCHEMA,
 )
 async def get_folder(args: GetFolder) -> ToolResult:
-    from ._base import (
-        DaemonNotRunningError,
-        _check_daemon_response,
-        _daemon_not_running_text,
-        daemon_connection,
-        error_result,
-        structured_result,
-    )
+    from ._base import native_read_request
 
-    try:
-        async with daemon_connection() as conn:
-            response = await conn.request({"method": "get_folder", "folder_id": args.folder_id})
-    except DaemonNotRunningError as exc:
-        return error_result(_daemon_not_running_text(exc), error_code=f"daemon_{exc.kind}")
-    if error := _check_daemon_response(response):
-        return error
-    response.pop("request_id", None)
-    return structured_result(response)
+    return await native_read_request(args, "get_folder")
 
 
 @mcp_tool(

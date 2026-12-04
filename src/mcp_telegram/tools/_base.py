@@ -557,6 +557,33 @@ async def native_management_request(args: ToolArgs, method: str) -> dict[str, ob
     return response
 
 
+async def native_read_request(args: ToolArgs, method: str) -> ToolResult:
+    """Read a native management projection from the daemon."""
+    try:
+        async with daemon_connection() as conn:
+            response = await conn.request(
+                {"method": method, **args.model_dump(exclude_unset=True, exclude={"timezone"})}
+            )
+    except DaemonNotRunningError as exc:
+        return error_result(_daemon_not_running_text(exc), error_code=f"daemon_{exc.kind}")
+    if error := _check_daemon_response(response):
+        return error
+    response.pop("request_id", None)
+    return structured_result(response)
+
+
+def contact_verification_guidance(response: dict[str, object], subject: str) -> None:
+    """Explain an inconclusive contact or note mutation without changing its outcome."""
+    if response.get("verification") == "inconclusive" and response.get("outcome") in {"unknown", "acknowledged"}:
+        response["required_action"] = (
+            f"The outcome remains unknown. Inspect the current local {subject} and reuse the exact operation key and request body to inspect it; "
+            "do not repeat the write while the outcome is unresolved."
+            if response.get("outcome") == "unknown"
+            else f"The write was acknowledged, but its result could not be verified. Inspect the current local {subject}; "
+            "do not retry the write with the same or a new key."
+        )
+
+
 def _daemon_response_message(response: Mapping[str, object]) -> str:
     for key in ("message", "detail"):
         value = response.get(key)

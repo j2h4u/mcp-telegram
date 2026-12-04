@@ -8529,18 +8529,6 @@
       "reason": "get_dialog_stats may resolve dialog ambiguity and builds aggregate statistics; submit_feedback sends a feedback record and constructs an acceptance receipt. Their daemon-unavailable handling is standard tool transport behavior."
     },
     {
-      "detector": "pyscn",
-      "identity": "ec432d2c6586e1f85b0f0d966eed5f1d217c68c755bc6d49b7a79e0ed3209cad",
-      "count": 1,
-      "reason": "get_folder reads and projects a selected local folder; mark_dialog_for_sync changes persistent dialog enrollment and returns sync action facts. Matching request/error scaffolding surrounds different local state operations."
-    },
-    {
-      "detector": "pyscn",
-      "identity": "7a15945efb3fe3f130c75c3edfc2aa1b37865cf0e8a762b14fa2aba7a8a10e60",
-      "count": 1,
-      "reason": "list_contacts reads the retained contacts catalogue and returns it; mark_dialog_for_sync mutates sync enrollment and returns daemon-reported progress/action. Their shared daemon-call shell carries different request methods and result types."
-    },
-    {
       "detector": "jscpd",
       "identity": "76cb619f2b08c3b00ab000c4f1b4e91d2925cd380e5a511c49fd8a4a4d59fb5b",
       "count": 1,
@@ -8602,21 +8590,9 @@
     },
     {
       "detector": "pyscn",
-      "identity": "2dfc5e7eaae68a75c27c193163ecffad91ee8867deef0afc4292114211d3716b",
-      "count": 1,
-      "reason": "list_contacts calls the contact-catalogue RPC and returns its response; get_draft builds a request from concrete dialog/account/topic/history selectors, applies draft-specific error projection, and omits nulls. The shared daemon read wrapper serves distinct inputs and outputs."
-    },
-    {
-      "detector": "pyscn",
       "identity": "8ec4567f4923304e051c6549d97855e692ae2d92366ec9f09de837b30804dfc4",
       "count": 1,
       "reason": "get_draft selects a locally retained draft/history state and returns its current snapshot; manage_scheduled_message submits a scheduled-item mutation and returns its native item receipt. Their request guards and response processing reflect separate local/Telegram state contracts."
-    },
-    {
-      "detector": "pyscn",
-      "identity": "f08538b99fbd4a8e06969b3d0215e28475bd3701f4efb5ca4dd1095a4a565757",
-      "count": 1,
-      "reason": "get_draft returns current and archived draft state through a projected response; get_folder reads one retained Telegram folder and preserves its folder response. Similar daemon wrappers do not duplicate their selectors or projections."
     },
     {
       "detector": "jscpd",
@@ -8713,12 +8689,6 @@
       "identity": "f65f7ef01d9f3e78b2227e3fa4635d9650b80213e1cff04e85c4f49542dfa8b1",
       "count": 1,
       "reason": "Activity’s sent-time bounds describe the authored-message query window; stats’ nullable timestamps report telemetry history and latency measurements. They share scalar types but express separate time axes."
-    },
-    {
-      "detector": "jscpd",
-      "identity": "bf25fcb575bf0823d51e6f00e47030ce9ee071af2c255cc0a450d7f34996bd81",
-      "count": 1,
-      "reason": "Contact catalogue output describes retained contact identity; draft output describes current/history presence and whether native draft content was included. Both can carry object-shaped content but have different lifecycle and restoration semantics."
     },
     {
       "detector": "jscpd",
@@ -9333,18 +9303,6 @@
       "reason": "list_conversation_changes reads event history with navigation; submit_feedback writes feedback with severity and context."
     },
     {
-      "detector": "pyscn",
-      "identity": "ad7552be279ede721129c4308d833da22faac8e896225ad5b84cfb99a53f14f4",
-      "count": 1,
-      "reason": "submit_feedback writes feedback; get_folder reads retained folder content and coverage."
-    },
-    {
-      "detector": "pyscn",
-      "identity": "6547c51c804b4161908e5b3b013503bd80d25d4e88e33bef030315e35d9bc69e",
-      "count": 1,
-      "reason": "list_contacts reads the retained contact catalog; submit_feedback writes a feedback record."
-    },
-    {
       "detector": "jscpd",
       "identity": "fa6f1872ee68e17c05d703c011540cafe6fc495999d28ffa7c1a23e9b39c06f2",
       "count": 1,
@@ -9355,12 +9313,6 @@
       "identity": "1eb9103a6ce3408dc7b8d226dba4ea3d750301b99e4209bba54b614ac69e2f7b",
       "count": 1,
       "reason": "CONTACT_STATE_SCHEMA in contacts owns first_name, last_name, phone_state, phone; MANAGE_SCHEDULED_MESSAGE_OUTPUT_SCHEMA in scheduled owns dialog_id, scheduled_message_id, outcome, mutation_dispatched. They describe distinct result fields and contracts."
-    },
-    {
-      "detector": "jscpd",
-      "identity": "82b33469d4b2986f2923f7b226867a6de6fd68da7d6935b4c7d8824e687936c7",
-      "count": 1,
-      "reason": "manage_contact changes contact data while manage_scheduled_message writes a scheduled queue item; same write annotations describe separate operations."
     },
     {
       "detector": "jscpd",
@@ -9574,12 +9526,6 @@
     },
     {
       "detector": "jscpd",
-      "identity": "8a9f2d1848bfbb3371431c48863d6b87e68d02be8c6a016eebbf1e49acb9b4c4",
-      "count": 1,
-      "reason": "List and search parsers both validate the shared UTC interval already owned by _parse_request_boundary; list adds direction/unread/topic and search adds query/offset and their different defaults."
-    },
-    {
-      "detector": "jscpd",
       "identity": "677b16f2b973b3b07f4bf3bf1514d564bfa349dcd0851bacaa1868e51f0bcb73",
       "count": 1,
       "reason": "Context-window SQL sides intentionally use <= anchor/DESC and > anchor/ASC, respectively. Bounds and order prevent duplicate anchor and preserve chronological split; a common SQL rewrite risks inclusivity."
@@ -9603,12 +9549,6 @@
       "reason": "Draft _optional_int explicitly rejects bool and preserves None; reading _object_to_int_or_none accepts int/bool and raises on malformed values. A single coercer would change persisted draft or reading semantics."
     },
     {
-      "detector": "pyscn",
-      "identity": "aabc00e259d1abaabfd483c15ada665c41199183d237f89227afca2998a63241",
-      "count": 1,
-      "reason": "list_contacts requests a paginated contact catalogue using the supplied list arguments; get_folder requests one folder by folder_id. Both strip daemon request_id and return structured facts, but their input selectors, daemon methods and output schemas differ."
-    },
-    {
       "detector": "jscpd",
       "identity": "cae8dd52680274e7f9b7af0c7cdf667c8b1b3487f9fff1332d60709d67b8eb52",
       "count": 1,
@@ -9619,12 +9559,6 @@
       "identity": "22f8c9b3dd0c677e1aaa259c84750a0b43c5827a44eccab1ac32f3a83b5847f5",
       "count": 1,
       "reason": "ManageContact output includes entity_id, Telegram error details and contact verification; ManageFolder output includes folder_id, dispatch/acknowledgement, verification phase and preserved overrides. Shared operation_key/outcome fields form distinct mutation receipts."
-    },
-    {
-      "detector": "jscpd",
-      "identity": "9d8ec0fad4c4662ddd7c4f1432060e7766f5212ff0b0eb36848cf2baaef00c77",
-      "count": 1,
-      "reason": "ManageContact registration declares a destructive, non-idempotent contact write; get/prepare_message_image registrations declare image retrieval/acquisition behavior and their own image status schema. The shared MCP annotation syntax describes distinct tool side effects."
     },
     {
       "detector": "jscpd",
@@ -10552,12 +10486,6 @@
     },
     {
       "detector": "jscpd",
-      "identity": "21c7f3f4fcf32a8f37b0d079d523a98b6b3f47d4911be2ddd7c2eef30fc1e769",
-      "count": 1,
-      "reason": "Reading output owns a required navigation, messages, source and truncation envelope; search-hit output owns anchor, reaction and status fields for one result item. Shared scheduled properties are already factored."
-    },
-    {
-      "detector": "jscpd",
       "identity": "7deb6ebd01e6a4b7e7dd9afb188038b94d8fd2f76b0b5e67655b772b5d8ebd67",
       "count": 1,
       "reason": "Inbox top-level applied filters and nested coverage and budget fields describe different response contracts; the repeated pending-entity reference is already shared."
@@ -10573,12 +10501,6 @@
       "identity": "4bf2291fa1a0e5ffcbe8a2c38539d212717ef4059aed0db35626f2c2491f20db",
       "count": 1,
       "reason": "The matched schema fields describe unrelated formatting metadata and unread dialog facts; no same-purpose contract."
-    },
-    {
-      "detector": "jscpd",
-      "identity": "2fb959667e405fcdb9c55340db857c7d6810a8035194a633c50ac00503ca2f8e",
-      "count": 1,
-      "reason": "The clone detector matched unrelated acquisition evidence and message fields; not a real duplicate."
     },
     {
       "detector": "jscpd",
@@ -10600,24 +10522,6 @@
     },
     {
       "detector": "jscpd",
-      "identity": "cbafff885e5db7bff1bbf6a5d403a0cc19dacb2eaec65392967153d94f778276",
-      "count": 1,
-      "reason": "Contact state fields and message state fields are unrelated output schemas."
-    },
-    {
-      "detector": "jscpd",
-      "identity": "8301ec1fdd243b721c716e3d23c409049108de800d9a6e5d8c2a21ffe15f8221",
-      "count": 1,
-      "reason": "Dialog directory and message-list projections are distinct consumer contracts; their required fields differ by design."
-    },
-    {
-      "detector": "jscpd",
-      "identity": "4bd9af1c9becb7ebad7fde532b2fa8d615fee15a02136161ece70a2c172388e1",
-      "count": 1,
-      "reason": "Reading filters and message output schemas describe different parts of the tool contract."
-    },
-    {
-      "detector": "jscpd",
       "identity": "ee7d7d108d0a61430c1b79e65d83f712eb6a96a50e373653f58551c3bb0934af",
       "count": 1,
       "reason": "Unread dialog summaries and budget attribution rows share entity identity, already centralized in _ENTITY_IDENTITY_PROPERTIES; category and hidden_count carry different meanings."
@@ -10627,6 +10531,96 @@
       "identity": "f83aa5b71faeb17b97551a9c6df4e177080fabe3dc5f0b9c56cee15ccfb1feef",
       "count": 1,
       "reason": "Unread-summary and unread-detail records share entity identity but differ in nullability and fields; these represent distinct outputs."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "72cf5854992d134ab614853151c949c2e49b679d93e7fd0badd3c7dcfe9da0f7",
+      "count": 1,
+      "reason": "Both contact and contact-note composition reuse _contact_command_callbacks; each validates its own authority and constructs a different command owner with its own profile acquisition and note-specific configuration."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "9c5041872f05d25217f83ac39d27f993707c0a48a5c72642f423e3040cab986f",
+      "count": 1,
+      "reason": "Both scheduled list and search reuse _scheduled_list_filters; list binds one dialog and anchor direction, while search builds an FTS query with offset and optional dialog. These are separate query orchestration and pagination contracts."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "ece9ee862cdd347b9209e5219b8ad49775e1226484e6f2fd0ebed36cc19384ce",
+      "count": 1,
+      "reason": "native_read_request handles generic daemon read responses; get_draft builds the draft selector, preserves draft mutation error details and strips absent values. Their request and response contracts differ."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "cabcabdfd6d8fa4fa0821d85aeeb288841e4d188e7855cb6352e61a951151037",
+      "count": 1,
+      "reason": "native_read_request returns the daemon read projection; submit_feedback uses the feedback RPC and creates an accepted feedback receipt with severity and tracking fields. Their operations and results differ."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "ebed6d8b9c2d52d0bfd9d575ca64468c92d6f0d530737cc83dc7f715e7f58aef",
+      "count": 1,
+      "reason": "apply_membership_changes accepts folder add, remove and excluded-dialog changes; _validate_read_arguments validates typed integer and string read selectors. Matching signatures describe unrelated operations."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "9778bf40a7943d4c8a486086df83669b0c41527b5c27c3b8cb8cbf9de6f431ea",
+      "count": 1,
+      "reason": "Reading list and search request parsers already share _parse_request_boundary and _validate_time_bounds; list owns direction, context and unread selectors while search owns query and offset with distinct defaults."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "9b92f06bee2bddbb7f01d8e231a3dcc4d9456ce2a9025a13d61f0dc67caa878c",
+      "count": 1,
+      "reason": "structured MESSAGE_VIEW_SCHEMA access properties describe listing/access/acquisition facts, while list_messages output extends message content with lifecycle and dialog fields. Their schema locations and purposes differ."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "e7940cfe64110e26ee9ee7d16711df2dbc7302497ae82e46863a98925ed1b15b",
+      "count": 1,
+      "reason": "native_management_request distinguishes unconfirmed writes and instructs reuse of operation key; native_read_request handles read connection failure and returns a structured read. Their failure semantics must differ."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "671430f766bf88a1da005254cb9abd4c7bccc02a199f603d7ea3d15909ed4714",
+      "count": 1,
+      "reason": "The end of note mutation output schema and its manage_contact_note decorator match the end of contact mutation output schema and list_contacts decorator. The two mutation schemas and contact-list read tool have different required fields and annotations."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "f84a6613db1431ddf54398349faa9ea32d38daa7224085dfccb011707ff8e7f6",
+      "count": 1,
+      "reason": "manage_contact_note and list_contacts are distinct mutation and read endpoints. The native write and read execution paths are already shared by their respective management and read owners."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "57285bb55eac0149b76cb594ea74a7e641c66fcdc3857dc637790a351a3f299c",
+      "count": 1,
+      "reason": "list_contacts delegates to native_read_request; get_draft constructs a draft request and preserves draft-specific mutation errors and absent-value projection. Both are reads with distinct contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "1dc0fa7c932c8bd755b144463796ab4988a679a84941e1c29816185166cf36c5",
+      "count": 1,
+      "reason": "list_contacts and get_folder both delegate their distinct method and arguments to native_read_request; manage_contact delegates mutation to native_management_request and adds contact verification. Their registered schemas and actions differ."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "bfb41ef9c7991e84fc8695b833fe57dcb6779c7cbf1880eedd9a11278e095b37",
+      "count": 1,
+      "reason": "list_contacts delegates contact catalog retrieval to native_read_request; prepare_message_image and get_message_image use the image-specific _run with distinct acquisition and local-read semantics."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "daccdedc225dc07c8df6915ce62365ac580237a4c50ce237c244c97983c29163",
+      "count": 1,
+      "reason": "list_contacts is a contact catalog read delegated to native_read_request; manage_scheduled_message performs a scheduled write with operation-key recovery when completion is unconfirmed."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "50b574be9ca808b0949a0268543a822e2315c49766e15c8fe0d2cccf4bfa3d5a",
+      "count": 1,
+      "reason": "manage_contact_note and manage_folder use the existing native_management_request owner; note additionally adds contact verification guidance while folder preserves its own response projection."
     }
   ]
 }

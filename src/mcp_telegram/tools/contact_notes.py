@@ -94,17 +94,10 @@ MANAGE_CONTACT_NOTE_OUTPUT_SCHEMA = {
     output_schema=MANAGE_CONTACT_NOTE_OUTPUT_SCHEMA,
 )
 async def manage_contact_note(args: ManageContactNote) -> ToolResult:
-    from ._base import native_management_request, structured_result
+    from ._base import contact_verification_guidance, native_management_request, structured_result
 
     response = await native_management_request(args, "manage_contact_note")
     if isinstance(response, ToolResult):
         return response
-    if response.get("verification") == "inconclusive" and response.get("outcome") in {"unknown", "acknowledged"}:
-        response["required_action"] = (
-            "The outcome remains unknown. Inspect the current local note and reuse the exact operation key and request body to inspect it; "
-            "do not repeat the write while the outcome is unresolved."
-            if response.get("outcome") == "unknown"
-            else "The write was acknowledged, but its result could not be verified. Inspect the current local note; "
-            "do not retry the write with the same or a new key."
-        )
+    contact_verification_guidance(response, "note")
     return structured_result(response)

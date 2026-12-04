@@ -313,6 +313,39 @@ def _selector_error_response(exc: DialogSelectorError) -> dict[str, object]:
     return {"ok": False, "error": exc.code, "message": str(exc)}
 
 
+class _InvalidReadArgumentError(ValueError):
+    pass
+
+
+def _read_int_argument(req: Mapping[str, object], field: str, default: int) -> int:
+    value = req.get(field)
+    if value is None:
+        return default
+    if not isinstance(value, int):
+        raise _InvalidReadArgumentError(f"{field} must be an integer")
+    return value
+
+
+def _validate_read_arguments(
+    req: Mapping[str, object],
+    *,
+    integers: tuple[str, ...] = (),
+    strings: tuple[str, ...] = (),
+    non_null_strings: tuple[str, ...] = (),
+) -> None:
+    for field in integers:
+        value = req.get(field)
+        if value is not None and not isinstance(value, int):
+            raise _InvalidReadArgumentError(f"{field} must be an integer")
+    for field in strings:
+        value = req.get(field)
+        if value is not None and not isinstance(value, str):
+            raise _InvalidReadArgumentError(f"{field} must be a string")
+    for field in non_null_strings:
+        if field in req and not isinstance(req[field], str):
+            raise _InvalidReadArgumentError(f"{field} must be a string")
+
+
 def _coerce_int(value: object, default: int) -> int:
     try:
         return int(cast(int | str, value))
@@ -744,7 +777,7 @@ class ReadingService:
         return _ListMessagesRequest(
             dialog_id=req.get("dialog_id", 0) or 0,
             dialog=req.get("dialog"),
-            limit=_clamp(req.get("limit", 50), 1, 500),
+            limit=_clamp(_read_int_argument(req, "limit", 50), 1, 500),
             navigation=req.get("navigation"),
             direction=req.get("direction", "newest"),
             sender_id=req.get("sender_id"),
@@ -753,7 +786,7 @@ class ReadingService:
             unread_after_id=req.get("unread_after_id"),
             unread=bool(req.get("unread")),
             context_message_id=req.get("context_message_id"),
-            context_size=_clamp(req.get("context_size", 10), 2, 50),
+            context_size=_clamp(_read_int_argument(req, "context_size", 10), 2, 50),
             message_state=req.get("message_state", "all"),
             read_scope=req.get("read_scope", "dialog"),
             since_utc=since_utc,
@@ -769,8 +802,8 @@ class ReadingService:
             dialog_id=req.get("dialog_id", 0) or 0,
             dialog=req.get("dialog"),
             query=req.get("query", ""),
-            limit=_clamp(req.get("limit", 20), 1, 200),
-            offset=max(0, req.get("offset", 0)),
+            limit=_clamp(_read_int_argument(req, "limit", 20), 1, 200),
+            offset=max(0, _read_int_argument(req, "offset", 0)),
             navigation=req.get("navigation"),
             message_state=req.get("message_state", "sent"),
             since_utc=since_utc,
@@ -2895,6 +2928,11 @@ class ReadingService:
     async def _list_messages(self, req: dict) -> dict:
         """Return retained messages from sync.db without acquiring Telegram facts."""
         try:
+            _validate_read_arguments(
+                req,
+                integers=("sender_id", "topic_id", "unread_after_id", "context_message_id"),
+                strings=("sender_name", "navigation", "direction", "message_state", "read_scope"),
+            )
             request = self._parse_list_messages_request(req)
             if request.read_scope == "all_dialogs":
                 selector = None
@@ -2906,7 +2944,8 @@ class ReadingService:
         except DialogSelectorError as exc:
             return _selector_error_response(exc)
         except ValueError as exc:
-            return {"ok": False, "error": "invalid_time_range", "message": str(exc)}
+            error = "invalid_arguments" if isinstance(exc, _InvalidReadArgumentError) else "invalid_time_range"
+            return {"ok": False, "error": error, "message": str(exc)}
         if request.read_scope not in {"dialog", "all_dialogs"}:
             return {"ok": False, "error": "invalid_read_scope", "message": "read_scope must be dialog or all_dialogs"}
         if request.read_scope == "all_dialogs":
@@ -3150,6 +3189,7 @@ class ReadingService:
     async def _search_messages(self, req: dict) -> dict:
         """FTS5 stemmed full-text search against messages_fts."""
         try:
+            _validate_read_arguments(req, strings=("navigation", "message_state"), non_null_strings=("query",))
             selector = optional_dialog_selector(
                 exact_id=req.get("dialog_id"),
                 dialog=req.get("dialog"),
@@ -3158,7 +3198,8 @@ class ReadingService:
         except DialogSelectorError as exc:
             return _selector_error_response(exc)
         except ValueError as exc:
-            return {"ok": False, "error": "invalid_time_range", "message": str(exc)}
+            error = "invalid_arguments" if isinstance(exc, _InvalidReadArgumentError) else "invalid_time_range"
+            return {"ok": False, "error": error, "message": str(exc)}
         stemmed = stem_query(request.query)
         if not stemmed:
             return {
@@ -3699,7 +3740,16 @@ class ReadingService:
             or ReadingService._directory_order_error(req)
             or ReadingService._directory_bounds_error(req)
             or ReadingService._directory_navigation_error(req)
+            or ReadingService._directory_argument_error(req)
         )
+
+    @staticmethod
+    def _directory_argument_error(req: dict[str, object]) -> dict[str, object] | None:
+        try:
+            _validate_read_arguments(req, strings=("message_state", "scope"))
+        except _InvalidReadArgumentError as exc:
+            return {"ok": False, "error": "invalid_arguments", "message": str(exc)}
+        return None
 
     @staticmethod
     def _directory_selector_error(req: dict) -> dict | None:
@@ -4133,7 +4183,14 @@ class ReadingService:
 
     def _list_dialogs_sync(self, conn: sqlite3.Connection, req: dict) -> dict:
         """Return dialog list from the local dialogs snapshot (pure SQL)."""
-        if self._is_dialogs_page(req):
+        paged = self._is_dialogs_page(req)
+        try:
+            _validate_read_arguments(req, strings=("filter", "message_state", "scope"))
+        except _InvalidReadArgumentError as exc:
+            if paged:
+                return self._list_dialogs_page_transaction(conn, req)
+            return {"ok": False, "error": "invalid_arguments", "message": str(exc)}
+        if paged:
             return self._list_dialogs_page_transaction(conn, req)
         with read_snapshot(conn):
             result = self._list_legacy_dialogs(conn, req)

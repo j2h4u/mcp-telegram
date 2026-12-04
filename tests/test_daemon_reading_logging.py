@@ -13,11 +13,11 @@ from mcp_telegram.models import ReadMessage
 from mcp_telegram.pagination import decode_navigation_token
 from mcp_telegram.reactions.contracts import ReactionFreshness
 from mcp_telegram.reading import ReadingDeps, ReadingService
+from mcp_telegram.reading.query_records import row_value
 from mcp_telegram.reading.service import (
     _object_to_int,
     _object_to_int_or_none,
     _row_sequence,
-    _row_value,
     _SearchMessagesRequest,
 )
 from tests.history_enrollment_helpers import seed_full_history_enrollment
@@ -63,9 +63,9 @@ def test_typed_nullable_row_conversion_helper_covers_all_values(value: object | 
 def test_row_access_helpers_cover_sequence_lookup_and_fallback() -> None:
     row = {"message_id": 17}
     assert _row_sequence((17, "hello"))[0] == 17
-    assert _row_value(row, "message_id") == 17
-    assert _row_value(row, "missing", "fallback") == "fallback"
-    assert _row_value(object(), "missing", "fallback") == "fallback"
+    assert row_value(row, "message_id") == 17
+    assert row_value(row, "missing", "fallback") == "fallback"
+    assert row_value(object(), "missing", "fallback") == "fallback"
 
 
 def test_read_state_per_dialog_skips_non_dm_and_zero_dialogs() -> None:
