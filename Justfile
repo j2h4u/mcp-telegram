@@ -242,6 +242,7 @@ gate-deps-vuln:
 gate-runtime-smoke:
     #!/usr/bin/env bash
     set -euo pipefail
+    docker compose --env-file /dev/null -f deploy/docker-compose.yml config --quiet --no-interpolate
     image="mcp-telegram:qa-smoke-$$-$RANDOM"
     trap 'docker image rm "$image" >/dev/null || true' EXIT
     docker build -f deploy/Dockerfile -t "$image" .
@@ -259,8 +260,9 @@ report-fitness:
     @printf 'Fitness reports: %s\n' reports/fitness-pyscn.tmp.json reports/fitness-smellcheck.tmp.json
 
 # Require reviewed dispositions for production clone findings.
-gate-clones:
-    uv run --locked python -m scripts.check_clones
+[positional-arguments]
+gate-clones *args:
+    uv run --locked python -m scripts.check_clones "$@"
 
 # Report the existing coverage data without rerunning tests.
 report-coverage:

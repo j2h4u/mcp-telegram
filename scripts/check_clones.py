@@ -62,15 +62,25 @@ def _accepted(path: Path) -> Counter[tuple[str, str]]:
     return result
 
 
-def validate_acceptances(path: Path, findings: list[CloneFinding]) -> list[str]:
-    accepted = _accepted(path)
+def _differences(
+    accepted: Counter[tuple[str, str]], findings: list[CloneFinding]
+) -> list[tuple[tuple[str, str], int, int]]:
     current = Counter((finding.detector, finding.identity) for finding in findings)
-    errors: list[str] = []
-    for key in sorted(current.keys() | accepted.keys()):
-        if current[key] != accepted[key]:
-            status = "unreviewed" if current[key] > accepted[key] else "stale acceptance"
-            errors.append(f"{status}: {key[0]} {key[1]} current={current[key]} accepted={accepted[key]}")
-    return errors
+    return [
+        (key, current[key], accepted[key])
+        for key in sorted(current.keys() | accepted.keys())
+        if current[key] != accepted[key]
+    ]
+
+
+def _format_difference(difference: tuple[tuple[str, str], int, int]) -> str:
+    (detector, identity), current, accepted = difference
+    status = "unreviewed" if current > accepted else "stale acceptance"
+    return f"{status}: {detector} {identity} current={current} accepted={accepted}"
+
+
+def validate_acceptances(path: Path, findings: list[CloneFinding]) -> list[tuple[tuple[str, str], int, int]]:
+    return _differences(_accepted(path), findings)
 
 
 def _write_review(output: Path, findings: list[CloneFinding]) -> None:
@@ -89,13 +99,20 @@ def _write_review(output: Path, findings: list[CloneFinding]) -> None:
     (output / "review.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
 
-def check(root: Path, output: Path) -> int:
+def check(root: Path, output: Path, *, advisory: bool = False) -> int:
     findings = analyze(root, SOURCE_ROOTS, output)
     _write_review(output, findings)
-    errors = validate_acceptances(root / LEDGER_NAME, findings)
-    if errors:
-        for error in errors:
-            print(error, file=sys.stderr)
+    differences = validate_acceptances(root / LEDGER_NAME, findings)
+    if differences:
+        if advisory:
+            keys = {key for key, current, accepted in differences if current > accepted}
+            print(f"Clone advisory: {len(keys)} unreviewed and {len(differences) - len(keys)} stale identities")
+            for finding in [item for item in findings if (item.detector, item.identity) in keys][:MAX_DISPLAY_FINDINGS]:
+                print(f"  {finding.detector}: {finding.locations[0]} ~ {finding.locations[1]}")
+            print(f"Inspect {output / 'review.json'}; fix duplication or review acceptances.")
+            return 0
+        for difference in differences:
+            print(_format_difference(difference), file=sys.stderr)
         for finding in findings[:MAX_DISPLAY_FINDINGS]:
             print(f"  {finding.detector}: {finding.locations[0]} ~ {finding.locations[1]}", file=sys.stderr)
         print(f"Inspect {output / 'review.json'}; fix duplication or record a reason for each accepted pair.")
@@ -107,10 +124,11 @@ def check(root: Path, output: Path) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=Path(".clone-reports"))
+    parser.add_argument("--advisory", action="store_true", help="report review mismatches without failing")
     args = parser.parse_args(argv)
     root = Path(__file__).resolve().parents[1]
     try:
-        return check(root, root / cast(Path, args.output))
+        return check(root, root / cast(Path, args.output), advisory=cast(bool, args.advisory))
     except (OSError, ValueError, RuntimeError) as exc:
         print(f"Clone gate failed: {exc}", file=sys.stderr)
         return 1

@@ -38,7 +38,7 @@ jobs:
 
           changed_files=$(gh api --paginate \
             "repos/${{ github.repository }}/pulls/$PR_NUMBER/files" \
-            --jq '.[].filename') || {
+            --jq '.[] | .filename, (.previous_filename // empty)') || {
               echo "Failed to retrieve pull request changed files" >&2
               exit 1
             }
@@ -47,6 +47,7 @@ jobs:
           if [ -n "$changed_files" ]; then
             while IFS= read -r path; do
               case "$path" in
+                tests/fixtures/*) run_heavy=true; break ;;
                 *.md|docs/*) ;;
                 *) run_heavy=true; break ;;
               esac
@@ -81,6 +82,17 @@ jobs:
 
       - name: Static quality gate
         run: just gate-static
+
+      - name: Clone analysis (advisory findings)
+        run: /usr/bin/time -v just gate-clones --advisory --output "$RUNNER_TEMP/clone-analysis"
+
+      - name: Upload clone findings
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: clone-findings
+          path: ${{ runner.temp }}/clone-analysis/review.json
+          if-no-files-found: error
+          retention-days: 1
 
   coverage-shard:
     needs: changes

@@ -601,22 +601,29 @@ Ruff gate includes expanded production complexity and reviewed security rules.
 `typecheck-pyright` applies strict diagnostics to the execution environments
 explicitly listed in `pyproject.toml`.
 The dependency export for the vulnerability audit and CRAP JSON are temporary;
-`gate-crap` leaves
-`.coverage` for local inspection. Optional `just report-fitness` writes reports
-to `reports/`; `just report-clones` is separate, and `just check-mutation` is an
-on-demand check of navigation-token pagination (`src/mcp_telegram/pagination.py`
-with `tests/test_pagination.py`), not repo-wide mutation coverage. Neither is
-part of `gate-full`. `just gate-clones` is also explicit and stays
-outside the default gates while remaining findings receive individual review.
+`gate-crap` leaves `.coverage` for local inspection. All `report-*` recipes
+remain manual diagnostics: `just report-fitness` writes reports to `reports/`,
+`just report-clones` emits the extended clone report, and `just report-coverage`
+prints existing coverage data. Code PR quality CI runs
+the same two clone detectors once with
+`just gate-clones --advisory --output <dir>`. Existing findings remain visible
+without failing that check; detector and ledger errors fail. Run strict
+`just gate-clones` manually to require reviewed dispositions.
+
+The bounded mutation profile checks navigation-token pagination in
+`src/mcp_telegram/pagination.py` with `tests/test_pagination.py`; it is not
+repo-wide mutation coverage. Mutation analysis stays on-demand to avoid
+recurring CI cost; run strict `just check-mutation` manually when needed. It is
+not part of routine PR or scheduled CI, and does not run as a second full test
+suite. The clone scan remains separate from `gate-full`.
 Current review scopes are the declarative profile field manifest, migrations,
 and duplicate groups that contain executable code. Reviewed dispositions record
 exact fingerprints and counts in `.clone-acceptances.json`; the 536 reviewed
 profile-manifest pairs and previously accepted pairs remain individually checked.
 WorkGraph TG-358,
 "Разобрать накопленные клоны и расширить строгие правила Ruff и basedpyright,"
-tracks clone dispositions and rule expansion. `just report-coverage` prints the
-existing `.coverage` data and runs no tests. A clone report alone does not pass
-the disposition gate.
+tracks clone dispositions and rule expansion. A clone report alone does not
+pass the disposition gate.
 
 Run focused tests during development and `gate-full` when local qualification is
 needed. Do not run a separate full pytest suite before or after `gate-crap` on

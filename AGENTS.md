@@ -274,22 +274,26 @@ part of `gate-static`.
 
 `gate-deps-vuln` exports the locked dependency set and runs `pip-audit`; it is
 included in `gate-full`. The dependency export and CRAP JSON are temporary;
-`gate-crap` leaves `.coverage` for local inspection. The optional
-`report-fitness` writes design reports under `reports/`; `report-clones` emits
-the extended clone report. `check-mutation` is an on-demand, bounded mutation
-check of navigation tokens in `src/mcp_telegram/pagination.py`, using
-`tests/test_pagination.py`; it does not measure mutation coverage across the
-repository and is not part of `gate-full`. `just gate-clones` is a separate
-explicit gate while the remaining findings receive individual review. The
-current review scopes are the declarative profile field manifest, migrations,
-and duplicate groups that contain executable code. Reviewed dispositions record
-exact fingerprints and counts in `.clone-acceptances.json`; the 536 reviewed
+`gate-crap` leaves `.coverage` for local inspection. All `report-*` recipes are
+manual diagnostics: `just report-fitness` writes design reports under
+`reports/`, `just report-clones` emits the extended clone report, and
+`just report-coverage` prints existing coverage data. They do not run in CI.
+Code PR quality CI runs both clone detectors once via
+`just gate-clones --advisory --output <dir>`; existing findings are visible but
+do not fail that run, while detector or ledger errors do. Use strict
+`just gate-clones` locally to require reviewed dispositions. The bounded
+navigation-token mutation profile uses `src/mcp_telegram/pagination.py` and
+`tests/test_pagination.py`; it is not repo-wide mutation coverage. Mutation
+analysis stays on-demand to avoid recurring CI cost: run strict
+`just check-mutation` manually when needed. Do not add it to routine PR or
+scheduled CI. Current review scopes are the declarative profile field manifest,
+migrations, and duplicate groups that contain executable code. Reviewed
+dispositions record exact fingerprints and counts in `.clone-acceptances.json`; the 536 reviewed
 profile-manifest pairs and previously accepted pairs remain individually checked.
 WorkGraph `TG-358`
 ("Разобрать накопленные клоны и расширить строгие правила Ruff и basedpyright")
-tracks those dispositions and rule expansion. `just report-coverage` displays
-existing `.coverage` data and runs no tests. A clone report alone does not pass
-the disposition gate.
+tracks those dispositions and rule expansion. A clone report alone does not
+pass the disposition gate.
 
 `gate-runtime-smoke` builds a temporary image and exercises the installed
 HTTP-only MCP worker, then removes the image. It does not start the sync daemon
