@@ -22,6 +22,7 @@ from telethon.tl.types import Message as TelegramMessage  # type: ignore[import-
 from telethon.utils import get_peer_id  # type: ignore[import-untyped]
 
 from .access_lifecycle import not_access_lost_sql
+from .auth_scope import validate_account_binding
 from .flood import TelegramRpcThrottled, _raise_if_latched
 from .fts import stem_text
 from .message_contracts import ExtractedMessage
@@ -679,10 +680,7 @@ class ScheduledMessageReconciler:
         self._priority_dialog_id: int | None = None
 
     def bind_account_id(self, account_id: int) -> None:
-        if type(account_id) is not int or account_id <= 0:
-            raise ValueError("account_id must be a positive integer")
-        if self._verified_account_id not in (None, account_id):
-            raise RuntimeError("scheduled reconciliation account does not match verified startup identity")
+        validate_account_binding(account_id, self._verified_account_id, owner="scheduled reconciliation")
         self._verified_account_id = account_id
 
     async def prioritize_baseline(self, account_id: int, dialog_id: int) -> bool:

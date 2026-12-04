@@ -80,6 +80,10 @@ async def test_interrupted_sixth_flood_trial_latches_spent_budget_without_invent
         ledger.configure_auto_resume(enabled=True)
         await ledger.maintain_auto_resume()
     assert recovery(store)["state"] == "exhausted"
+    before = ledger.protection_reason
+    await ledger.record_floor(clock.time() + 1, circuit_open=True)
+    assert recovery(store)["state"] == "exhausted"
+    assert ledger.protection_reason == before
     assert ledger.auto_resume_status()["block_reason"] == "flood_budget_spent"
     clock.advance(1000000)
     assert not await ledger.consume_auto_resume()

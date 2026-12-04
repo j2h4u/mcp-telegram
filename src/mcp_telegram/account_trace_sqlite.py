@@ -91,7 +91,8 @@ def _mapping(row: object) -> Mapping[str, object]:
     return cast(Mapping[str, object], row)
 
 
-def _dict(row: object) -> dict[str, object]:
+def trace_row_dict(row: object) -> dict[str, object]:
+    """Copy a trace row, retaining the last value for duplicate column names."""
     if isinstance(row, sqlite3.Row):
         return dict(zip(row.keys(), row, strict=True))
     return dict(_mapping(row))
@@ -290,7 +291,7 @@ def coverage_fragments(
     if exact_topic_id is not None:
         sql += " AND topic_id = :exact_topic_id"
         params["exact_topic_id"] = exact_topic_id
-    return [_dict(row) for row in _rows(conn.execute(sql, params))]
+    return [trace_row_dict(row) for row in _rows(conn.execute(sql, params))]
 
 
 def fragment_next_retry_at(

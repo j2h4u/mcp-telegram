@@ -138,6 +138,7 @@ from .telegram_rpc_consumers import (
     demand_contract,
     rpc_effect,
 )
+from .telegram_rpc_rate_limit import validate_rpc_rate_limit
 from .telegram_rpc_recovery import (
     RecoveryAction,
     RecoveryCause,
@@ -505,19 +506,7 @@ class TelegramRpcBudget:
     period_seconds: float
 
     def __post_init__(self) -> None:
-        if (
-            isinstance(self.max_calls_per_period, bool)
-            or not isinstance(self.max_calls_per_period, int)
-            or self.max_calls_per_period < 1
-        ):
-            raise ValueError("max_calls_per_period must be a positive integer")
-        if (
-            isinstance(self.period_seconds, bool)
-            or not isinstance(self.period_seconds, (int, float))
-            or not math.isfinite(self.period_seconds)
-            or self.period_seconds <= 0
-        ):
-            raise ValueError("period_seconds must be a positive finite number")
+        validate_rpc_rate_limit(self.max_calls_per_period, self.period_seconds)
 
 
 @dataclass(frozen=True, slots=True)
@@ -2076,10 +2065,7 @@ class TelegramRpcSafetyLedger:
                 self._settle_intent(record, attempt_id, known_outcome)
             if floor_until_utc is not None:
                 self._settle_restriction(record, floor_until_utc)
-            current_trial = record["recovery"]
-            if circuit_open and not (isinstance(current_trial, dict) and current_trial.get("state") == "exhausted"):
-                record["protection"] = "flood_wait_circuit_open"
-                record["generation"] = uuid.uuid4().hex
+            self._set_flood_circuit_protection(record, record["recovery"], circuit_open)
             settle_recovery(record)
 
         if (
@@ -2311,13 +2297,17 @@ class TelegramRpcSafetyLedger:
             remaining_seconds=max(0.0, self.floor_deadline - time.monotonic(), remaining),
         )
 
+    @staticmethod
+    def _set_flood_circuit_protection(record: dict[str, object], trial: object, circuit_open: bool) -> None:
+        if circuit_open and not (isinstance(trial, dict) and trial.get("state") == "exhausted"):
+            record["protection"] = "flood_wait_circuit_open"
+            record["generation"] = uuid.uuid4().hex
+
     async def record_floor(self, until_utc: float, *, circuit_open: bool = False) -> None:
         def update(record: dict[str, object]) -> None:
             self._extend_floor(record, until_utc)
             trial = record["recovery"]
-            if circuit_open and not (isinstance(trial, dict) and trial.get("state") == "exhausted"):
-                record["protection"] = "flood_wait_circuit_open"
-                record["generation"] = uuid.uuid4().hex
+            self._set_flood_circuit_protection(record, trial, circuit_open)
             if not self._ordinary_method_floor_only(trial, True, circuit_open, None):
                 self._invalidate_recovery_trial(record, known_flood=True)
 

@@ -52,6 +52,8 @@ from .message_view import (
 )
 from .search_hit import SEARCH_HIT_SCHEMA, extract_search_snippet, project_search_hit
 from .structured import (
+    READ_STATE_OUTPUT_SCHEMA,
+    WARNINGS_OUTPUT_SCHEMA,
     StructuredWarning,
     structured_warning,
     telegram_content,
@@ -264,20 +266,7 @@ LIST_MESSAGES_OUTPUT_SCHEMA = {
             "additionalProperties": False,
         },
         "directory_coverage": {"type": "object"},
-        "warnings": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "kind": {"type": "string"},
-                    "severity": {"type": "string"},
-                    "message": {"type": "string"},
-                    "action": {"type": "string"},
-                },
-                "required": ["kind", "severity", "message"],
-                "additionalProperties": False,
-            },
-        },
+        "warnings": WARNINGS_OUTPUT_SCHEMA,
         "filters": {
             "type": "object",
             "properties": {
@@ -382,16 +371,7 @@ LIST_MESSAGES_OUTPUT_SCHEMA = {
             ],
             "additionalProperties": False,
         },
-        "read_state": {
-            "type": ["object", "null"],
-            "properties": {
-                "dialog_type": {"type": ["string", "null"]},
-                "state": {"type": ["object", "null"]},
-                "header_lines": {"type": "array", "items": {"type": "string"}},
-            },
-            "required": ["dialog_type", "state", "header_lines"],
-            "additionalProperties": False,
-        },
+        "read_state": READ_STATE_OUTPUT_SCHEMA,
         "draft_coverage": {
             "type": ["object", "null"],
             "properties": {

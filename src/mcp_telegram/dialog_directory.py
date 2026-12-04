@@ -352,13 +352,13 @@ class CanonicalDialogDirectory:
                 return None
             if state.pinned_main_status != "complete":
                 self._set_detail("canonical dialog directory: pinned main")
-                return await self._acquire_pinned(conn, state, 0, account_id)
+                return await self._acquire_page(state, account_id, folder_id=0)
             if state.pinned_archive_status != "complete":
                 self._set_detail("canonical dialog directory: pinned archive")
-                return await self._acquire_pinned(conn, state, 1, account_id)
+                return await self._acquire_page(state, account_id, folder_id=1)
             if state.ordinary_status != "complete":
                 self._set_detail("canonical dialog directory: ordinary page")
-                return await self._acquire_ordinary(conn, state, account_id)
+                return await self._acquire_page(state, account_id, folder_id=None)
             return None
         finally:
             conn.close()
@@ -490,27 +490,35 @@ class CanonicalDialogDirectory:
             (generation, started_at),
         )
 
-    async def _acquire_pinned(
-        self, conn: sqlite3.Connection, state: _DirectoryState, folder_id: int, account_id: int
-    ) -> str | None:
+    async def _acquire_page(self, state: _DirectoryState, account_id: int, *, folder_id: int | None) -> str | None:
         scope = self._client.capture_image_scope()
         if scope is None or scope.scope.account_id != account_id:
             return None
         observation_order, reaction_boundary = await self._writer.run(self._reserve_received_order)
         try:
-            response = await self._client(get_pinned_dialogs_request(folder_id))
+            request = get_dialogs_request(state.cursor) if folder_id is None else get_pinned_dialogs_request(folder_id)
+            response = await self._client(request)
         except Exception as exc:  # noqa: BLE001 - transport classes vary under Telethon
             self._propagate_policy_exception(exc)
-            reason = f"pinned_{folder_id}:{type(exc).__name__}"
+            source = "ordinary" if folder_id is None else f"pinned_{folder_id}"
+            reason = f"{source}:{type(exc).__name__}"
             await self._record_acquisition_failure(state.generation, reason, account_id, scope)
             return None
-        page = normalize_pinned_dialogs_response(response)
+        page = (
+            normalize_dialogs_response(response, state.cursor)
+            if folder_id is None
+            else normalize_pinned_dialogs_response(response)
+        )
         observed_at = int(time.time())
         try:
             await self._publish_received_response(response, scope, account_id, observation_order, reaction_boundary)
             detail, successor = await self._writer.run(
-                lambda db: self._commit_pinned_response(
-                    db, state, folder_id, account_id, page, scope, observation_order, observed_at
+                lambda db: (
+                    self._commit_ordinary_response(db, state, account_id, page, scope, observation_order, observed_at)
+                    if folder_id is None
+                    else self._commit_pinned_response(
+                        db, state, folder_id, account_id, page, scope, observation_order, observed_at
+                    )
                 )
             )
         except ReceivedMessageScopeChangedError:
@@ -574,33 +582,6 @@ class CanonicalDialogDirectory:
             )
             successor = _directory_work_revision(self._load_state(conn))
         return None, successor
-
-    async def _acquire_ordinary(self, conn: sqlite3.Connection, state: _DirectoryState, account_id: int) -> str | None:
-        scope = self._client.capture_image_scope()
-        if scope is None or scope.scope.account_id != account_id:
-            return None
-        observation_order, reaction_boundary = await self._writer.run(self._reserve_received_order)
-        try:
-            response = await self._client(get_dialogs_request(state.cursor))
-        except Exception as exc:  # noqa: BLE001 - transport classes vary under Telethon
-            self._propagate_policy_exception(exc)
-            reason = f"ordinary:{type(exc).__name__}"
-            await self._record_acquisition_failure(state.generation, reason, account_id, scope)
-            return None
-        page = normalize_dialogs_response(response, state.cursor)
-        observed_at = int(time.time())
-        try:
-            await self._publish_received_response(response, scope, account_id, observation_order, reaction_boundary)
-            detail, successor = await self._writer.run(
-                lambda db: self._commit_ordinary_response(
-                    db, state, account_id, page, scope, observation_order, observed_at
-                )
-            )
-        except ReceivedMessageScopeChangedError:
-            return None
-        if detail is not None:
-            self._set_detail(detail)
-        return successor
 
     async def _record_acquisition_failure(
         self, generation: int, reason: str, account_id: int, scope: ScopeToken

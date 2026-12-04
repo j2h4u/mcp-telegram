@@ -69,6 +69,17 @@ def test_mcp_test_client_script_asserts_structured_paths() -> None:
     )
 
 
+@pytest.mark.parametrize("kind", ["tool", "prompt"])
+def test_script_list_names_report_missing_in_requested_order(kind: str) -> None:
+    with pytest.raises(McpClientError, match=rf"script step 2 is missing {kind}s: \['missing', 'other'\]"):
+        _assert_step_expectations(
+            index=2,
+            action=f"list_{kind}s",
+            result=[{"name": "present"}, {}],
+            expect={f"{kind}_names_include": ["missing", "present", "other"]},
+        )
+
+
 @pytest.mark.parametrize(
     "expect",
     [

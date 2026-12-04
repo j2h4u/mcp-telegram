@@ -1601,3 +1601,21 @@ async def test_scheduled_raw_event_same_second_partial_replaces_complete(conn: s
         "new",
         capture_rich_message(partial.rich_message),
     )
+
+
+def test_scheduled_account_binding_rejects_invalid_and_rebinding(conn: sqlite3.Connection) -> None:
+    worker = ScheduledMessageReconciler(
+        _ScheduledSnapshotClient(),
+        conn,
+        asyncio.Event(),
+        policy=ScheduledReconciliationPolicy(activity_rpc_timeout_seconds=53.0),
+        writer=inline_writer(conn),
+    )
+    for invalid in (True, 0, -1):
+        with pytest.raises(ValueError, match="account_id must be a positive integer"):
+            worker.bind_account_id(invalid)
+    worker.bind_account_id(42)
+    worker.bind_account_id(42)
+    with pytest.raises(RuntimeError, match="scheduled reconciliation account does not match verified startup identity"):
+        worker.bind_account_id(43)
+    assert worker._verified_account_id == 42

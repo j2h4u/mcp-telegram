@@ -46,3 +46,21 @@ def test_default_budget_is_finite_and_has_no_disable_or_public_reset() -> None:
     assert (budget.max_calls_per_period, budget.period_seconds) == (30, 60)
     assert not hasattr(budget, "enabled")
     assert not hasattr(telegram_rpc, "reset_account_cooldown")
+
+
+@pytest.mark.parametrize("factory", [TelegramRpcBudget, TelegramRpcConfig])
+def test_budget_validation_preserves_error_order_and_values(
+    factory: type[TelegramRpcBudget] | type[TelegramRpcConfig],
+) -> None:
+    with pytest.raises(ValueError, match="^max_calls_per_period must be a positive integer$"):
+        factory(max_calls_per_period=0, period_seconds=0)
+    with pytest.raises(ValueError, match="^period_seconds must be a positive finite number$"):
+        factory(max_calls_per_period=1, period_seconds=0)
+    budget = factory(max_calls_per_period=1, period_seconds=2)
+    assert type(budget.period_seconds) is int
+    assert (budget.max_calls_per_period, budget.period_seconds) == (1, 2)
+
+
+def test_config_checks_transport_contract_before_rate_limit() -> None:
+    with pytest.raises(ValueError, match="^transport_contract_version must be integer 1$"):
+        TelegramRpcConfig(transport_contract_version=0, max_calls_per_period=0, period_seconds=0)

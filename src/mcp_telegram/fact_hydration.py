@@ -11,6 +11,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import Protocol, cast
 
+from .auth_scope import validate_account_binding
 from .entity_profile.repository import bound_profile_account
 from .flood import TelegramRpcThrottled
 from .hydration_queue import (
@@ -173,22 +174,16 @@ class _BatchOutcome:
     deferred_error: Exception | None = None
 
 
-def _hydration_rpc_source(priority: HydrationPriority) -> TelegramRpcSource:
-    """Map the selected queue tier to its account-wide RPC source."""
+def _hydration_route(priority: HydrationPriority) -> tuple[TelegramRpcSource, DemandKind]:
     if priority is HydrationPriority.FOREGROUND:
-        return TelegramRpcSource.FACT_HYDRATION_LIVE
+        return TelegramRpcSource.FACT_HYDRATION_LIVE, DemandKind.LIVE_HYDRATION_BATCH
     if priority is HydrationPriority.BACKFILL:
-        return TelegramRpcSource.FACT_HYDRATION_BACKFILL
+        return TelegramRpcSource.FACT_HYDRATION_BACKFILL, DemandKind.BACKFILL_HYDRATION_BATCH
     raise ValueError(f"unsupported hydration priority: {priority!r}")
 
 
 def _hydration_demand_kind(priority: HydrationPriority) -> DemandKind:
-    """Map one durable queue tier to its registered root demand."""
-    if priority is HydrationPriority.FOREGROUND:
-        return DemandKind.LIVE_HYDRATION_BATCH
-    if priority is HydrationPriority.BACKFILL:
-        return DemandKind.BACKFILL_HYDRATION_BATCH
-    raise ValueError(f"unsupported hydration priority: {priority!r}")
+    return _hydration_route(priority)[1]
 
 
 def _due_job_order_key(job: HydrationJob) -> tuple[int, int, str, int, int]:
@@ -470,10 +465,7 @@ class MessageFactHydrationWorker:
         self._queue = HydrationQueueRepository(conn)
 
     def bind_account_id(self, account_id: int) -> None:
-        if type(account_id) is not int or account_id <= 0:
-            raise ValueError("account_id must be a positive integer")
-        if self._profile_owner_account_id not in (None, account_id):
-            raise RuntimeError("fact hydration account does not match verified startup identity")
+        validate_account_binding(account_id, self._profile_owner_account_id, owner="fact hydration")
         self._profile_owner_account_id = account_id
 
     async def run_priority_slice(
@@ -1068,7 +1060,7 @@ class MessageFactHydrationWorker:
         attempt_budget: RpcAttemptBudget | None = None,
     ) -> object:
         """Run one tier-specific request under its selected root demand."""
-        source = _hydration_rpc_source(jobs[0].priority)
+        source, demand_kind = _hydration_route(jobs[0].priority)
 
         async def request() -> object:
             with rpc_scope(source, acquisition_kind=AcquisitionKind.MESSAGE_LOOKUP):
@@ -1089,7 +1081,7 @@ class MessageFactHydrationWorker:
             active_token = current_demand_token()
         except UnclassifiedTelegramDemandError:
             active_token = None
-        if active_token is not None and active_token.kind is _hydration_demand_kind(jobs[0].priority):
+        if active_token is not None and active_token.kind is demand_kind:
             return await dispatch()
         return await create_scoped_rpc_task(
             request(),

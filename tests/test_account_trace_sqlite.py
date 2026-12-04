@@ -14,9 +14,21 @@ from mcp_telegram.account_trace_sqlite import (
     coverage_fragments,
     dialog_metadata,
     evidence_page,
+    trace_row_dict,
 )
 
 _SQL_WRITE_RE = re.compile(r"(?<![\w.])(?:INSERT|UPDATE|DELETE|REPLACE)\b", flags=re.IGNORECASE)
+
+
+def test_trace_row_dict_retains_last_duplicate_column() -> None:
+    conn = sqlite3.connect(":memory:")
+    try:
+        conn.row_factory = sqlite3.Row
+        row = conn.execute("SELECT 1 AS item, 2 AS item").fetchone()
+        assert trace_row_dict(row) == {"item": 2}
+        assert trace_row_dict({"item": 3}) == {"item": 3}
+    finally:
+        conn.close()
 
 
 def _assert_read_only_source(source: str) -> None:

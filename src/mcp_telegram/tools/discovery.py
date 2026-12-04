@@ -39,23 +39,14 @@ from .dialog_resolution import project_dialog_resolution_error
 from .structured import (
     DIALOG_AVAILABILITY_OUTPUT_SCHEMA,
     FOLDER_SNAPSHOT_OUTPUT_SCHEMA,
+    TELEGRAM_CONTENT_OUTPUT_SCHEMA,
+    WARNINGS_OUTPUT_SCHEMA,
     StructuredWarning,
     structured_warning,
     telegram_content,
 )
 
 logger = logging.getLogger(__name__)
-
-TELEGRAM_CONTENT_OUTPUT_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "text": {"type": "string"},
-        "is_telegram_content": {"type": "boolean"},
-        "content_kind": {"type": "string"},
-    },
-    "required": ["text", "is_telegram_content", "content_kind"],
-    "additionalProperties": False,
-}
 
 LIST_DIALOGS_OUTPUT_SCHEMA = {
     "type": "object",
@@ -283,20 +274,7 @@ LIST_DIALOGS_OUTPUT_SCHEMA = {
         "scope": {"type": "string", "enum": ["all", "own_only"]},
         "folder_snapshot": FOLDER_SNAPSHOT_OUTPUT_SCHEMA,
         "folder_membership_unknown_count": {"type": "integer"},
-        "warnings": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "kind": {"type": "string"},
-                    "severity": {"type": "string"},
-                    "message": {"type": "string"},
-                    "action": {"type": "string"},
-                },
-                "required": ["kind", "severity", "message"],
-                "additionalProperties": False,
-            },
-        },
+        "warnings": WARNINGS_OUTPUT_SCHEMA,
     },
     "required": [
         "view",

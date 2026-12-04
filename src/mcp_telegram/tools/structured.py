@@ -22,3 +22,29 @@ from ..structured import (  # noqa: F401
     structured_warning,
     telegram_content,
 )
+
+WARNINGS_OUTPUT_SCHEMA = {
+    "type": "array",
+    "items": {
+        "type": "object",
+        "properties": {
+            "kind": {"type": "string"},
+            "severity": {"type": "string"},
+            "message": {"type": "string"},
+            "action": {"type": "string"},
+        },
+        "required": ["kind", "severity", "message"],
+        "additionalProperties": False,
+    },
+}
+
+READ_STATE_OUTPUT_SCHEMA = {
+    "type": ["object", "null"],
+    "properties": {
+        "dialog_type": {"type": ["string", "null"]},
+        "state": {"type": ["object", "null"]},
+        "header_lines": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["dialog_type", "state", "header_lines"],
+    "additionalProperties": False,
+}

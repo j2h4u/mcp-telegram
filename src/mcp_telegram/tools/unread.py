@@ -35,6 +35,24 @@ from ._base import (
     structured_result,
 )
 from .message_view import MESSAGE_VIEW_SCHEMA
+from .structured import READ_STATE_OUTPUT_SCHEMA, WARNINGS_OUTPUT_SCHEMA
+
+_PENDING_ENTITIES_SCHEMA = {
+    "type": "array",
+    "items": {
+        "type": "object",
+        "properties": {
+            "entity": ENTITY_IDENTITY_SCHEMA,
+            "display_name_source": {"type": "string", "enum": ["name", "username", "numeric"]},
+            "name_unavailable_reason": {
+                "type": ["string", "null"],
+                "enum": ["identity_not_observed", "name_not_available", None],
+            },
+        },
+        "required": ["entity", "display_name_source", "name_unavailable_reason"],
+        "additionalProperties": False,
+    },
+}
 
 GET_INBOX_OUTPUT_SCHEMA = {
     "type": "object",
@@ -47,22 +65,7 @@ GET_INBOX_OUTPUT_SCHEMA = {
             "items": {"type": "string", "enum": [item.value for item in DialogType]},
         },
         "read_position_pending_count": {"type": "integer"},
-        "read_position_pending_entities": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "entity": ENTITY_IDENTITY_SCHEMA,
-                    "display_name_source": {"type": "string", "enum": ["name", "username", "numeric"]},
-                    "name_unavailable_reason": {
-                        "type": ["string", "null"],
-                        "enum": ["identity_not_observed", "name_not_available", None],
-                    },
-                },
-                "required": ["entity", "display_name_source", "name_unavailable_reason"],
-                "additionalProperties": False,
-            },
-        },
+        "read_position_pending_entities": _PENDING_ENTITIES_SCHEMA,
         "coverage": {
             "type": "object",
             "properties": {
@@ -70,40 +73,12 @@ GET_INBOX_OUTPUT_SCHEMA = {
                 "state": {"type": "string"},
                 "scope": {"type": "string"},
                 "read_position_pending_count": {"type": "integer"},
-                "read_position_pending_entities": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "entity": ENTITY_IDENTITY_SCHEMA,
-                            "display_name_source": {"type": "string", "enum": ["name", "username", "numeric"]},
-                            "name_unavailable_reason": {
-                                "type": ["string", "null"],
-                                "enum": ["identity_not_observed", "name_not_available", None],
-                            },
-                        },
-                        "required": ["entity", "display_name_source", "name_unavailable_reason"],
-                        "additionalProperties": False,
-                    },
-                },
+                "read_position_pending_entities": _PENDING_ENTITIES_SCHEMA,
             },
             "required": ["complete", "state", "scope", "read_position_pending_count", "read_position_pending_entities"],
             "additionalProperties": False,
         },
-        "warnings": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "kind": {"type": "string"},
-                    "severity": {"type": "string"},
-                    "message": {"type": "string"},
-                    "action": {"type": "string"},
-                },
-                "required": ["kind", "severity", "message"],
-                "additionalProperties": False,
-            },
-        },
+        "warnings": WARNINGS_OUTPUT_SCHEMA,
         "budget": {
             "type": "object",
             "properties": {
@@ -174,16 +149,7 @@ GET_INBOX_OUTPUT_SCHEMA = {
                     "total_in_chat": {"type": "integer"},
                     "is_channel": {"type": "boolean"},
                     "is_bot": {"type": "boolean"},
-                    "read_state": {
-                        "type": ["object", "null"],
-                        "properties": {
-                            "dialog_type": {"type": ["string", "null"]},
-                            "state": {"type": ["object", "null"]},
-                            "header_lines": {"type": "array", "items": {"type": "string"}},
-                        },
-                        "required": ["dialog_type", "state", "header_lines"],
-                        "additionalProperties": False,
-                    },
+                    "read_state": READ_STATE_OUTPUT_SCHEMA,
                     "budget": {
                         "type": "object",
                         "properties": {
@@ -443,7 +409,6 @@ def _validate_inbox_last_hours(last_hours: int) -> None:
 
 
 def _resolve_inbox_relative(last_hours: int, now: datetime | None) -> str:
-    _validate_inbox_last_hours(last_hours)
     reference = now if now is not None else datetime.now(tz=UTC)
     if reference.tzinfo is None or reference.utcoffset() != UTC.utcoffset(reference):
         raise ValueError("now must be an aware UTC datetime.")

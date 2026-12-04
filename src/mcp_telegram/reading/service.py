@@ -181,6 +181,87 @@ class _SearchNavigationError(TypedDict):
     message: str
 
 
+class _SearchData(TypedDict):
+    messages: list[dict[str, object]]
+    total: int
+    next_navigation: str | None
+    offset: int
+    dialog_name: NotRequired[str | None]
+    dialog_name_source: NotRequired[str | None]
+    read_state_per_dialog: NotRequired[dict[int, ReadState]]
+    reaction_freshness: NotRequired[dict[str, object]]
+    scheduled_coverage: NotRequired[dict[str, object] | None]
+    source: NotRequired[str]
+    scope: NotRequired[str]
+    coverage: NotRequired[str]
+    history_sync_state: NotRequired[str]
+    sync_coverage_pct: NotRequired[int | None]
+    observation_horizon_at: NotRequired[int | None]
+    history_depth_complete: NotRequired[bool]
+    last_delta_checked_at: NotRequired[int | None]
+    access_lost_at: NotRequired[int | None]
+    archived_message_count: NotRequired[int]
+    dialog_access: NotRequired[str]
+    last_synced_at: NotRequired[int | None]
+    last_event_at: NotRequired[int | None]
+
+
+class _SearchSuccess(TypedDict):
+    ok: Literal[True]
+    data: _SearchData
+
+
+class _DraftPageData(TypedDict):
+    messages: list[dict[str, object]]
+    source: str
+    next_navigation: str | None
+    message_state: str
+    scope: str
+    draft_coverage: dict[str, object]
+    draft_fingerprint: str | None
+    truncation: dict[str, object]
+
+
+class _DraftPageSuccess(TypedDict):
+    ok: Literal[True]
+    data: _DraftPageData
+
+
+class _DraftPageError(TypedDict):
+    ok: Literal[False]
+    error: str
+    message: str
+
+
+class _ScheduledPageData(TypedDict):
+    messages: list[dict[str, object]]
+    source: str
+    next_navigation: str | None
+    message_state: str
+    scope: str
+    account_coverage: dict[str, object]
+    scheduled_coverage: dict[str, object]
+    dialog_name: str
+    dialog_name_source: str
+
+
+class _ScheduledPageSuccess(TypedDict):
+    ok: Literal[True]
+    data: _ScheduledPageData
+
+
+class _SentPageData(TypedDict):
+    messages: list[dict[str, object]]
+    source: str
+    next_navigation: str | None
+    reaction_freshness: dict[str, object]
+
+
+class _SentPageSuccess(TypedDict):
+    ok: Literal[True]
+    data: _SentPageData
+
+
 type _InboxResult = _InboxSuccess | _InboxError
 
 
@@ -357,7 +438,7 @@ class _AllLocalState:
     sent_rows: list[dict[str, object]]
     scheduled_rows: list[dict[str, object]]
     draft_rows: list[dict[str, object]]
-    draft_result: dict | None
+    draft_result: _DraftPageSuccess | None
     metadata: tuple[str, ReadState | None, dict[str, object]]
     scheduled_coverage: dict[str, object] | None = None
 
@@ -923,8 +1004,9 @@ class ReadingService:
             since_utc=request.since_utc,
             until_utc=request.until_utc,
         )
-        result = await self._list_messages_from_db(db_request)
-        result = self._bound_history_result(result, db_request, "sent")
+        result = self._bound_history_result(
+            cast(dict[str, object], await self._list_messages_from_db(db_request)), db_request, "sent"
+        )
         with timing_phase("local_projection"):
             access_metadata = _build_access_metadata(self._conn, dialog_id, status)
         result["data"].update(access_metadata)
@@ -969,7 +1051,7 @@ class ReadingService:
         self,
         request: _SearchMessagesRequest,
         stemmed: str,
-    ) -> dict:
+    ) -> _SearchSuccess:
         with timing_phase("local_projection"):
             rows = self._fetch_search_rows(
                 _SELECT_FTS_ALL_CHRONOLOGICAL_SQL if request.message_state == "all" else _SELECT_FTS_ALL_SQL,
@@ -1010,7 +1092,7 @@ class ReadingService:
         self,
         request: _SearchMessagesRequest,
         stemmed: str,
-    ) -> dict:
+    ) -> _SearchSuccess:
         with timing_phase("local_projection"):
             rows = self._fetch_search_rows(
                 _SELECT_FTS_CHRONOLOGICAL_SQL if request.message_state == "all" else _SELECT_FTS_SQL,
@@ -1104,7 +1186,7 @@ class ReadingService:
             )
         return None
 
-    def _search_scheduled_messages(self, request: _SearchMessagesRequest) -> dict:
+    def _search_scheduled_messages(self, request: _SearchMessagesRequest) -> _SearchSuccess | dict[str, object]:
         """Search pending scheduled text in its local mirror.
 
         This is intentionally a separate source from ``messages_fts`` because
@@ -1145,7 +1227,7 @@ class ReadingService:
             if request.dialog_id:
                 dialog_ids.add(request.dialog_id)
             identities = read_dialog_identities(self._conn, dialog_ids)
-            rows = [
+            rows: list[dict[str, object]] = [
                 {
                     **scheduled_row_to_wire(
                         cast(Mapping[str, object], raw_row),
@@ -1191,22 +1273,22 @@ class ReadingService:
 
     @staticmethod
     def _merge_search_results(
-        sent_result: dict,
-        scheduled_result: dict,
+        sent_result: _SearchSuccess,
+        scheduled_result: _SearchSuccess,
         request: _SearchMessagesRequest,
-    ) -> dict:
-        sent_data = sent_result.get("data", {})
-        scheduled_data = scheduled_result.get("data", {})
-        rows = [*sent_data.get("messages", []), *scheduled_data.get("messages", [])]
+    ) -> _SearchSuccess:
+        sent_data = sent_result["data"]
+        scheduled_data = scheduled_result["data"]
+        rows = [*sent_data["messages"], *scheduled_data["messages"]]
         rows = list(
             {(row["dialog_id"], row.get("message_state", "sent"), row["message_id"]): row for row in rows}.values()
         )
         rows.sort(
             key=lambda row: (
-                int(row.get("sent_at") or 0),
-                int(row["message_id"]),
-                int(row["dialog_id"]),
-                row.get("message_state", "sent"),
+                int(cast(int | str, row.get("sent_at") or 0)),
+                int(cast(int | str, row["message_id"])),
+                int(cast(int | str, row["dialog_id"])),
+                cast(str, row.get("message_state", "sent")),
             )
         )
         page = rows[request.offset : request.offset + request.limit]
@@ -1238,10 +1320,10 @@ class ReadingService:
             },
         }
 
-    def _scheduled_search_for_mixed(self, request: _SearchMessagesRequest) -> dict:
+    def _scheduled_search_for_mixed(self, request: _SearchMessagesRequest) -> _SearchSuccess:
         result = self._search_scheduled_messages(request)
         if result.get("ok"):
-            return result
+            return cast(_SearchSuccess, result)
         return {
             "ok": True,
             "data": {
@@ -1650,7 +1732,7 @@ class ReadingService:
                 },
             }
 
-    async def _list_messages_from_db(self, req: _ListMessagesDbRequest) -> dict:
+    async def _list_messages_from_db(self, req: _ListMessagesDbRequest) -> _SentPageSuccess:
         """Read messages from sync.db using the dynamic query builder."""
         with timing_phase("local_projection"):
             sql, params = _build_list_messages_query(req, query_logger=self._logger)
@@ -2132,7 +2214,9 @@ class ReadingService:
             )
         )
 
-    def _list_scheduled_messages_from_db(self, req: _ListMessagesDbRequest) -> dict:
+    def _list_scheduled_messages_from_db(
+        self, req: _ListMessagesDbRequest
+    ) -> _ScheduledPageSuccess | dict[str, object]:
         """Read pending scheduled messages from the separate local mirror.
 
         Scheduled messages deliberately do not use ``messages`` or any of its
@@ -2163,7 +2247,7 @@ class ReadingService:
             identity_ids = {req.dialog_id}
             identity_ids.update(_object_to_int(_row_value(raw_row, "dialog_id")) for raw_row in raw_rows)
             identities = read_dialog_identities(self._conn, identity_ids)
-            rows = [
+            rows: list[dict[str, object]] = [
                 {
                     **scheduled_row_to_wire(
                         cast(Mapping[str, object], raw_row),
@@ -2211,7 +2295,9 @@ class ReadingService:
                 },
             }
 
-    def _list_draft_messages_from_db(self, req: _ListMessagesDbRequest, *, navigation: str | None = None) -> dict:
+    def _list_draft_messages_from_db(
+        self, req: _ListMessagesDbRequest, *, navigation: str | None = None
+    ) -> _DraftPageSuccess | _DraftPageError:
         """Read mutable author-only composition from the dedicated local projection.
 
         This path has no gateway dependency.  Empty local rows and unavailable
@@ -2238,7 +2324,7 @@ class ReadingService:
             page, budget_truncated = self._bounded_draft_page(candidates)
             rows = [self._draft_wire_row(record) for record in page]
         next_navigation = self._draft_next_navigation(req, coverage.projection_fingerprint, visible, page, start)
-        response = {
+        response: _DraftPageSuccess = {
             "ok": True,
             "data": {
                 "messages": rows,
@@ -2256,7 +2342,8 @@ class ReadingService:
                 },
             },
         }
-        return self._attach_dialog_identity(response, req.dialog_id)
+        self._attach_dialog_identity(cast(dict[str, object], response), req.dialog_id)
+        return response
 
     def _attach_dialog_identity(self, response: dict, dialog_id: int) -> dict:
         """Attach the canonical owner bundle to a successful scoped response."""
@@ -2287,7 +2374,7 @@ class ReadingService:
         req: _ListMessagesDbRequest,
         fingerprint: str | None,
         visible: list[DraftReadRecord],
-    ) -> int | dict:
+    ) -> int | _DraftPageError:
         if navigation in (None, "newest", "oldest"):
             return 0
         try:
@@ -2308,7 +2395,7 @@ class ReadingService:
     @staticmethod
     def _draft_cursor_error(
         cursor: NavigationToken, req: _ListMessagesDbRequest, fingerprint: str | None
-    ) -> dict | None:
+    ) -> _DraftPageError | None:
         if cursor.kind != "history" or cursor.message_state not in {"draft", "all"}:
             return {"ok": False, "error": "invalid_navigation", "message": "Navigation token is not a draft cursor."}
         if cursor.dialog_id != req.dialog_id or cursor.topic_id != req.topic_id:
@@ -2332,7 +2419,7 @@ class ReadingService:
         return None
 
     @staticmethod
-    def _draft_projection_changed(detail: str) -> dict:
+    def _draft_projection_changed(detail: str) -> _DraftPageError:
         return {
             "ok": False,
             "error": "draft_projection_changed",
@@ -2421,11 +2508,11 @@ class ReadingService:
     ) -> dict:
         db_request = self._local_state_db_request(dialog_id, request, direction, anchor_msg_id, anchor_sent_at)
         if request.message_state == "draft":
-            return self._list_draft_messages_from_db(db_request, navigation=request.navigation)
+            return cast(dict[str, object], self._list_draft_messages_from_db(db_request, navigation=request.navigation))
         if request.message_state == "scheduled":
             result = self._list_scheduled_messages_from_db(db_request)
             return self._scheduled_local_state_result(
-                dialog_id, self._bound_history_result(result, db_request, "scheduled")
+                dialog_id, self._bound_history_result(cast(dict[str, object], result), db_request, "scheduled")
             )
         all_request = _AllLocalStateRequest(
             dialog_id,
@@ -2500,15 +2587,16 @@ class ReadingService:
         draft_result = self._list_draft_messages_from_db(
             all_request.db_request, navigation=all_request.request.navigation
         )
-        if not draft_result.get("ok"):
-            return draft_result
+        if draft_result["ok"] is False:
+            return cast(dict[str, object], draft_result)
         scheduled_result = self._list_scheduled_messages_from_db(scheduled_request)
-        scheduled_rows = scheduled_result.get("data", {}).get("messages", []) if scheduled_result.get("ok") else []
-        scheduled_coverage = (
-            scheduled_result.get("data", {}).get("account_coverage")
-            if scheduled_result.get("ok")
-            else {"state": "unknown", "reason": scheduled_result.get("error")}
-        )
+        if scheduled_result.get("ok"):
+            scheduled_data = cast(_ScheduledPageSuccess, scheduled_result)["data"]
+            scheduled_rows = scheduled_data["messages"]
+            scheduled_coverage = scheduled_data["account_coverage"]
+        else:
+            scheduled_rows = []
+            scheduled_coverage = {"state": "unknown", "reason": scheduled_result.get("error")}
         draft_rows = draft_result["data"]["messages"]
         state = _AllLocalState(
             all_request,
@@ -2725,8 +2813,11 @@ class ReadingService:
         if request.message_state == "scheduled":
             return self._scheduled_local_state_result(
                 dialog_id,
-                self._list_scheduled_messages_from_db(
-                    self._local_state_db_request(dialog_id, request, direction, None, None)
+                cast(
+                    dict[str, object],
+                    self._list_scheduled_messages_from_db(
+                        self._local_state_db_request(dialog_id, request, direction, None, None)
+                    ),
                 ),
             )
         with timing_phase("local_projection"):
@@ -2946,24 +3037,29 @@ class ReadingService:
             return dict(navigation_result)
         request = navigation_result
         if request.message_state == "scheduled":
-            return self._attach_directory_coverage(self._search_scheduled_messages(request), directory_coverage)
+            return self._attach_directory_coverage(
+                cast(dict[str, object], self._search_scheduled_messages(request)), directory_coverage
+            )
         if request.message_state == "all":
             sent_result = await self._search_messages_scoped_result(
                 dataclasses.replace(request, offset=0, limit=request.offset + request.limit),
                 stemmed,
             )
             return self._attach_directory_coverage(
-                self._merge_search_results(
-                    sent_result,
-                    self._scheduled_search_for_mixed(
-                        dataclasses.replace(request, offset=0, limit=request.offset + request.limit)
+                cast(
+                    dict[str, object],
+                    self._merge_search_results(
+                        sent_result,
+                        self._scheduled_search_for_mixed(
+                            dataclasses.replace(request, offset=0, limit=request.offset + request.limit)
+                        ),
+                        request,
                     ),
-                    request,
                 ),
                 directory_coverage,
             )
         return self._attach_directory_coverage(
-            await self._search_messages_scoped_result(request, stemmed), directory_coverage
+            cast(dict[str, object], await self._search_messages_scoped_result(request, stemmed)), directory_coverage
         )
 
     @staticmethod
@@ -3000,22 +3096,25 @@ class ReadingService:
                 return dict(navigation_result)
             request = navigation_result
         if global_mode and request.message_state == "scheduled":
-            return self._search_scheduled_messages(request)
+            return cast(dict[str, object], self._search_scheduled_messages(request))
         if global_mode and request.message_state == "all":
-            return self._merge_search_results(
-                await self._search_messages_global_result(
-                    dataclasses.replace(request, offset=0, limit=request.offset + request.limit),
-                    stemmed,
+            return cast(
+                dict[str, object],
+                self._merge_search_results(
+                    await self._search_messages_global_result(
+                        dataclasses.replace(request, offset=0, limit=request.offset + request.limit),
+                        stemmed,
+                    ),
+                    self._scheduled_search_for_mixed(
+                        dataclasses.replace(request, offset=0, limit=request.offset + request.limit)
+                    ),
+                    request,
                 ),
-                self._scheduled_search_for_mixed(
-                    dataclasses.replace(request, offset=0, limit=request.offset + request.limit)
-                ),
-                request,
             )
         if not global_mode:
             assert selector is not None
             return await self._search_messages_scoped_for_state(request, stemmed, selector)
-        return await self._search_messages_global_result(request, stemmed)
+        return cast(dict[str, object], await self._search_messages_global_result(request, stemmed))
 
     @staticmethod
     def _bind_search_navigation(
@@ -3428,7 +3527,7 @@ class ReadingService:
         )
 
     async def list_messages_from_db(self, req: object) -> dict:
-        return await self._list_messages_from_db(cast(_ListMessagesDbRequest, req))
+        return cast(dict[str, object], await self._list_messages_from_db(cast(_ListMessagesDbRequest, req)))
 
     async def resolve_unread_position(self, dialog_id: int, unread_after_id: int | None) -> int | dict[str, str | bool]:
         """Expose the legacy daemon response shape for read-position lookup."""

@@ -13,6 +13,14 @@ from typing import Final
 AUTH_SCOPE_VERSION: Final = 1
 
 
+def validate_account_binding(account_id: int, current: int | None, *, owner: str) -> None:
+    """Validate a worker's verified startup account without changing its state."""
+    if type(account_id) is not int or account_id <= 0:
+        raise ValueError("account_id must be a positive integer")
+    if current not in (None, account_id):
+        raise RuntimeError(f"{owner} account does not match verified startup identity")
+
+
 @dataclass(frozen=True, slots=True)
 class TelegramAuthScope:
     """Stable-in-process identity for one authenticated primary session."""

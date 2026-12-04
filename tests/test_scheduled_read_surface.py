@@ -1563,6 +1563,38 @@ async def test_search_all_navigation_roundtrip_preserves_chronological_order(glo
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("verified", [False, True])
+async def test_search_all_retains_sent_results_with_unknown_scheduled_evidence(verified: bool) -> None:
+    conn = _make_db_with_dialogs(with_fts=True)
+    try:
+        server = _make_scheduled_server(conn)
+        _create_scheduled_table(conn)
+        _insert_message(conn, 1, 1, sent_at=100, text="needle sent")
+        conn.execute("INSERT INTO messages_fts VALUES (1, 1, 'needle sent')")
+        _insert_scheduled(conn, 2, None, "needle pending", state="unknown_missing")
+        conn.commit()
+        if not verified:
+            server.self_id = None
+
+        result = await server._search_messages({"query": "needle", "message_state": "all"})
+
+        assert result["ok"] is True
+        rows = result["data"]["messages"]
+        assert [(row.get("message_state", "sent"), row["message_id"]) for row in rows] == (
+            [("unknown_missing", 2), ("sent", 1)] if verified else [("sent", 1)]
+        )
+        if verified:
+            assert rows[0]["sent_at"] is None
+        else:
+            assert result["data"]["scheduled_coverage"] == {
+                "state": "unknown",
+                "reason": "scheduled_account_unverified",
+            }
+    finally:
+        conn.close()
+
+
+@pytest.mark.asyncio
 async def test_list_dialogs_scheduled_summary_and_filter() -> None:
     conn = _make_db_with_dialogs()
     server = _make_scheduled_server(conn)
