@@ -309,12 +309,18 @@ def _clamp(value: int, low: int, high: int) -> int:
     return max(low, min(value, high))
 
 
-def _selector_error_response(exc: DialogSelectorError) -> dict[str, object]:
-    return {"ok": False, "error": exc.code, "message": str(exc)}
-
-
 class _InvalidReadArgumentError(ValueError):
     pass
+
+
+def _read_request_error_response(exc: ValueError) -> dict[str, object]:
+    if isinstance(exc, DialogSelectorError):
+        error = exc.code
+    elif isinstance(exc, _InvalidReadArgumentError):
+        error = "invalid_arguments"
+    else:
+        error = "invalid_time_range"
+    return {"ok": False, "error": error, "message": str(exc)}
 
 
 def _read_int_argument(req: Mapping[str, object], field: str, default: int) -> int:
@@ -3026,11 +3032,8 @@ class ReadingService:
                 if request.read_scope == "all_dialogs"
                 else required_dialog_selector(exact_id=req.get("dialog_id"), dialog=req.get("dialog"))
             )
-        except DialogSelectorError as exc:
-            return _selector_error_response(exc)
         except ValueError as exc:
-            error = "invalid_arguments" if isinstance(exc, _InvalidReadArgumentError) else "invalid_time_range"
-            return {"ok": False, "error": error, "message": str(exc)}
+            return _read_request_error_response(exc)
         return request, selector
 
     async def _list_messages(self, request: _ListMessagesRequest, selector: DialogSelector | None) -> dict:
@@ -3284,11 +3287,8 @@ class ReadingService:
                 since_utc=since_utc,
                 until_utc=until_utc,
             )
-        except DialogSelectorError as exc:
-            return _selector_error_response(exc)
         except ValueError as exc:
-            error = "invalid_arguments" if isinstance(exc, _InvalidReadArgumentError) else "invalid_time_range"
-            return {"ok": False, "error": error, "message": str(exc)}
+            return _read_request_error_response(exc)
         return request, selector
 
     async def _search_messages(self, request: _SearchMessagesRequest, selector: DialogSelector | None) -> dict:
