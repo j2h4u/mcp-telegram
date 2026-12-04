@@ -10522,12 +10522,6 @@
     },
     {
       "detector": "jscpd",
-      "identity": "ebed6d8b9c2d52d0bfd9d575ca64468c92d6f0d530737cc83dc7f715e7f58aef",
-      "count": 1,
-      "reason": "apply_membership_changes accepts folder add, remove and excluded-dialog changes; _validate_read_arguments validates typed integer and string read selectors. Matching signatures describe unrelated operations."
-    },
-    {
-      "detector": "jscpd",
       "identity": "9b92f06bee2bddbb7f01d8e231a3dcc4d9456ce2a9025a13d61f0dc67caa878c",
       "count": 1,
       "reason": "structured MESSAGE_VIEW_SCHEMA access properties describe listing/access/acquisition facts, while list_messages output extends message content with lifecycle and dialog fields. Their schema locations and purposes differ."
@@ -10581,12 +10575,6 @@
       "reason": "manage_contact_note and manage_folder use the existing native_management_request owner; note additionally adds contact verification guidance while folder preserves its own response projection."
     },
     {
-      "detector": "jscpd",
-      "identity": "b0bb21fb725873cef94973f00ed50101f9c1e5dc8722c7acabfa5eff21be0d81",
-      "count": 1,
-      "reason": "Both paths validate a required integer, but they implement different boundaries: navigation-token parsing rejects absent/None fields with token-specific errors, while read requests apply a caller default to absent/None and report request-field errors. Both inherit Python bool-as-int behavior; sharing would need to preserve these defaults and error contracts."
-    },
-    {
       "detector": "pyscn",
       "identity": "14e54432a2339f8e315a4123726faf807fca550a18c4c9c9888d6d6a3827e09e",
       "count": 1,
@@ -10615,6 +10603,12 @@
       "identity": "f98e984cca592a01df76c72589def2f5c91975dcf20b3296c3eb5d2a96b2b37b",
       "count": 1,
       "reason": "_HistoryNavigationContext binds message-history filters; _FolderSummarySurface is a folder listing projection with counts and unread facts. Distinct data contracts and consumers."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "404b24ab95e6efde9fca61ef65678936202319b8407e5726c35859266fa6d102",
+      "count": 1,
+      "reason": "Navigation-token parsing and read-request parsing both validate optional integers and preserve Python bool-as-int behavior, but their contracts differ: navigation fields are token data with token-specific ValueError messages, while read fields are request arguments with request-specific errors and are defaulted by _read_int_argument. Sharing would need to preserve the distinct absence/default handling and exception wording."
     }
   ]
 }
