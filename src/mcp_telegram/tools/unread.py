@@ -483,7 +483,9 @@ def _project_inbox_response(
                 messages_per_dialog=args.messages_per_dialog,
                 preview_chars=args.preview_chars,
                 response_chars=args.response_chars,
-                include_dialog_types=tuple(args.include_dialog_types) if args.include_dialog_types is not None else None,
+                include_dialog_types=tuple(args.include_dialog_types)
+                if args.include_dialog_types is not None
+                else None,
                 timezone=args.timezone,
             ),
             data,
