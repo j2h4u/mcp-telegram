@@ -1927,7 +1927,6 @@ class DaemonAPIServer:
         context_size: int,
     ) -> dict:
         """Delegate context-window reads to the reading service."""
-        # "list_messages rendered"
         return await self._get_reading_service().list_messages_context_window(
             dialog_id=dialog_id,
             anchor_message_id=anchor_message_id,
@@ -1965,11 +1964,6 @@ class DaemonAPIServer:
         """Delegate unread-position resolution to the reading service."""
         return await self._get_reading_service().resolve_unread_position(dialog_id, unread_after_id)
 
-    async def _list_messages_from_db(self, req: dict[str, object]) -> dict:
-        """Delegate sync.db reads to the reading service."""
-        # "list_messages rendered"
-        return await self._get_reading_service().list_messages_from_db(req)
-
     # ------------------------------------------------------------------
     # list_messages — navigation decoding
     # ------------------------------------------------------------------
@@ -1997,7 +1991,10 @@ class DaemonAPIServer:
 
     async def _list_messages(self, req: dict[str, object]) -> dict:
         """Delegate list_messages orchestration to the reading service."""
-        result = await self._get_reading_service().list_messages(cast(dict[str, object], req))
+        decoded = ReadingService.decode_list_messages(req)
+        if isinstance(decoded, dict):
+            return decoded
+        result = await self._get_reading_service().list_messages(*decoded)
         if result.get("ok"):
             data = result.get("data")
             if isinstance(data, dict):
@@ -2012,7 +2009,10 @@ class DaemonAPIServer:
 
     async def _search_messages(self, req: dict[str, object]) -> dict:
         """Delegate full-text search to the reading service."""
-        return await self._get_reading_service().search_messages(cast(dict[str, object], req))
+        decoded = ReadingService.decode_search_messages(req)
+        if isinstance(decoded, dict):
+            return decoded
+        return await self._get_reading_service().search_messages(*decoded)
 
     # ------------------------------------------------------------------
     # list_dialogs

@@ -44,7 +44,8 @@ def local_reading(make_synced_db: Callable[[], sqlite3.Connection]) -> ReadingSe
 
 def _connect_tool(monkeypatch: pytest.MonkeyPatch, service: ReadingService) -> None:
     async def search_messages(**kwargs: object) -> dict:
-        return await service.search_messages(kwargs)
+        decoded = service.decode_search_messages(kwargs)
+        return decoded if isinstance(decoded, dict) else await service.search_messages(*decoded)
 
     @asynccontextmanager
     async def connection() -> AsyncIterator[SimpleNamespace]:
@@ -106,7 +107,9 @@ async def test_actual_fts_query_failure_returns_specific_error_and_preserves_lis
     assert isinstance(error_content, TextContent)
     assert "list_messages" in error_content.text
     assert "list_dialogs" not in error_content.text
-    listed = await local_reading.list_messages({"dialog_id": 1, "message_state": "sent"})
+    decoded = local_reading.decode_list_messages({"dialog_id": 1, "message_state": "sent"})
+    assert not isinstance(decoded, dict)
+    listed = await local_reading.list_messages(*decoded)
     assert listed["ok"]
     assert listed["data"]["messages"][0]["message_id"] == 7
     assert "search_index_state" not in listed["data"]
@@ -114,15 +117,19 @@ async def test_actual_fts_query_failure_returns_specific_error_and_preserves_lis
 
 async def test_non_fts_directory_errors_are_not_misclassified(local_reading: ReadingService) -> None:
     local_reading._conn.execute("DROP TABLE dialogs")
+    decoded = local_reading.decode_search_messages({"query": "needle", "message_state": "sent"})
+    assert not isinstance(decoded, dict)
     with pytest.raises(sqlite3.Error):
-        await local_reading.search_messages({"query": "needle", "message_state": "sent"})
+        await local_reading.search_messages(*decoded)
 
 
 async def test_sent_search_wire_omits_unavailable_scheduled_metadata(
     local_reading: ReadingService, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     scheduled_metadata = {"repeat_period", "expected_version", "scheduled_coverage", "dialog_type"}
-    response = await local_reading.search_messages({"query": "needle", "message_state": "sent"})
+    decoded = local_reading.decode_search_messages({"query": "needle", "message_state": "sent"})
+    assert not isinstance(decoded, dict)
+    response = await local_reading.search_messages(*decoded)
     assert response["ok"]
     row = response["data"]["messages"][0]
     assert scheduled_metadata.isdisjoint(row)

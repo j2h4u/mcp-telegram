@@ -417,6 +417,8 @@ class _ListMessagesRequest:
     since_utc: int | None = None
     until_utc: int | None = None
 
+    all_dialogs_has_selector: bool = False
+
     def context_filter_error(self) -> dict[str, object] | None:
         """Reject filters that cannot describe an anchored context window."""
         if self.context_message_id is None:
@@ -456,7 +458,7 @@ class _ReadPositionPending:
 _UnreadPositionResult = _UnreadPosition | _ReadPositionPending
 
 
-@dataclass
+@dataclass(frozen=True)
 class _ListMessagesDbRequest:
     dialog_id: int
     limit: int
@@ -582,7 +584,7 @@ class _SearchMessagesRequest:
     limit: int
     offset: int
     navigation: str | None
-    message_state: str
+    message_state: str | None
     since_utc: int | None = None
     until_utc: int | None = None
 
@@ -802,21 +804,35 @@ class ReadingService:
             read_scope=read_scope,
             since_utc=since_utc,
             until_utc=until_utc,
+            all_dialogs_has_selector=any(
+                req.get(field) is not None
+                for field in (
+                    "dialog_id",
+                    "dialog",
+                    "topic_id",
+                    "topic",
+                    "exact_topic_id",
+                    "anchor_message_id",
+                    "context_message_id",
+                )
+            ),
         )
 
     @staticmethod
-    def _parse_search_messages_request(req: dict) -> _SearchMessagesRequest:
+    def _parse_search_messages_request(req: Mapping[str, object]) -> _SearchMessagesRequest:
         since_utc = _parse_request_boundary(req, "since_utc")
         until_utc = _parse_request_boundary(req, "until_utc")
         _validate_time_bounds(since_utc, until_utc)
+        query = _read_string_argument(req, "query", "")
+        assert query is not None
         return _SearchMessagesRequest(
-            dialog_id=req.get("dialog_id", 0) or 0,
-            dialog=req.get("dialog"),
-            query=req.get("query", ""),
+            dialog_id=_read_optional_int_argument(req, "dialog_id") or 0,
+            dialog=_read_string_argument(req, "dialog"),
+            query=query,
             limit=_clamp(_read_int_argument(req, "limit", 20), 1, 200),
             offset=max(0, _read_int_argument(req, "offset", 0)),
-            navigation=req.get("navigation"),
-            message_state=req.get("message_state", "sent"),
+            navigation=_read_string_argument(req, "navigation"),
+            message_state=_read_string_argument(req, "message_state", "sent"),
             since_utc=since_utc,
             until_utc=until_utc,
         )
@@ -1251,6 +1267,7 @@ class ReadingService:
         global_mode: bool,
     ) -> str | None:
         if messages and len(messages) == request.limit:
+            assert request.message_state is not None
             next_offset = request.offset + request.limit
             nav_dialog_id = 0 if global_mode else request.dialog_id
             return encode_search_navigation(
@@ -1358,6 +1375,7 @@ class ReadingService:
             )
         )
         page = rows[request.offset : request.offset + request.limit]
+        assert request.message_state is not None
         next_navigation = (
             encode_search_navigation(
                 request.offset + request.limit,
@@ -2936,54 +2954,42 @@ class ReadingService:
             return await self._list_messages_context_result(dialog_id, request)
         return await self._list_messages_history_result(dialog_id, request, direction)
 
-    async def _list_messages(self, req: dict) -> dict:
-        """Return retained messages from sync.db without acquiring Telegram facts."""
+    @staticmethod
+    def decode_list_messages(req: dict[str, object]) -> tuple[_ListMessagesRequest, DialogSelector | None] | dict:
         try:
-            request = self._parse_list_messages_request(req)
-            if request.read_scope == "all_dialogs":
-                selector = None
-            else:
-                selector = required_dialog_selector(
-                    exact_id=req.get("dialog_id"),
-                    dialog=req.get("dialog"),
-                )
+            request = ReadingService._parse_list_messages_request(req)
+            selector = (
+                None
+                if request.read_scope == "all_dialogs"
+                else required_dialog_selector(exact_id=req.get("dialog_id"), dialog=req.get("dialog"))
+            )
         except DialogSelectorError as exc:
             return _selector_error_response(exc)
         except ValueError as exc:
             error = "invalid_arguments" if isinstance(exc, _InvalidReadArgumentError) else "invalid_time_range"
             return {"ok": False, "error": error, "message": str(exc)}
+        return request, selector
+
+    async def _list_messages(self, request: _ListMessagesRequest, selector: DialogSelector | None) -> dict:
+        """Return retained messages from sync.db without acquiring Telegram facts."""
         if request.read_scope not in {"dialog", "all_dialogs"}:
             return {"ok": False, "error": "invalid_read_scope", "message": "read_scope must be dialog or all_dialogs"}
         if request.read_scope == "all_dialogs":
-            return self._list_all_dialogs_scheduled(request, req)
+            return self._list_all_dialogs_scheduled(request)
         state_error = self._scheduled_list_filter_error(request)
         if state_error is not None:
             return state_error
         assert selector is not None
         return await self._list_messages_resolved(request, selector)
 
-    def _list_all_dialogs_scheduled(self, request: _ListMessagesRequest, req: dict) -> dict:
+    def _list_all_dialogs_scheduled(self, request: _ListMessagesRequest) -> dict:
         if request.message_state != "scheduled":
             return {
                 "ok": False,
                 "error": "invalid_read_scope",
                 "message": 'read_scope="all_dialogs" is available only with message_state="scheduled".',
             }
-        if (
-            any(
-                req.get(field) is not None
-                for field in (
-                    "dialog_id",
-                    "dialog",
-                    "topic_id",
-                    "topic",
-                    "exact_topic_id",
-                    "anchor_message_id",
-                    "context_message_id",
-                )
-            )
-            or request.unread
-        ):
+        if request.all_dialogs_has_selector or request.unread:
             return {
                 "ok": False,
                 "error": "invalid_read_scope",
@@ -3192,20 +3198,21 @@ class ReadingService:
             return "Navigation token belongs to a different time range"
         return None
 
-    async def _search_messages(self, req: dict) -> dict:
-        """FTS5 stemmed full-text search against messages_fts."""
+    @staticmethod
+    def decode_search_messages(req: dict[str, object]) -> tuple[_SearchMessagesRequest, DialogSelector | None] | dict:
         try:
             _validate_read_arguments(req, strings=("navigation", "message_state"), non_null_strings=("query",))
-            selector = optional_dialog_selector(
-                exact_id=req.get("dialog_id"),
-                dialog=req.get("dialog"),
-            )
-            request = self._parse_search_messages_request(req)
+            selector = optional_dialog_selector(exact_id=req.get("dialog_id"), dialog=req.get("dialog"))
+            request = ReadingService._parse_search_messages_request(req)
         except DialogSelectorError as exc:
             return _selector_error_response(exc)
         except ValueError as exc:
             error = "invalid_arguments" if isinstance(exc, _InvalidReadArgumentError) else "invalid_time_range"
             return {"ok": False, "error": error, "message": str(exc)}
+        return request, selector
+
+    async def _search_messages(self, request: _SearchMessagesRequest, selector: DialogSelector | None) -> dict:
+        """FTS5 stemmed full-text search against messages_fts."""
         stemmed = stem_query(request.query)
         if not stemmed:
             return {
@@ -3541,11 +3548,11 @@ class ReadingService:
         return enriched, cached_reaction_freshness(len(enriched))
 
     # Public facade methods keep daemon_api free of reading request types and internals.
-    async def list_messages(self, req: dict[str, object]) -> dict:
-        return await self._list_messages(req)
+    async def list_messages(self, request: _ListMessagesRequest, selector: DialogSelector | None) -> dict:
+        return await self._list_messages(request, selector)
 
-    async def search_messages(self, req: dict[str, object]) -> dict:
-        return await self._search_messages(req)
+    async def search_messages(self, request: _SearchMessagesRequest, selector: DialogSelector | None) -> dict:
+        return await self._search_messages(request, selector)
 
     async def list_dialogs(self, req: dict[str, object]) -> dict:
         with timing_phase("local_projection"):
@@ -3558,9 +3565,6 @@ class ReadingService:
         return await self._list_messages_context_window(
             dialog_id=dialog_id, anchor_message_id=anchor_message_id, context_size=context_size
         )
-
-    async def list_messages_from_db(self, req: object) -> dict:
-        return cast(dict[str, object], await self._list_messages_from_db(cast(_ListMessagesDbRequest, req)))
 
     async def resolve_unread_position(self, dialog_id: int, unread_after_id: int | None) -> int | dict[str, str | bool]:
         """Expose the legacy daemon response shape for read-position lookup."""

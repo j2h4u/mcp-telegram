@@ -214,7 +214,9 @@ async def test_empty_own_only_all_read_preserves_natural_name_resolution_id(
         )
     )
 
-    result = await service._list_messages({"dialog": "Canonical own-only peer", "message_state": "all", "limit": 2})
+    decoded = service.decode_list_messages({"dialog": "Canonical own-only peer", "message_state": "all", "limit": 2})
+    assert not isinstance(decoded, dict)
+    result = await service.list_messages(*decoded)
 
     assert result["ok"] is True
     assert result["data"]["dialog_id"] == dialog_id
