@@ -201,10 +201,13 @@ def _record_terminal(
 ) -> bool:
     from ..observation_order import allocate_observation_order
 
-    row = conn.execute(
-        f"SELECT outcome FROM folder_command_receipts WHERE {_BINDING_WHERE} AND attempt_id=?",
-        (*_binding_values(binding), attempt_id),
-    ).fetchone()
+    row = cast(
+        tuple[object, ...] | None,
+        conn.execute(
+            f"SELECT outcome FROM folder_command_receipts WHERE {_BINDING_WHERE} AND attempt_id=?",
+            (*_binding_values(binding), attempt_id),
+        ).fetchone(),
+    )
     if row is None:
         return False
     order = allocate_observation_order(conn) if row[0] == "pending" else None

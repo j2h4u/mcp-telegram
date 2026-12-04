@@ -6,7 +6,7 @@ import asyncio
 import sqlite3
 import threading
 import time
-from collections.abc import Callable, Coroutine, Iterator
+from collections.abc import Callable, Coroutine, Iterator, Mapping
 from pathlib import Path
 from types import ModuleType
 from typing import cast
@@ -55,7 +55,9 @@ def archive(tmp_path: Path) -> Iterator[tuple[sqlite3.Connection, sqlite3.Connec
         writer.close()
 
 
-def _operation(server: DaemonAPIServer, method: str) -> Callable[[dict], Coroutine[None, None, dict]]:
+def _operation(
+    server: DaemonAPIServer, method: str
+) -> Callable[[dict[str, object]], Coroutine[None, None, Mapping[str, object]]]:
     if method == "get_inbox":
         return server._get_reading_service().list_unread_messages
     return server._get_activity_stats_service().get_my_recent_activity
@@ -140,7 +142,7 @@ async def test_projection_uses_one_snapshot_while_daemon_writes(
     release = threading.Event()
     loop = asyncio.get_running_loop()
 
-    def project_snapshot(conn: sqlite3.Connection, request: object) -> dict:
+    def project_snapshot(conn: sqlite3.Connection, request: object) -> Mapping[str, object]:
         conn.execute("SELECT COUNT(*) FROM messages").fetchone()
         loop.call_soon_threadsafe(started.set)
         assert release.wait(timeout=5)

@@ -3364,12 +3364,6 @@
     },
     {
       "detector": "jscpd",
-      "identity": "96993606e594fb00620f16e4118bd73d58a4c10a6ecf007634a194a67a597221",
-      "count": 1,
-      "reason": "settle records an actual attempt outcome and possible recovery cause; record_floor extends a time fence and independently invalidates a trial. Their identical circuit-open update protects two distinct ledger transitions."
-    },
-    {
-      "detector": "jscpd",
       "identity": "96cd4e4997b1400c86d55f332b1a2d08ccfe903db9bbc244cd34ef27b00a15e9",
       "count": 1,
       "reason": "Profile pair observer passes acquisition metrics while pagination constructs a navigation cursor with distinct message and filter fields."
@@ -6937,6 +6931,240 @@
       "identity": "feed24c2f624837ab1ebf42063391b40073748f7afa9fceb61d7a53e4e01806d",
       "count": 1,
       "reason": "_apply_migration_53: Retain old message text only when it backs a durable human-DM edit alert. (targets message_versions, schema_version, sync_alert_events); _apply_migration_78: Separate directory presence and dialog identity fences. (targets schema_version). These are distinct ordered schema steps with different persisted effects; merging would alter historical-to-current migration behavior."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "86fd6ef4b98362f04edc19199a773ec5a1732cef5e68ac64d7ba6487eafe022c",
+      "count": 1,
+      "reason": "_handle_admission_rejection releases undispatched jobs at the admission path and returns a stopped _BatchOutcome; _handle_batch_error handles RpcAdmissionClosedError as a distinct closed-gate state, uses effective_now and re-raises the closure. Same queue helper, different failure contract and caller behavior."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "58695eee9296f9945770e1257c056596101403ca678114a492fa909aa36a4b82",
+      "count": 1,
+      "reason": "HydrationQueueRepository.reschedule updates due_at/outcome/error without changing attempts; requeue_undispatched also decrements attempts because the started request never reached Telegram. The attempt ledger invariant differs."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "ab6e1c1583735237a8eed6ba6f42c867723f63a1e220cc9252f94fff9252477a",
+      "count": 1,
+      "reason": "HydrationQueueRepository.reschedule leaves an active job nonterminal and updates its retry time; mark_terminal sets terminal=1 to suppress it until reconciliation. Distinct lifecycle transitions."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "daea9028c3fcd00173bab79f4205df0a7bec7c094e64b820760f7d858fc1bbdc",
+      "count": 1,
+      "reason": "remove_active_for_dialog deletes active rows for one dialog while retaining terminal suppressions; remove_for_message deletes all job kinds for one message including terminal rows. The filters encode different cleanup ownership."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "e9bbe116f8e5e4a275e3edc622db368af7c8ce882db72de1ee1210c3f4f1a300",
+      "count": 1,
+      "reason": "requeue_undispatched refunds a started but never-dispatched attempt; mark_terminal suppresses a job after a terminal domain error. One restores scheduler state and the other records a durable stop."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "bb1869cad0538c412544fd2662e8488804e73a0f062d4c6a8edb345c06c6c97b",
+      "count": 1,
+      "reason": "HydrationQueueKindSnapshot is an aggregate privacy-safe operational summary (counts and message-time bounds); DmDeletionCheckpoint stores one DM deletion scan cursor, generation and lifecycle. Distinct read models."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "862301fde1580bcaf37edf833ab68cde0ba0702aea1dc03929e2a8385691c01d",
+      "count": 1,
+      "reason": "_handle_admission_rejection handles scheduler admission outcomes and returns a retry/drop summary; the RpcAdmissionClosedError branch releases the same leased jobs then propagates the closed-gate error. Their timestamp and return/raise behavior intentionally differ."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "e28b34a861c04c2c14f9e63e0a251b584b165bd94783eb18746b4c19346db21b",
+      "count": 1,
+      "reason": "_await_settlement shields the in-flight result-application task and waits for its durable completion on cancellation; _start_owned_batch shields queue start and refunds the started lease if cancelled. Separate task ownership and cleanup effects."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "84b9e1aafc155fbf3bff4ad85f6e65bf8d5de531cca2385dd17e2475e2df70d9",
+      "count": 1,
+      "reason": "CanonicalDialogDirectoryDemandAdapter runs one directory traversal under DIALOG_TRAVERSAL/DIALOG_SYNC; ReadReceiptDemandAdapter runs an existing read-position batch under READ_RECEIPT_BATCH/READ_RECEIPT_SNAPSHOT. Similar budget guards, distinct demand and acquisition owners."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "d1163a49aa5338c5662049866a278d939e359e8c82e604a1ec303e631587f38a",
+      "count": 1,
+      "reason": "HydrationQueueKindSnapshot reports queue counts and age bounds; DemandContract declares a Telegram root demand’s source, service class, freshness and admission limits. Operational state and static policy have distinct schemas."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "b1bd5a3489b7da580ab1189ea2ce48c5c7acf49ec1d8ca8c43ad925bbdc9e2ef",
+      "count": 1,
+      "reason": "_BatchOutcome reports one hydration batch result and deferred error; DmDeletionCheckpoint is a durable cursor for DM deletion scans. They have different owners and fields despite shared nullable/status types."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "cf3bb4b081f3c35efa438bada8637ed85914b7c014d2591fafd94c09c530eff9",
+      "count": 1,
+      "reason": "LinkedChatFactDemandAdapter selects one pending linked-chat resolution and runs LINKED_CHAT_RESOLUTION; CanonicalDialogDirectoryDemandAdapter verifies selected directory generation and runs DIALOG_TRAVERSAL. Different persisted work and RPC scopes."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "f2f54ae56db0bb5915d6fe045558b57ef16bddb18b42672e3aa72fe664d3c95a",
+      "count": 1,
+      "reason": "_StagedEntityProjection represents partial generation-local dialog identity/eligibility observations; EntitySnapshot represents complete entity identity supplied by the runtime writer, including normalization and update time. Different completeness and persistence contracts."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "9ddf5e2792f2aeb31c0190727e39cec089f841aa970eca0319507d89dbacb0df",
+      "count": 1,
+      "reason": "_HotWindowState tracks an activity sweep cursor and empty-window streak; HydrationQueueKindSnapshot summarizes queue backlog and message ages. Different worker state."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "aa1d701fc20645ba29c8b65b4d018d164da7b79b613829189aff3c3798052306",
+      "count": 1,
+      "reason": "HydrationQueueKindSnapshot aggregates hydration backlog; _SnapshotAttempt records one scheduled reconciliation dialog generation, owner, and discovery/repair deadlines. Different operational units."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "e93c59682f9e5217c81d4c193760b5c3e975d9b8cae923b4c574b904d012b1e8",
+      "count": 1,
+      "reason": "HydrationQueueKindSnapshot counts fact jobs by priority and terminal state; _FolderSummarySurface summarizes folder membership and unread dialog counts. Different output domains."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "74cefe1458833c03348a233a8d630dffce8f5fbd3143764e1dd0b95f1a5aaaaa",
+      "count": 1,
+      "reason": "The activity_hot_sweep and dialog_directory ranges are import lists. They independently import the shared HydrationPriority/demand and scheduled-state APIs required by their separate workers; import-line overlap does not duplicate runtime logic."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "03f78ca169ee2636cb970ed01952837ae011c124cdd03dc1f65d680a77c014bc",
+      "count": 1,
+      "reason": "Both ranges overlap the same argument tuple in the single staging upsert. It is one tuple mapping each staged dialog fact once to the INSERT placeholders; not a second writer."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "bc9c5065d8d125364ddc8db4c6444e1370eaa85322bfce20b6285793c79cc9d4",
+      "count": 1,
+      "reason": "sync_active_generation_pins_from_publication replaces active-generation pins from a completed published snapshot when its order is newer; apply_active_generation_pin_delta overlays one realtime peer change while preserving already acquired in-flight pins. Snapshot replacement and event delta are different consistency operations."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "059f2ed6c71e81d22e59967dab3f41d838f98dc471d7a4b19e6d046c1e47f48b",
+      "count": 1,
+      "reason": "apply_active_generation_pin_delta updates the in-flight pin relation for one event; record_realtime_pin_fence appends the event to daemon_state so it survives the await between event and source RPC connections. Direct delta and durable handoff fence have different ownership windows."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "adda5200f2a947a341b3f8740f030377332bf61f63fe97f32dd8e335175b213e",
+      "count": 1,
+      "reason": "dialog_directory staging arguments are dialog fact values (source, peer kind, archive/pin/read counts); drafts.snapshot._RICH_VALUE_TYPES enumerates Telegram rich-content constructor classes. Persistent row fields and parser types are distinct contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "762c77821cdb0f3017030647869885500b7d54acecaeb21509c7a072649921e1",
+      "count": 1,
+      "reason": "dialog_directory staging values populate generation-scoped dialog rows; drafts.snapshot._RICH_VALUE_TYPES lists rich-content constructors. The snippets share generic identifiers only, not a common schema."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "808b895a9ee526976d23a10eb6478f056184ab44d4db9385a72657b1bb21b28b",
+      "count": 1,
+      "reason": "dialog_directory stages dialog identity and unread facts; drafts.snapshot._RICH_VALUE_TYPES classifies Telegram rich document blocks. Different consumers and data types."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "5474d2e7467c137a79cae8de1b2b9bffc5a25eca13085eade8aa7c8928545708",
+      "count": 1,
+      "reason": "dialog_directory staging values are scalar peer facts; drafts.snapshot._RICH_VALUE_TYPES is a registry of RichText/PageBlock constructors. Similar names do not represent the same stored or parsed data."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "6117f5f5c896fb1b8f85c5c08c6921b229996fe56d1924db39df2db340777588",
+      "count": 1,
+      "reason": "dialog_directory writes generation-local peer fields; drafts.snapshot._RICH_VALUE_TYPES enumerates rich text entities and document blocks. These have separate table and parser roles."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "87f799e2da5e91871ea57368bb25d6f2d07609f90427b86db08029ffeb6466c3",
+      "count": 1,
+      "reason": "dialog_directory writes dialog row arguments; drafts.snapshot._RICH_VALUE_TYPES is an immutable parser type set for Telegram rich content. Distinct domains."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "3e8cc42e042e3c6b64be0b3bceeb3b32b5db8f72ae7b233d620df3d9349137d3",
+      "count": 1,
+      "reason": "dialog_directory stages peer snapshot facts; drafts.snapshot._RICH_VALUE_TYPES enumerates rich-text constructors including TextUrl/TextMention. They do not share a data contract."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "7426d5537fa3574a118131a5660d520eb0ff331317ad0344d16a10d742afec46",
+      "count": 1,
+      "reason": "dialog_directory stages peer snapshot scalar columns; drafts.snapshot._RICH_VALUE_TYPES lists Telegram rich-text classes. The clone is incidental identifiers across storage and content parsing."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "d3ba8d9f95ae39162486d67ba4633e4ab5cd5ea5c44f9241925788671d19b1f4",
+      "count": 1,
+      "reason": "read_realtime_pin_fence validates a JSON list of event dictionaries from the daemon_state pin-fence key; message_composition decodes formatting entity payloads with its Telegram content contract. Same JSON container check, different schemas, error context and consumers."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "d75d42abc6b5fd201064a3e256c1ff9a3dbe26ed328f054f549d23c5f7e82bb0",
+      "count": 1,
+      "reason": "_handle_batch_error dispatches the broad request-error family; _handle_flood_wait logs and returns a stopped outcome for throttling. Their similar arguments carry one batch context, but exception classes and recovery behavior differ."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "105807e3d6601bd0069879f0dc8ae5b6a9b853156bd64258f4f7fb7872bf4825",
+      "count": 1,
+      "reason": "_apply_batch_result commits a returned Telegram batch and its facts; _handle_coordinator_throttle repairs queue state after an admission throttle. Result persistence and pre-dispatch recovery are different operations."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "d22c5c4ebc5e1bb336e2e69840080a0a00f17a97419656e5d92680ad652599fa",
+      "count": 1,
+      "reason": "_handle_throttle classifies dispatch state and selects standalone/coordinator policy; _handle_coordinator_throttle performs only the coordinator-owned branch, refunding only undispatched requests. Parent decision and branch effect are separate layers."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "4855191359d76f9dcd6048b007468a4b3c81d9a5b310a9b4371b9ef6ae70d499",
+      "count": 1,
+      "reason": "_handle_coordinator_throttle handles throttle-specific dispatched/refund rules; _handle_request_error handles general request failures and terminal domain outcomes. Shared batch context does not make their state transitions interchangeable."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "af6d34029c5cb54c9421407c65bde2b3dcacddee6f91c9403a3280caf77617de",
+      "count": 1,
+      "reason": "FactHydrationDemandAdapter runs queue batches selected by hydration priority and performs seeding; _ScheduledDemandAdapter checks account-bound scheduled reconciliation state and runs scheduled repair/discovery. Similar budget guards, distinct queues and demand contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "189c07c1700577419f272858ad740676b8bb8d049a521353a8cf9b7feb85519a",
+      "count": 1,
+      "reason": "Both ranges overlap the same _job_from_row constructor mapping. It converts the persisted hydration row once; the second slice adds the priority field after the shared columns. One row decoder occurrence."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "c18fd70042c04a1d129179cfbc619df885ea8465fa7fb9876023fc71d7aefce7",
+      "count": 1,
+      "reason": "HydrationQueueRepository.reschedule preserves attempts and leaves terminal=0; mark_terminal sets terminal=1 and omits active-only filtering so even a just-failed job is suppressed. Different state transitions."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "e9490c58da7f920c37e930df47e9d9ac6d6921f46cd92511c5bd3e83b47446f3",
+      "count": 1,
+      "reason": "remove deletes a job regardless of terminal status; remove_active deletes only when terminal=0 so suppressions survive. The adjacent methods have distinct lifecycle semantics."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "accc1c45582772e7e74ad4ebe5029ca8a93feeca8e5b60a054652ff3c8a6ac0f",
+      "count": 1,
+      "reason": "reschedule changes retry timing without attempt decrement; requeue_undispatched refunds the counted attempt and requires attempts>0. These SQL updates preserve different retry accounting invariants."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "473252bae394a571b4baba3c494ade8a628e9f906dcd974e9c2163b85554d5c9",
+      "count": 1,
+      "reason": "reschedule keeps a job active with a future due time; mark_terminal prevents further scheduling pending fact reconciliation. Distinct persisted lifecycle states."
     }
   ]
 }
