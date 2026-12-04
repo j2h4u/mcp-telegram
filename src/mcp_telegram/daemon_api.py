@@ -2037,6 +2037,7 @@ class DaemonAPIServer:
         """Delegate list_dialogs reads to the reading service."""
         await self._reproject_due_folder_memberships()
         scope = self._auth_scope
+        account_id: int | None
         if self._directory_audit_requested(req):
             if scope is None or self.self_id != scope.account_id:
                 return self._directory_account_unverified("The current account is not verified.")
