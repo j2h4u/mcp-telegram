@@ -13,6 +13,8 @@ from typing import Final, cast
 
 from xdg_base_dirs import xdg_config_home  # type: ignore[import-error]
 
+from .telegram_rpc_rate_limit import validate_rpc_rate_limit
+
 _VALID_HTTP_PORTS = range(1, 65_536)
 _MAX_FACT_HYDRATION_BATCH_SIZE = 100
 _MAX_TELEGRAM_RPC_SCHEDULER_WEIGHT = 100
@@ -278,19 +280,7 @@ class TelegramRpcConfig:
     def __post_init__(self) -> None:
         if type(self.transport_contract_version) is not int or self.transport_contract_version != 1:
             raise ValueError("transport_contract_version must be integer 1")
-        if (
-            isinstance(self.max_calls_per_period, bool)
-            or not isinstance(self.max_calls_per_period, int)
-            or self.max_calls_per_period < 1
-        ):
-            raise ValueError("max_calls_per_period must be a positive integer")
-        if (
-            isinstance(self.period_seconds, bool)
-            or not isinstance(self.period_seconds, (int, float))
-            or not math.isfinite(self.period_seconds)
-            or self.period_seconds <= 0
-        ):
-            raise ValueError("period_seconds must be a positive finite number")
+        validate_rpc_rate_limit(self.max_calls_per_period, self.period_seconds)
 
 
 @dataclass(frozen=True, slots=True)

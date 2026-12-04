@@ -200,3 +200,8 @@ _UnreadGroup.reaction_freshness
 _InboxData.remaining_dialog_count
 _InboxData.next_page
 _InboxData.total_message_count
+
+# Search result fields are consumed through serialized mappings.
+_SearchData.dialog_name_source
+_SearchData.reaction_freshness
+_DraftPageData.draft_coverage

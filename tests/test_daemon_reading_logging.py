@@ -323,12 +323,14 @@ async def test_search_scoped_result_applies_time_bounds_and_keeps_cursor_context
 
     assert result["ok"] is True
     assert [message["message_id"] for message in result["data"]["messages"]] == [10]
-    token = decode_navigation_token(result["data"]["next_navigation"])
+    next_navigation = result["data"]["next_navigation"]
+    assert next_navigation is not None
+    token = decode_navigation_token(next_navigation)
     assert token.dialog_id == 123
     assert token.value == 1
     assert token.since_utc == 100
     assert token.until_utc == 200
-    assert result["data"]["dialog_access"] == "unknown"
+    assert result["data"].get("dialog_access") == "unknown"
 
 
 @pytest.mark.asyncio

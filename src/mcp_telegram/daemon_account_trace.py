@@ -32,6 +32,7 @@ from .account_trace_sqlite import (
     existing_message_bundle,
     fragment_next_retry_at,
     retry_fragment_dialog_ids,
+    trace_row_dict,
     visible_synced_dialog_ids,
 )
 from .activity_peer_resolve import resolve_linked_chat_id
@@ -286,10 +287,6 @@ def _attr(obj: object, name: str, default: object | None = None) -> object | Non
         return cast(object | None, object.__getattribute__(obj, name))
     except AttributeError:
         return default
-
-
-def _row_mapping(row: object) -> Mapping[str, object]:
-    return cast(Mapping[str, object], row)
 
 
 def _row_int_or_none(row: Mapping[str, object], key: str) -> int | None:
@@ -1096,7 +1093,7 @@ def _project_trace_content_rows(
                 text_links=tuple(links_by_message.get((dialog_id, message_id), [])),
             )
         )
-        projected_row = _row_dict(row)
+        projected_row = trace_row_dict(row)
         projected_row["text"] = content.text
         projected_row["media_description"] = content.media_description
         projected_row["media_kind"] = content.media_kind
@@ -2093,12 +2090,6 @@ def _row_int(row: Mapping[str, object] | sqlite3.Row, key: str) -> int:
     if isinstance(value, str):
         return int(value)
     return int(cast(int | str, value))
-
-
-def _row_dict(row: object) -> dict[str, object]:
-    if isinstance(row, sqlite3.Row):
-        return dict(zip(row.keys(), row, strict=True))
-    return dict(_row_mapping(row))
 
 
 def _trace_coverage_fragments(request: _TraceCoverageBuildRequest | _TraceGapBuildRequest) -> list[dict[str, object]]:

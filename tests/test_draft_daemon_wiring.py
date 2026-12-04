@@ -28,6 +28,9 @@ from tests.test_daemon_api import make_server
         (None, None, False, "dialog_unavailable"),
         ("forum", 1, False, "topic_unavailable"),
         ("forum", 1, True, None),
+        ("forum", 1, "deleted", "topic_unavailable"),
+        ("forum", 1, "inaccessible", "topic_unavailable"),
+        ("forum", 1, "absent", None),
         ("user", None, False, None),
         ("bot", None, False, "topic_capability_unknown"),
         ("bot", None, True, "topic_required"),
@@ -35,7 +38,7 @@ from tests.test_daemon_api import make_server
     ],
 )
 async def test_draft_commands_bind_and_respect_exact_retained_target(
-    tmp_path: Path, kind: str | None, topic: int | None, topic_retained: bool, error: str | None
+    tmp_path: Path, kind: str | None, topic: int | None, topic_retained: bool | str, error: str | None
 ) -> None:
     path = tmp_path / "sync.db"
     ensure_sync_schema(path)
@@ -74,8 +77,13 @@ async def test_draft_commands_bind_and_respect_exact_retained_target(
                     db.execute("INSERT INTO topic_catalog_state(dialog_id,applicable) VALUES (-1000000000007,1)")
                 if topic_retained:
                     db.execute(
-                        "INSERT INTO topic_metadata(dialog_id,topic_id,title,is_general,is_deleted,updated_at) "
-                        "VALUES (-1000000000007,1,'General',1,0,1)"
+                        "INSERT INTO topic_metadata(dialog_id,topic_id,title,is_general,is_deleted,updated_at,"
+                        "inaccessible_error,catalog_present) VALUES (-1000000000007,1,'General',1,?,1,?,?)",
+                        (
+                            topic_retained == "deleted",
+                            "denied" if topic_retained == "inaccessible" else None,
+                            topic_retained != "absent",
+                        ),
                     )
 
         await writer.run(seed)

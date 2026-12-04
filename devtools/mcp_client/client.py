@@ -419,33 +419,29 @@ def _assert_step_expectations(
         checker(index=index, result=result, expect=expect)
 
 
+def _assert_names_include(*, index: int, result: list, expected: Any, kind: str) -> None:
+    if expected is None:
+        return
+    if not isinstance(expected, list) or not all(isinstance(item, str) for item in expected):
+        raise ValueError(f"script step {index} field 'expect.{kind}_names_include' must be a list of strings")
+    names = {item.get("name") for item in result if isinstance(item, dict)}
+    missing_names = [name for name in expected if name not in names]
+    if missing_names:
+        raise McpClientError(f"script step {index} is missing {kind}s: {missing_names}")
+
+
 def _assert_list_prompts_expectations(*, index: int, result: Any, expect: dict[str, Any]) -> None:
     if not isinstance(result, list):
         raise McpClientError(f"script step {index} list_prompts result is not a list")
 
-    prompt_names_include = expect.get("prompt_names_include")
-    if prompt_names_include is None:
-        return
-    if not isinstance(prompt_names_include, list) or not all(isinstance(item, str) for item in prompt_names_include):
-        raise ValueError(f"script step {index} field 'expect.prompt_names_include' must be a list of strings")
-    prompt_names = {prompt.get("name") for prompt in result if isinstance(prompt, dict)}
-    missing_names = [name for name in prompt_names_include if name not in prompt_names]
-    if missing_names:
-        raise McpClientError(f"script step {index} is missing prompts: {missing_names}")
+    _assert_names_include(index=index, result=result, expected=expect.get("prompt_names_include"), kind="prompt")
 
 
 def _assert_list_tools_expectations(*, index: int, result: Any, expect: dict[str, Any]) -> None:
     if not isinstance(result, list):
         raise McpClientError(f"script step {index} list_tools result is not a list")
 
-    tool_names_include = expect.get("tool_names_include")
-    if tool_names_include is not None:
-        if not isinstance(tool_names_include, list) or not all(isinstance(item, str) for item in tool_names_include):
-            raise ValueError(f"script step {index} field 'expect.tool_names_include' must be a list of strings")
-        tool_names = {tool.get("name") for tool in result if isinstance(tool, dict)}
-        missing_names = [name for name in tool_names_include if name not in tool_names]
-        if missing_names:
-            raise McpClientError(f"script step {index} is missing tools: {missing_names}")
+    _assert_names_include(index=index, result=result, expected=expect.get("tool_names_include"), kind="tool")
 
     tool_expectations = expect.get("tool_expectations")
     if tool_expectations is None:

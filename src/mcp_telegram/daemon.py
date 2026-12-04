@@ -2558,19 +2558,10 @@ async def _bind_draft_commands(ctx: _SyncMainContext) -> None:
             raise DraftCommandError(
                 "topic_mismatch", "No topic capability is retained for this dialog; check list_topics."
             )
-        if scope.top_message_id is not None:
-            row = cast(
-                tuple[int] | None,
-                ctx.conn.execute(
-                    "SELECT 1 FROM topic_metadata WHERE dialog_id=? AND topic_id=? AND is_deleted=0 "
-                    "AND inaccessible_error IS NULL",
-                    (scope.dialog_id, scope.top_message_id),
-                ).fetchone(),
+        if scope.top_message_id is not None and not _topic_available(ctx.conn, scope.dialog_id, scope.top_message_id):
+            raise DraftCommandError(
+                "topic_unavailable", "Exact topic is not retained or is inaccessible; check list_topics."
             )
-            if row is None:
-                raise DraftCommandError(
-                    "topic_unavailable", "Exact topic is not retained or is inaccessible; check list_topics."
-                )
         return ctx.client.retained_draft_peer(scope.dialog_id)
 
     def settle_interrupted(conn: sqlite3.Connection) -> None:
@@ -2592,6 +2583,17 @@ async def _bind_draft_commands(ctx: _SyncMainContext) -> None:
     )
 
 
+def _topic_available(conn: sqlite3.Connection, dialog_id: int, topic_id: int) -> bool:
+    return (
+        conn.execute(
+            "SELECT 1 FROM topic_metadata WHERE dialog_id=? AND topic_id=? AND is_deleted=0 "
+            "AND inaccessible_error IS NULL",
+            (dialog_id, topic_id),
+        ).fetchone()
+        is not None
+    )
+
+
 def _validate_scheduled_topic(
     conn: sqlite3.Connection,
     dialog_id: int,
@@ -2606,17 +2608,8 @@ def _validate_scheduled_topic(
         raise ScheduledCommandError("topic_required", "Choose an explicit topic, including topic_id=1 for General.")
     if not has_topics and topic_id is not None:
         raise ScheduledCommandError("topic_mismatch", "No topic capability is retained; check list_topics.")
-    if topic_id is not None:
-        row = cast(
-            tuple[int] | None,
-            conn.execute(
-                "SELECT 1 FROM topic_metadata WHERE dialog_id=? AND topic_id=? AND is_deleted=0 "
-                "AND inaccessible_error IS NULL",
-                (dialog_id, topic_id),
-            ).fetchone(),
-        )
-        if row is None:
-            raise ScheduledCommandError("topic_unavailable", "Exact topic is not retained or is inaccessible.")
+    if topic_id is not None and not _topic_available(conn, dialog_id, topic_id):
+        raise ScheduledCommandError("topic_unavailable", "Exact topic is not retained or is inaccessible.")
 
 
 async def _bind_scheduled_commands(ctx: _SyncMainContext) -> None:

@@ -5,6 +5,7 @@ import sqlite3
 from collections.abc import Callable
 from typing import cast
 
+from ..contact_receipt_persistence import record_terminal, recover_pending
 from ..contact_write_availability import has_unresolved_peer_operation
 from .schema import CONTACT_NOTE_RECEIPT_DDL as CONTACT_NOTE_RECEIPT_DDL
 
@@ -57,7 +58,7 @@ def record_wire_outcome(conn: object, binding: object, attempt_id: str, outcome:
     if not isinstance(conn, sqlite3.Connection) or outcome not in {"acknowledged", "unknown", "rejected"}:
         raise ValueError("invalid contact-note wire outcome")
     with write_transaction(conn):
-        if not _record_terminal(conn, binding, attempt_id, outcome):
+        if not record_terminal(conn, "contact_note", _binding_values(binding), attempt_id, outcome):
             raise ValueError("contact-note receipt outcome mismatch")
 
 
@@ -68,29 +69,7 @@ def recover_binding(conn: object, binding: object, attempt_id: str) -> bool:
     if not isinstance(conn, sqlite3.Connection):
         raise ValueError("invalid contact-note receipt connection")
     with write_transaction(conn):
-        return _record_terminal(conn, binding, attempt_id, "unknown")
-
-
-def _record_terminal(conn: sqlite3.Connection, binding: object, attempt_id: str, outcome: str) -> bool:
-    from ..observation_order import allocate_observation_order
-
-    row = conn.execute(
-        f"SELECT outcome FROM contact_note_operation_receipts WHERE {_BINDING_WHERE} AND attempt_id=?",
-        (*_binding_values(binding), attempt_id),
-    ).fetchone()
-    if row is None or row[0] not in {"pending", "acknowledged", "unknown", "rejected"}:
-        return False
-    if row[0] == "pending":
-        order = allocate_observation_order(conn)
-        return (
-            conn.execute(
-                f"UPDATE contact_note_operation_receipts SET outcome=?,terminal_revision=terminal_revision+1, "
-                f"terminal_observation_order=? WHERE {_BINDING_WHERE} AND attempt_id=? AND outcome='pending'",
-                (outcome, order, *_binding_values(binding), attempt_id),
-            ).rowcount
-            == 1
-        )
-    return True
+        return record_terminal(conn, "contact_note", _binding_values(binding), attempt_id, "unknown")
 
 
 def pending_expected_version(conn: object, binding: object) -> str | None:
@@ -220,25 +199,9 @@ def recover_interrupted_operations(conn: object, scope: object) -> int:
 
     if not isinstance(conn, sqlite3.Connection) or not isinstance(scope, TelegramAuthScope):
         raise ValueError("invalid contact-note receipt recovery scope")
-    from ..observation_order import allocate_observation_order
-
     with write_transaction(conn):
         identity = (scope.account_id, scope.dc_id, str(scope.auth_key_id))
-        if (
-            conn.execute(
-                "SELECT 1 FROM contact_note_operation_receipts WHERE outcome='pending' "
-                "AND account_id=? AND dc_id=? AND key_id=? LIMIT 1",
-                identity,
-            ).fetchone()
-            is None
-        ):
-            return 0
-        order = allocate_observation_order(conn)
-        return conn.execute(
-            "UPDATE contact_note_operation_receipts SET outcome='unknown',terminal_revision=terminal_revision+1, "
-            "terminal_observation_order=? WHERE outcome='pending' AND account_id=? AND dc_id=? AND key_id=?",
-            (order, *identity),
-        ).rowcount
+        return recover_pending(conn, "contact_note", identity)
 
 
 def refine_unknown_for_observation(

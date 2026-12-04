@@ -7,9 +7,9 @@ from collections.abc import Callable
 from typing import cast
 
 from ..auth_scope import TelegramAuthScope
+from ..contact_receipt_persistence import record_terminal, recover_pending
 from ..contact_write_availability import has_unresolved_peer_operation
 from ..native_write_fence import NativeWriteReceiptBinding
-from ..observation_order import allocate_observation_order
 from ..sync_transactions import write_transaction
 from .contracts import ContactCommandState
 
@@ -44,38 +44,19 @@ def bind_attempt(conn: sqlite3.Connection, binding: NativeWriteReceiptBinding, a
             raise ValueError("contact receipt binding mismatch")
 
 
-def _terminal(conn: sqlite3.Connection, binding: NativeWriteReceiptBinding, attempt_id: str, outcome: str) -> bool:
-    row = conn.execute(
-        f"SELECT outcome FROM contact_operation_receipts WHERE {_WHERE} AND attempt_id=?",
-        (*_values(binding), attempt_id),
-    ).fetchone()
-    if row is None or row[0] not in {"pending", "acknowledged", "unknown", "rejected"}:
-        return False
-    if row[0] != "pending":
-        return True
-    return (
-        conn.execute(
-            f"UPDATE contact_operation_receipts SET outcome=?,terminal_revision=terminal_revision+1, "
-            f"terminal_observation_order=? WHERE {_WHERE} AND attempt_id=? AND outcome='pending'",
-            (outcome, allocate_observation_order(conn), *_values(binding), attempt_id),
-        ).rowcount
-        == 1
-    )
-
-
 def record_wire_outcome(
     conn: sqlite3.Connection, binding: NativeWriteReceiptBinding, attempt_id: str, outcome: str
 ) -> None:
     if outcome not in {"acknowledged", "unknown", "rejected"}:
         raise ValueError("invalid contact outcome")
     with write_transaction(conn):
-        if not _terminal(conn, binding, attempt_id, outcome):
+        if not record_terminal(conn, "contact", _values(binding), attempt_id, outcome):
             raise ValueError("contact receipt outcome mismatch")
 
 
 def recover_binding(conn: sqlite3.Connection, binding: NativeWriteReceiptBinding, attempt_id: str) -> bool:
     with write_transaction(conn):
-        return _terminal(conn, binding, attempt_id, "unknown")
+        return record_terminal(conn, "contact", _values(binding), attempt_id, "unknown")
 
 
 def validate_binding(conn: sqlite3.Connection, binding: NativeWriteReceiptBinding, attempt_id: str) -> bool:
@@ -166,20 +147,7 @@ def _check_no_op(
 def recover_interrupted_operations(conn: sqlite3.Connection, scope: TelegramAuthScope) -> int:
     identity = (scope.account_id, scope.dc_id, str(scope.auth_key_id))
     with write_transaction(conn):
-        if (
-            conn.execute(
-                "SELECT 1 FROM contact_operation_receipts WHERE outcome='pending' "
-                "AND account_id=? AND dc_id=? AND key_id=? LIMIT 1",
-                identity,
-            ).fetchone()
-            is None
-        ):
-            return 0
-        return conn.execute(
-            "UPDATE contact_operation_receipts SET outcome='unknown',terminal_revision=terminal_revision+1, "
-            "terminal_observation_order=? WHERE outcome='pending' AND account_id=? AND dc_id=? AND key_id=?",
-            (allocate_observation_order(conn), *identity),
-        ).rowcount
+        return recover_pending(conn, "contact", identity)
 
 
 def refine_unknown_for_observation(

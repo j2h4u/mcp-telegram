@@ -731,3 +731,32 @@ async def test_queued_recovery_consumption_cannot_cross_a_new_known_floor(clock:
     assert recovery(store)["state"] != "consumed"
     assert ledger.protection_reason is not None
     assert ledger.floor_deadline >= clock.monotonic_seconds + 600
+
+
+@pytest.mark.parametrize("circuit_open", [False, True])
+async def test_completion_persists_flood_circuit_only_when_open(clock: Clock, circuit_open: bool) -> None:
+    store = Store(owners=(42, 42))
+    ledger = store.ledger()
+    await ledger.verify_account(42)
+    await ledger.prepare("flood-test", "users.GetFullUserRequest")
+    ledger.mark_claimed("flood-test")
+    before = generation(ledger)
+    await ledger.complete("flood-test", known_outcome=True, circuit_open=circuit_open)
+    saved = record(store)
+    assert saved["protection"] == ("flood_wait_circuit_open" if circuit_open else None)
+    if circuit_open:
+        assert saved["generation"] != before
+    assert store.ledger().status()["generation"] == saved["generation"]
+
+
+async def test_repeated_open_circuit_floor_refreshes_persisted_generation(clock: Clock) -> None:
+    store = Store(owners=(42, 42))
+    ledger = store.ledger()
+    await ledger.verify_account(42)
+    await ledger.record_floor(clock.time() + 20, circuit_open=True)
+    first = record(store)["generation"]
+    await ledger.record_floor(clock.time() + 20, circuit_open=True)
+    saved = record(store)
+    assert saved["protection"] == "flood_wait_circuit_open"
+    assert saved["generation"] != first
+    assert store.ledger().status()["generation"] == saved["generation"]

@@ -17,10 +17,16 @@ from telethon.tl import types
 from telethon.tl.functions.messages import SendMessageRequest
 
 from mcp_telegram import sync_db
-from mcp_telegram.daemon import _bind_scheduled_commands
+from mcp_telegram.daemon import _bind_scheduled_commands, _validate_scheduled_topic
 from mcp_telegram.daemon_api import DaemonAPIServer
 from mcp_telegram.event_handlers import _EventHandlerClient
-from mcp_telegram.scheduled_commands import ScheduledCommandOwner, _parse_command, prepare_scheduled_operation
+from mcp_telegram.models import DialogType
+from mcp_telegram.scheduled_commands import (
+    ScheduledCommandError,
+    ScheduledCommandOwner,
+    _parse_command,
+    prepare_scheduled_operation,
+)
 from mcp_telegram.scheduled_messages import (
     ScheduledMessageReconciler,
     ScheduledReconciliationPolicy,
@@ -211,6 +217,25 @@ async def test_native_command_binding_routes_and_persists_canonical_response(con
     assert tuple(row) == ("retained", 0, 0, 0)
     assert conn.execute("SELECT outcome FROM scheduled_operation_receipts").fetchone()[0] == "acknowledged"
     await server.shutdown()
+
+
+@pytest.mark.parametrize(
+    "deleted,inaccessible,present,available", [(1, None, 1, False), (0, "denied", 1, False), (0, None, 0, True)]
+)
+def test_scheduled_topic_uses_retained_access_facts(
+    conn: sqlite3.Connection, deleted: int, inaccessible: str | None, present: int, available: bool
+) -> None:
+    conn.execute(
+        "INSERT INTO topic_metadata(dialog_id,topic_id,title,is_general,is_deleted,updated_at,"
+        "inaccessible_error,catalog_present) VALUES (200,1,'General',1,?,1,?,?)",
+        (deleted, inaccessible, present),
+    )
+    if available:
+        _validate_scheduled_topic(conn, 200, DialogType.FORUM, 1)
+    else:
+        with pytest.raises(ScheduledCommandError, match="Exact topic is not retained or is inaccessible\\.") as error:
+            _validate_scheduled_topic(conn, 200, DialogType.FORUM, 1)
+        assert error.value.code == "topic_unavailable"
 
 
 @pytest.mark.parametrize(

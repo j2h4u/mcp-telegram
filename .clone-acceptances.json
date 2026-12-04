@@ -1324,12 +1324,6 @@
     },
     {
       "detector": "jscpd",
-      "identity": "3d6f124c7224ad57a13f81c0a4945e4d315284d08f0f3e08146483926b0d6f12",
-      "count": 1,
-      "reason": "entity_profile.repository imports persistence operations while telegram_rpc imports admission and demand contracts; import-list syntax does not duplicate behavior."
-    },
-    {
-      "detector": "jscpd",
       "identity": "3dbf04f7069184c9fcb1e790f5cf66e52d849e12aa306d3a5bf2a19e2af2b8f1",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: UserFull fields stars_rating, stars_my_pending_rating, stars_my_pending_rating_date, main_tab; UserFull fields bot_manager_id, wallet_card, share_theme."
@@ -7165,6 +7159,2694 @@
       "identity": "473252bae394a571b4baba3c494ade8a628e9f906dcd974e9c2163b85554d5c9",
       "count": 1,
       "reason": "reschedule keeps a job active with a future due time; mark_terminal prevents further scheduling pending fact reconciliation. Distinct persisted lifecycle states."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "065245fbda3d8a9e6cad68c939a6789cf5e8503d55aab8e2d04ed2998344eebc",
+      "count": 1,
+      "reason": "Read cursor reconciliation reads sync status, position and observed time; scheduled cursor reads scheduled timestamp by message."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "e85d1eb4cdad50d7887c97da2a0cdf170b41777ac4423a094bc687053b6f7a82",
+      "count": 1,
+      "reason": "Both drain cancellation, but folder projection owns a lock and a thread read; sync worker settles a launch-validation task and its own exception result."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "ef2c493c7e58f029ecb59f54cb4fd69844d882f569cef478c1a65785a4fd0252",
+      "count": 1,
+      "reason": "Exact entity lookup and username lookup select different identities and return different domain representations."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "c99dbc9cb93ad9bb4bf4c3c79a0052fad7d5ceec3ae680f1e316c208f787f8ea",
+      "count": 1,
+      "reason": "Username lookup returns peer identity; draft recovery query returns projection revision and account-bound status."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "6bcff9ae51f34802e3b6955773fbe9f34783638a857e8a11bfaadf5b2ca7d038",
+      "count": 1,
+      "reason": "Startup waits for identity, shutdown, and expiry; demand coordinator waits for shutdown or wake with a timeout; each owns distinct tasks."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "31845bd5629c72e53b81e6c180db5d979b6c51eb673fb2687b7dcecdb999f1c5",
+      "count": 1,
+      "reason": "Read-cursor reconciliation state and draft observation-order floor select different tables and return different evidence."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "4d3493064a5b17343a6383e6445986f1b17d1c51e64bc4725449f5b3b019d8ef",
+      "count": 1,
+      "reason": "Contact list has read-only pagination and account-bound result; contact manage validates write command and dispatches mutation."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "2dc8809294d8bbb1b262de54d8268e5dc719f9f156c4e078bf6d6a66a47a1214",
+      "count": 1,
+      "reason": "Folder command mutates and contact list reads paginated data; common payload shape alone does not unify operations."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "d940a253c81095d193171c8e2b92c493d48ef42cb5ed47881fbc57149a86063b",
+      "count": 1,
+      "reason": "Username identity lookup differs from image acquisition job state and generation validation."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "01150dc7d13e98eaca48e0c2db1cc7289ea58e6290ae7bea88c5e3b95462cfa0",
+      "count": 1,
+      "reason": "Auto-resume monitor emits distinct evaluate and sleep cancellation/failure observations; merging would lose phase attribution."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "080d0847748a2fd336162517cee6688071539385749fc1453c4d6b4d5bbabf94",
+      "count": 1,
+      "reason": "Dialog eligibility yields peer access booleans; folder canonical facts loads category, archived, unread and mute data."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "d97428d63281364b7aef8028ca7fbb73fabaf09936fa23dd0afbf0ba8b08cfa7",
+      "count": 1,
+      "reason": "Username lookup returns identity; scheduled state lookup returns account and directory-generation state."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "95a6b551db7c04e597d18f4629a84880709636d4f05c078950f4cfdbd235fb40",
+      "count": 1,
+      "reason": "Read cursor source and reaction visibility/generation query differ in ownership and interpretation."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "45e762a030a53261850937d540c806b4bce2ad46cf8a99c41e059b7d1c384fcf",
+      "count": 1,
+      "reason": "Same cancellation overlap as pair 3; folder read lock versus launch task ownership."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "da5303b96786dd48cbf2f741c91787e5ebcd8d919a41d464ed16ed356722b40b",
+      "count": 1,
+      "reason": "Read position state and history enrollment status query return different facts with different downstream decisions."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "6d8a69eacdbe56ea05b2b92eab20e62c67245682161a96f19722439474dcd7f9",
+      "count": 1,
+      "reason": "Folder projection drains thread task under lock; feedback owner drains submitted executor future; exception retrieval and ownership differ."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "4f3ef1bc095b4e34418fcfbaa3ad7b61c6549ef3d9d416d00b0d56e3384e4673",
+      "count": 1,
+      "reason": "Folder projection drains a single cancellation-interrupted task; coordinator drains multiple snapshot tasks during shutdown."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "db374f9c2f9b6c878234039842bb28944540b85141f9012cb02a1e840fb5a313",
+      "count": 1,
+      "reason": "Feedback drains executor work; folder receipt write drains durable SQLite work and explicitly preserves cancellation after errors."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "2dc2bf6a6de1b19c01aefb3eca7c616a012b1b1b1e20d713fef6928f6503f465",
+      "count": 1,
+      "reason": "Feedback executor and SQLite writer both finish pending work before cancellation but have different result futures and failure/slot ownership."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "3a8f486278b0ed82a1f241a10e4ead01684049050b8c9c1794a3b8407947620e",
+      "count": 1,
+      "reason": "Feedback submit and status methods are distinct public operations passed to the same service runner."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "cdcf313b2f97eee1febb9fad0845afe2ca52e8e6cc23bdeba5d57fc1a47fa7ea",
+      "count": 1,
+      "reason": "Overlapping portions of one dataclass declaration, not duplicate operations."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "719da9f1b303df2e5788632788e89116f292bdf02f054fbbc8294b028f5c375c",
+      "count": 1,
+      "reason": "Overlapping portions of one fact-hydration configuration block, not duplicate operations."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "78d6df9961143e1efd8514fd68aabd9145f4d78174e942b363ce412d0fb5ccbd",
+      "count": 1,
+      "reason": "Observation function signature and draft-owner callback Protocol intentionally describe the same interface."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "42e7618babbe0dddf467d0fbcd50e3eed65eb2c0165fdfb7a80cdecfd0c068c0",
+      "count": 1,
+      "reason": "Unrelated dataclass fields; one is daemon composition state and the other is profile observation data."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "d72ea14f2da548b5018b41c18989c1f952121add2d9cc8a76475fd53cd022e03",
+      "count": 1,
+      "reason": "Same folder-versus-sync cancellation ownership distinction as pair 3."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "4fd2d5f9916c183f0fb3f1c7fa9fba4878a435592553b39a27e4767d0ef1183d",
+      "count": 1,
+      "reason": "Overlapping sections of a single method-to-handler mapping."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "47bb92adb5a645503b463950324b6f8637d56ada06405142963927184a0808d7",
+      "count": 1,
+      "reason": "Search and unread-summary IPC methods intentionally delegate distinct contracts to the reading service."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "7a95c192714292d3c098604499dbe00a0dfa896f94a45e98fe6268fdde2dbdd3",
+      "count": 1,
+      "reason": "Overlapping index casts in the same history sync-status row projection."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "85cab16b61135b07261fcca135d1ffe85ea73bdd749950b4699c0e2defc42f35",
+      "count": 1,
+      "reason": "Read-image and prepare-image use the same helper with deliberately different acquisition flag."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "74eb85dd92b44c076a8295e0c61bda3752ceb7a4b28c280d08b4968ce9a2cc63",
+      "count": 1,
+      "reason": "Draft and scheduled command handlers resolve the same dialog but dispatch to different owners and preserve separate not-ready contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "f82dd62e2d4b42bebf7bb939644cd5f1ace60f75e195791ba5dbfc0736c5d751",
+      "count": 1,
+      "reason": "Submit feedback and update feedback status delegate different service operations despite shared initialization guard."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "f313191d63df21d744f88d10b375bddf589105e864ddd18d05bc5f9b34b45d03",
+      "count": 1,
+      "reason": "Feedback update, usage statistics and dialog statistics delegate distinct operations; clone spans neighboring method separators."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "33eb16ec7ddaac289eef8c2cd7d39984a8b5bdeb9c59f2a5f9ec7f2ed35f4a02",
+      "count": 1,
+      "reason": "IPC method dispatch map versus profile membership counter dictionary; detector equates unrelated key-value lists."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "b7ab3e0b21bd4cf98bf02d0e4eaebc9a1518dca13367c326d6fbe4d0bcec89f3",
+      "count": 1,
+      "reason": "IPC method dispatch map versus profile membership counter dictionary; detector equates unrelated key-value lists."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "f069b574efb3b223867c51b201c36e5692d916587324164c070c25963fef86a9",
+      "count": 1,
+      "reason": "Daemon compatibility entrypoint and reading implementation must expose matching history navigation signature across IPC boundary; wrapper delegates."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "61821c8301469f36c885e8ce23fd57375ee1f3db6530d3cd74ad6ada1d4dafb5",
+      "count": 1,
+      "reason": "IPC handler map and scheduled mutation fingerprint are unrelated dictionaries."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "127fd93188b912a04f36c8f85cfbc1e6951e9520e5ee63db928f1b09cdca34ee",
+      "count": 1,
+      "reason": "IPC handler map and scheduled mutation fingerprint are unrelated dictionaries."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "7a3550cc2ee1149ce6e36976dfe07b46e6c24668fddc3b3b256fdcf6aff622cf",
+      "count": 1,
+      "reason": "Export failure and account-unverified errors carry distinct meanings, recovery instructions, and data safety consequences."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "1446032137b1c6ea5ffd33446e99fcf576ad030c4348d62c459cbdc30347c750",
+      "count": 1,
+      "reason": "RPC busy and account protection errors are distinct: transient capacity versus latched restriction with different action."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "daef0812ee88804ce6f52564ec219c8abdc34ff9eb7fb7c6ada0da1c81b94502",
+      "count": 1,
+      "reason": "Account-trace logging protocol requires debug, info, warning and exception; reading service protocol additionally requires error. Each consumer owns its injected logger contract."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "a1343e249a152dc41d9f06ed1bd1da39934f784ecabdc5e19e3f0293215623c6",
+      "count": 1,
+      "reason": "Legacy group-pair acquisition handles error with group-specific reason and may re-raise; generic section acquisition records section-specific reason, checks scope-bound failure and returns terminal. Both preserve throttle recovery."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "9328dcb76e488f05e5fdddd0b15219535bb65dba27fdf4880bc7a44e146c6c43",
+      "count": 1,
+      "reason": "Pending read-position identities are bounded and deduplicated by username or ID; unread summary dialogs retain per-dialog unread and archive fields without deduplication."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "964ce648650ada6791f039c34ec00b429d4d9f14c29749144adb154477e4da32",
+      "count": 1,
+      "reason": "Pending identity uses display_name and bounded identity fallback; unread summary uses name and full entity identity, with different field and payload obligations."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "fd4f64adaac9b971b8d01b86783796bca7af7516c71ee3913e23a91d84430ffd",
+      "count": 1,
+      "reason": "submit_feedback writes feedback with severity and context; get_inbox reads a bounded inbox with paging and preview arguments."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "90e46ed8236892a288fd101eed64c51962a82b287f77fdd8287ff3ac3f2b9cae",
+      "count": 1,
+      "reason": "mark_dialog_for_sync changes enrollment by dialog ID and enable flag; get_inbox reads paginated messages and preview parameters."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "237dddd8a1442238c5ce0e1b11db1956196bda4d4d66619de5c9a21e1aae6ae8",
+      "count": 1,
+      "reason": "_HotWindowState and _FolderSummarySurface hold unrelated state: the former belongs to activity_hot_sweep, while the latter describes folder IDs, titles and unread counts."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "11deee403d94751c3fc644cb3e66a2b0ea176489d7435798fd17ea2f47dc76a9",
+      "count": 1,
+      "reason": "_SnapshotAttempt and _FolderSummarySurface hold unrelated state: the former belongs to scheduled_messages, while the latter describes folder IDs, titles and unread counts."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "96c155ac66705e31c7e5d805488a78c7adfdce6a79042baa02a416064ac4b49c",
+      "count": 1,
+      "reason": "PhotoLocator and _FolderSummarySurface hold unrelated state: the former belongs to telegram_image_download, while the latter describes folder IDs, titles and unread counts."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "8712d5dcfd0a4008a11fe34245c987bb3bd561a75ee3139ffde66e47999cb92a",
+      "count": 1,
+      "reason": "service and _FolderSummarySurface hold unrelated state: the former belongs to service, while the latter describes folder IDs, titles and unread counts."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "28a2222ab005736275f42c49a656afef2ed0ed28d723620f8a5861e5ad769ef7",
+      "count": 1,
+      "reason": "DemandContract and _FolderSummarySurface hold unrelated state: the former belongs to telegram_rpc_consumers, while the latter describes folder IDs, titles and unread counts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "fd6d1f54c787600fbcba7654e19f2818176939255217da95777ad4bf9616bd3b",
+      "count": 1,
+      "reason": "item['value'] in read_schema owns peer_kind, id, title, username; GET_INBOX_OUTPUT_SCHEMA in unread owns selection_complete, content_truncated_count, page, total_dialog_count. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "f441c46d0ab77d3e54565f7c931a40cc0720a726e444475a5646c1ef5d4b67af",
+      "count": 1,
+      "reason": "_encode_rule in sqlite_repository owns categories, exclude_archived, exclude_read, exclude_muted; list_dialogs in discovery owns local_knowledge_age_seconds, access_lost_at, members, created. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "3e7f258133e9075178d6decf0b7e2596118e442316f704be20de3c20bd155eca",
+      "count": 1,
+      "reason": "_encode_rule in sqlite_repository owns categories, exclude_archived, exclude_read, exclude_muted; list_dialogs in discovery owns access_lost_at, members, created, unread_in. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "b4b6b28aa4ff939c7585e6fdcea767b5ddc5eb9f7331fbe37606916a686953bf",
+      "count": 1,
+      "reason": "_encode_rule in sqlite_repository owns categories, exclude_archived, exclude_read, exclude_muted; list_dialogs in discovery owns members, created, unread_in, unread_out. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "a8a8924b35d98c6410a287f55c6db1b3977a2ca95141df46b44e9b6453beff1a",
+      "count": 1,
+      "reason": "_encode_rule in sqlite_repository owns categories, exclude_archived, exclude_read, exclude_muted; list_dialogs in discovery owns created, unread_in, unread_out, unread_mentions_count. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "4627fae035138d31b22727f3c634a112ebe1ad3421983330dd4a0c97d030a6f2",
+      "count": 1,
+      "reason": "_encode_rule in sqlite_repository owns categories, exclude_archived, exclude_read, exclude_muted; list_dialogs in discovery owns unread_in, unread_out, unread_mentions_count, unread_reactions_count. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "7cbab6d72aa7fe6594db7538a2b11fd67cd2b8295616f764b41a92cfd3ea559a",
+      "count": 1,
+      "reason": "_encode_rule in sqlite_repository owns categories, exclude_archived, exclude_read, exclude_muted; list_dialogs in discovery owns unread_out, unread_mentions_count, unread_reactions_count, scheduled_count. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "81b68a1f45998853fb6e1535bcec3f21c7e58e162b9a9662a8a13de2b5cb63c1",
+      "count": 1,
+      "reason": "_encode_rule in sqlite_repository owns categories, exclude_archived, exclude_read, exclude_muted; list_dialogs in discovery owns unread_mentions_count, unread_reactions_count, scheduled_count, next_scheduled_at. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "2f7149af0190b1320312d4aa493a1cec7e5037fadd9ec5cbf7dc1ffbd862a3df",
+      "count": 1,
+      "reason": "DRAFT_MESSAGE_VIEW_SCHEMA in message_view owns rich_text_status, formatting_text, effect_id, no_webpage; LIST_DIALOGS_OUTPUT_SCHEMA in discovery owns coverage_state, local_knowledge_at, local_knowledge_age_seconds, access_lost_at. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "4387f137b193e8026749e323c6542ffb12bd91dd58cce70a7891caa1ac93022e",
+      "count": 1,
+      "reason": "DRAFT_MESSAGE_VIEW_SCHEMA in message_view owns effect_id, no_webpage, invert_media, complete; LIST_DIALOGS_OUTPUT_SCHEMA in discovery owns age_seconds, refresh_status, reason, lookup_complete. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "c4e492366502204ee4c61e182ba6da2dd1073fb9dfe3335ca10ae6bbabac556f",
+      "count": 1,
+      "reason": "Draft observation projection emits absence and composition evidence; folder snapshot projection emits generation, status and completed_at."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "8e3687188833c58986781c548d351b2433f5be55f2ebbfefc20c9104c0fbf65a",
+      "count": 1,
+      "reason": "ReadingService executes the directory query against local storage; list_dialogs builds the MCP response with observed coverage fields."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "4dfa5b5204a1bddbaa4fc0764b2d4e9314b074ee95237cc140693643576e6cf7",
+      "count": 1,
+      "reason": "RPC admission observation exposes source, service class and request method; list_dialogs filters expose archived, pinned, scope and lifecycle selection."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "9968ac2aa1162a671206b8e66ee6d4b6e1f47bc5430d3a37c024b18f18401ab0",
+      "count": 1,
+      "reason": "TRACE_ACCOUNT_MESSAGES_OUTPUT_SCHEMA in account_trace owns view, dialogs, dialog_id, dialog_title; LIST_DIALOGS_OUTPUT_SCHEMA in discovery owns catalog_version, dialogs, id, name. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "b3b0189ba361b8ffffbc63e6aaf4c18244a26f591224cb257027aa4a5790eb08",
+      "count": 1,
+      "reason": "TRACE_ACCOUNT_MESSAGES_OUTPUT_SCHEMA in account_trace owns evidence_kind, dialog_id, dialog_title, dialog_type; LIST_DIALOGS_OUTPUT_SCHEMA in discovery owns exclude_self, last_message_since_utc, last_message_until_utc, navigation. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "0f0812bcc40c02929b10c5b217ce0908fd2550c1aff602e167299bfd88ce3de4",
+      "count": 1,
+      "reason": "trace_account_messages invokes account evidence tracing, while list_dialogs invokes directory enumeration with scope and filters."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "c88965af1ec5c9f7213f64f14f82bf94835450841a640a28ab077773a5d7308d",
+      "count": 1,
+      "reason": "TRACE_ACCOUNT_MESSAGES_OUTPUT_SCHEMA in account_trace owns dialog_type, topic_id, topic_title, message_id; GET_UNREAD_SUMMARY_OUTPUT_SCHEMA in unread owns dialog_type, unread_count, unread_mark, unread_mentions_count. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "b202a68bb783dde2640272aa5bbc7c5c30bcbad0951d528e219ccdd9799fde5d",
+      "count": 1,
+      "reason": "TRACE_ACCOUNT_MESSAGES_OUTPUT_SCHEMA in account_trace owns state, observed_message_count, dialogs_considered, dialogs_considered_basis; GET_INBOX_OUTPUT_SCHEMA in unread owns selection_complete, content_truncated_count, page, total_dialog_count. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "dc13c217e52f104b4afefb290bd82b2ab66853b93155b9328ef8620b908be354",
+      "count": 1,
+      "reason": "trace_account_messages queries account evidence; get_inbox retrieves unread groups with paging, time window and preview limits."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "1ba05bdf8100782ad1a5b841474bdb795c55aef8025da60d55b95770007fa558",
+      "count": 1,
+      "reason": "GET_MY_RECENT_ACTIVITY_OUTPUT_SCHEMA in activity owns sent_at, text, sender_id, sender_name; LIST_DIALOGS_OUTPUT_SCHEMA in discovery owns publication_generation, observation_started_at, age_seconds, refresh_status. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "1c3228291118d57f1f9e549df5d46ddb5ec578ead7b86180b8d94e45f781ba02",
+      "count": 1,
+      "reason": "GET_MY_RECENT_ACTIVITY_OUTPUT_SCHEMA in activity owns sent_at, text, sender_id, sender_name; LIST_DIALOGS_OUTPUT_SCHEMA in discovery owns created, unread_in, unread_out, unread_mentions_count. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "d11aba0f8868c30707fb8d2dc3240ca427110de9cdf88757da21daf09d1e6531",
+      "count": 1,
+      "reason": "activity and discovery register different MCP operations and schemas; common read-only annotations describe protocol posture."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "c50f2e814116eed3cf9fd302e720f095ba43f598ce2fa324f5f78bd10f238061",
+      "count": 1,
+      "reason": "GET_MY_RECENT_ACTIVITY_OUTPUT_SCHEMA in activity owns dialog_name, dialog_type, dialog_category, message_id; GET_INBOX_OUTPUT_SCHEMA in unread owns page, total_dialog_count, shown_dialog_count, remaining_dialog_count. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "98bc5efcc0a0849b76b18e5fb67532d38b7e20fb84e9492d490e34d2af5256d9",
+      "count": 1,
+      "reason": "activity and unread register different MCP operations and schemas; common read-only annotations describe protocol posture."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "a810fb02a2cad3ddcec8a39307bde0c7553d7cde9ad4a764e9ae0fd5f569e879",
+      "count": 1,
+      "reason": "CONVERSATION_CHANGES_OUTPUT_SCHEMA in conversation_changes owns text_evidence, count, has_more; GET_INBOX_OUTPUT_SCHEMA in unread owns count, result_count_semantics. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "aef0d545ef477423db9d90afc3d79e3090203ca0429eb27372636c3bfa5e888b",
+      "count": 1,
+      "reason": "CONVERSATION_CHANGES_OUTPUT_SCHEMA in conversation_changes owns count, has_more, next_navigation; GET_UNREAD_SUMMARY_OUTPUT_SCHEMA in unread owns count, total_matching, truncated. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "95f81c54d25bafc2412383d2e8e932ed8b944d62646e8758a13a56f5d87185f9",
+      "count": 1,
+      "reason": "LIST_DIALOGS_OUTPUT_SCHEMA in discovery owns created, unread_in, unread_out, unread_mentions_count; LIST_DIALOGS_OUTPUT_SCHEMA in discovery owns status, publication_generation, observation_started_at, age_seconds. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "4a2b8375e0655a8ad4e5a89f4fd552b1b4d9ab08cf9952cc6b4497b03d2bab74",
+      "count": 1,
+      "reason": "LIST_DIALOGS_OUTPUT_SCHEMA in discovery owns topic_capability, is_self, last_message_at, unread_count; FOLDER_OUTPUT_SCHEMA in folders owns ok, account_id, presence, catalog_version. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "be753d169ce5cda3c75ddbd67af2618042e227f18592f4cc394b321d725cd010",
+      "count": 1,
+      "reason": "LIST_DIALOGS_OUTPUT_SCHEMA in discovery owns id, name, display_name_source; SEARCH_MESSAGES_OUTPUT_SCHEMA in reading owns query, dialog_name, dialog_name_source. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "80aede9743c4a714e852e052f8640a2052961f68b90cff2c51e3e72c8b66d9db",
+      "count": 1,
+      "reason": "LIST_DIALOGS_OUTPUT_SCHEMA in discovery owns last_delta_checked_at, coverage_state, local_knowledge_at, local_knowledge_age_seconds; LIST_MESSAGES_OUTPUT_SCHEMA in reading owns presence, freshness, observed_at, observation_source. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "304bda8ba7981f8ba43c37f689f236813e4f3ccc24a97eda887fed2a9dbe705d",
+      "count": 1,
+      "reason": "LIST_DIALOGS_OUTPUT_SCHEMA in discovery owns unread_in, unread_out, unread_mentions_count, unread_reactions_count; LIST_MESSAGES_OUTPUT_SCHEMA in reading owns last_event_at, last_delta_checked_at, sync_coverage_pct, archived_message_count. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "b2c815608cbf3a93004acdb90900512531bcf3390fc4669c685eb2898af08021",
+      "count": 1,
+      "reason": "LIST_DIALOGS_OUTPUT_SCHEMA in discovery owns scope, folder_id, limit; LIST_MESSAGES_OUTPUT_SCHEMA in reading owns read_scope, since_utc, until_utc. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "22c413be071970c357f088770ea9a0938b24ba9fb4d516254e912fe6c998b8cb",
+      "count": 1,
+      "reason": "LIST_DIALOGS_OUTPUT_SCHEMA in discovery owns exclude_self, last_message_since_utc, last_message_until_utc, navigation; LIST_MESSAGES_OUTPUT_SCHEMA in reading owns unseen, scheduled_at, published_at, repeat_period. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "6c4ae168c97878d943b3651373cd1cfb26b0da2b524e2b3d1ebaa1feb68bfc6e",
+      "count": 1,
+      "reason": "LIST_DIALOGS_OUTPUT_SCHEMA in discovery owns is_self, last_message_at, unread_count, sync_coverage_pct; MANAGE_SCHEDULED_MESSAGE_OUTPUT_SCHEMA in scheduled owns scheduled_message_id, outcome, mutation_dispatched, acknowledged. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "4b1bbf9d6ae9d02dd24bd3283124632d78f9a1ebdeb711f6e7ebbfa227765e01",
+      "count": 1,
+      "reason": "LIST_DIALOGS_OUTPUT_SCHEMA in discovery owns unread_in, unread_out, unread_mentions_count, unread_reactions_count; SEARCH_HIT_SCHEMA in search_hit owns repeat_period, expected_version, scheduled_coverage, dialog_type. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "e4b961e18620e20d37809fd39488fd228cfcaaf8e69c57c5af96faa61ac47344",
+      "count": 1,
+      "reason": "discovery and stats register different MCP operations and schemas; common read-only annotations describe protocol posture."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "64dacd6f19edb89fd9783421572fbe3ca0e63ac2324e7780983bc71955b5d8bc",
+      "count": 1,
+      "reason": "discovery in discovery owns catalog; stats in stats owns history_segments. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "93653867a81f2d7f73be2eb5f408fe2d3ac81a849575ea7d61b45fdca384e3ea",
+      "count": 1,
+      "reason": "LIST_DIALOGS_OUTPUT_SCHEMA in discovery owns archived; GET_SYNC_STATUS_OUTPUT_SCHEMA in sync owns action. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "88b699d730d4ee6add6712b22157e17305cbec096989da6b64a55e05f0a057d0",
+      "count": 1,
+      "reason": "discovery and sync register different MCP operations and schemas; common read-only annotations describe protocol posture."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "f92268bddd75d776f0790136f8efc3accaf8d43a5a5c49592b4bd31456c1e978",
+      "count": 1,
+      "reason": "_HISTORY_ENTRY_SCHEMA in drafts owns content_omission_reason, observed_at, source_order_at, archived_at; GET_UNREAD_SUMMARY_OUTPUT_SCHEMA in unread owns dialog_type, unread_count, unread_mark, unread_mentions_count. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "e07ac0c2dda5947083deda0912770e5a6100f6538b1971781a445f2e261357e9",
+      "count": 1,
+      "reason": "SUBMIT_FEEDBACK_OUTPUT_SCHEMA in feedback owns has_context, has_model, has_harness, follow_up_available; GET_INBOX_OUTPUT_SCHEMA in unread owns selection_complete, content_truncated_count, page, total_dialog_count. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "29e9e0ba93cfbc66c399b425264040f4efc178e9d8bfa2021ba628b956c23a97",
+      "count": 1,
+      "reason": "list_messages requires dialog, source, coverage and messages; get_inbox requires limit, time selection, pending identities and groups. Their result_count_semantics fields describe different result sets."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "782aa0d57c3432459fc5c6e62f12aab4e79f651a5110be353b278d6e484e4836",
+      "count": 1,
+      "reason": "GET_USAGE_STATS_OUTPUT_SCHEMA in stats owns tool_distribution, capability_distribution, contract_distribution, error_distribution; GET_INBOX_OUTPUT_SCHEMA in unread owns selection_complete, content_truncated_count, page, total_dialog_count. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "484008d5be3b5be901142ffa49ec9ce557197bf20a1c4ec21d34c7c5b7d57bd2",
+      "count": 1,
+      "reason": "GET_SYNC_STATUS_OUTPUT_SCHEMA in sync owns sync_progress, sync_progress_message_id, total_messages, delete_detection; GET_UNREAD_SUMMARY_OUTPUT_SCHEMA in unread owns dialog_type, unread_count, unread_mark, unread_mentions_count. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "9f0c66a0d98d98ef0bbe7d93dc2d91762ff20fe92776b2542c72e85aec136942",
+      "count": 1,
+      "reason": "GET_SYNC_STATUS_OUTPUT_SCHEMA in sync owns action; GET_INBOX_OUTPUT_SCHEMA in unread owns result_count_semantics. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "cc0d8445e596b86a9df50783012e34f47a70a10cb6e3694a72ededc28392ea64",
+      "count": 1,
+      "reason": "get_sync_status reads one dialog sync state by ID; get_unread_summary retrieves aggregated unread dialogs with a limit."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "189f5f4f7744ae0157b724bb37cb9c8a4b3bd956da930ef83a2ceeb1cd01a935",
+      "count": 1,
+      "reason": "The import-boundary checker allowlists module paths; list_dialogs requires wire fields including id, name, and history coverage. The repeated string-list syntax describes unrelated owners."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "f74cdd1cd1edd93050297a936393c552ab035a619355d2d818281103b0eea478",
+      "count": 1,
+      "reason": "list_dialogs requires view, dialogs, folder snapshot and navigation; get_sync_status requires sync progress, retained totals and delete detection for one dialog."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "1c4785a8b631b9ee382b1555ba3a3ce98976b32ef3ecba219b0ae50bdc82b9ad",
+      "count": 1,
+      "reason": "section_summary in reader owns traversal_complete, reported_count, retained_count, retained_unique_count; coverage in reading owns dialog_access, access_lost_at, last_synced_at, last_event_at. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "b73ab89faf5ed39341c39b6733b8359b88db8ac7e2ac6cdfd10bc849e98d72f6",
+      "count": 1,
+      "reason": "section_summary in reader owns traversal_complete, reported_count, retained_count, retained_unique_count; _message_lifecycle_fields in reading owns inclusion_basis, repeat_period, expected_version, scheduled_coverage. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "7baeba63ea4661df44a100e225537325768ce5b4a782dbc8147119fe85d9d389",
+      "count": 1,
+      "reason": "_previous_observations in reader owns path, order, observed_at, source; coverage in reading owns dialog_access, access_lost_at, last_synced_at, last_event_at. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "06623d61cc0332fb70bb59c510561b8c075e567d021539167cf6ecc507e44bc8",
+      "count": 1,
+      "reason": "DIALOG_AVAILABILITY_OUTPUT_SCHEMA in structured owns observed_at, generation, acquisition, state; LIST_MESSAGES_OUTPUT_SCHEMA in reading owns hidden_count, reason, presentation, messages_order. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "662b65f5d3fc8e21101d9a4c3b92ed4e5ed4c443b2bf7d9e9f581ac4cdf01af1",
+      "count": 1,
+      "reason": "DIALOG_AVAILABILITY_OUTPUT_SCHEMA in structured owns scope, reason_code, cause, observed_at; LIST_MESSAGES_OUTPUT_SCHEMA in reading owns observation_source, absence_basis, continuity_reason, composition_complete. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "51d1a31b82dd941bfff912b1d369e82e9e3a47e9233747f9e84d3721b48230a0",
+      "count": 1,
+      "reason": "TRACE_ACCOUNT_MESSAGES_OUTPUT_SCHEMA in account_trace owns source, evidence_kind, dialog_id, dialog_title; LIST_MESSAGES_OUTPUT_SCHEMA in reading owns source, coverage, kind, state. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "388c54ef9e39d03d36f31260cd3b619202970f038e90aea5e1f4e03f28861c11",
+      "count": 1,
+      "reason": "TRACE_ACCOUNT_MESSAGES_OUTPUT_SCHEMA in account_trace owns dialog_id, dialog_title, dialog_type, topic_id; LIST_MESSAGES_OUTPUT_SCHEMA in reading owns unseen, scheduled_at, published_at, repeat_period. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "e740ecd21f5c56c0fc9d993394ecc612bb727bd8015a8b3c51b0797713be0213",
+      "count": 1,
+      "reason": "TRACE_ACCOUNT_MESSAGES_OUTPUT_SCHEMA in account_trace owns limit, exact_dialog_id, exact_topic_id, sent_after; LIST_MESSAGES_OUTPUT_SCHEMA in reading owns observed_at, observation_source, absence_basis, continuity_reason. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "08c87d752298b2b13f921a6bcc5a2a05f98dda63a21eef33a06ed0658a5481bb",
+      "count": 1,
+      "reason": "TRACE_ACCOUNT_MESSAGES_OUTPUT_SCHEMA in account_trace owns limits, result_count_semantics, is_error_conditions; LIST_MESSAGES_OUTPUT_SCHEMA in reading owns count, result_count_semantics. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "1873a522b3667d262f5e2be5d0adbcfe804c7715008817c2acf3e0c46933e0e2",
+      "count": 1,
+      "reason": "GET_MY_RECENT_ACTIVITY_OUTPUT_SCHEMA in activity owns sent_at, text, sender_id, sender_name; LIST_MESSAGES_OUTPUT_SCHEMA in reading owns dialog_access, access_lost_at, last_synced_at, last_event_at. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "9405a111bfb4dc224a91dc9f80de51ee6f659164984dc52e1e8561967bcf10af",
+      "count": 1,
+      "reason": "GET_MY_RECENT_ACTIVITY_OUTPUT_SCHEMA in activity owns sent_at, text, sender_id, sender_name; LIST_MESSAGES_OUTPUT_SCHEMA in reading owns access_lost_at, last_synced_at, last_event_at, last_delta_checked_at. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "961d00c43498cb763b187c5bdd54876709997ad1cb3e58e3f08f9622920ea910",
+      "count": 1,
+      "reason": "GET_MY_RECENT_ACTIVITY_OUTPUT_SCHEMA in activity owns sent_at, text, sender_id, sender_name; LIST_MESSAGES_OUTPUT_SCHEMA in reading owns last_synced_at, last_event_at, last_delta_checked_at, sync_coverage_pct. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "e36bd45d4af7c1e3749c1f382fa4e3f390a0566f23dc0e1e40175d7884d33d92",
+      "count": 1,
+      "reason": "GET_MY_RECENT_ACTIVITY_OUTPUT_SCHEMA in activity owns sent_at, text, sender_id, sender_name; LIST_MESSAGES_OUTPUT_SCHEMA in reading owns dialog, exact_dialog_id, sender, sender_id. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "3286810f7d34c79f23b9ec5f39e27b835f9583ce7deebbe057fa3c3f2609bffd",
+      "count": 1,
+      "reason": "GET_MY_RECENT_ACTIVITY_OUTPUT_SCHEMA in activity owns sent_at, text, sender_id, sender_name; LIST_MESSAGES_OUTPUT_SCHEMA in reading owns exact_dialog_id, sender, sender_id, sender_name. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "8582a39a1b7541ee2eb56e14f824ca977394eda92a051dea84d381dc829ca8ac",
+      "count": 1,
+      "reason": "GET_MY_RECENT_ACTIVITY_OUTPUT_SCHEMA in activity owns sent_at, text, sender_id, sender_name; LIST_MESSAGES_OUTPUT_SCHEMA in reading owns sender, sender_id, sender_name, topic. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "6cecca3d13188445c27c4f19233cc36732ece2115c9efbb437787c663a20a36e",
+      "count": 1,
+      "reason": "GET_MY_RECENT_ACTIVITY_OUTPUT_SCHEMA in activity owns sent_at, text, sender_id, sender_name; LIST_MESSAGES_OUTPUT_SCHEMA in reading owns sender_id, sender_name, topic, exact_topic_id. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "df57156b35841e41bb53037a4e2354ebccb52e70371d4dfa73f25b2e2f150389",
+      "count": 1,
+      "reason": "GET_MY_RECENT_ACTIVITY_OUTPUT_SCHEMA in activity owns sent_at, text, sender_id, sender_name; LIST_MESSAGES_OUTPUT_SCHEMA in reading owns scheduled_at, published_at, repeat_period, expected_version. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "02795e1ebe9e95467a0425c6bb5e4609304d2c00893b67bd77f05ff25d8c2654",
+      "count": 1,
+      "reason": "GET_MY_RECENT_ACTIVITY_OUTPUT_SCHEMA in activity owns sent_at, text, sender_id, sender_name; LIST_MESSAGES_OUTPUT_SCHEMA in reading owns published_at, repeat_period, expected_version, scheduled_coverage. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "aa84b96529ddafd49d99ba7e5cf89ca68c47ba73d39961ec835296c7ae07b5ca",
+      "count": 1,
+      "reason": "GET_MY_RECENT_ACTIVITY_OUTPUT_SCHEMA in activity owns sent_at, text, sender_id, sender_name; LIST_MESSAGES_OUTPUT_SCHEMA in reading owns repeat_period, expected_version, scheduled_coverage, dialog_name. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "b46fc8056d8889fea71f091131d0381b1881e5b25bdb1c6da562844e52eedfc8",
+      "count": 1,
+      "reason": "GET_MY_RECENT_ACTIVITY_OUTPUT_SCHEMA in activity owns sent_at, text, sender_id, sender_name; LIST_MESSAGES_OUTPUT_SCHEMA in reading owns expected_version, scheduled_coverage, dialog_name, dialog_name_source. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "b2011ee45b9457c85d86209a643f14fd96558cd2d8c8655f71304f929bc47b85",
+      "count": 1,
+      "reason": "CONTACT_STATE_SCHEMA in contacts owns phone, expected_version, observation_order; LIST_MESSAGES_OUTPUT_SCHEMA in reading owns absence_basis, continuity_reason, composition_complete. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "7a2b1d3c476cef0f6d0a04a9bbc4d017c5215706700eefca77e96bc34e400a19",
+      "count": 1,
+      "reason": "CONTACT_STATE_SCHEMA in contacts owns phone, expected_version, observation_order; LIST_MESSAGES_OUTPUT_SCHEMA in reading owns read_scope, since_utc, until_utc. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "1df883e49414290071a022605050126811545a9061690d82632ad2f6143cd1f2",
+      "count": 1,
+      "reason": "CONVERSATION_CHANGES_OUTPUT_SCHEMA in conversation_changes owns dialog_title, message_id, version, summary; LIST_MESSAGES_OUTPUT_SCHEMA in reading owns topic, exact_topic_id, applied_topic_id, unread. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "2cb246b0599b66ece1a2fb79b5258b4c8c5fa4c985a9e0286012938aad898898",
+      "count": 1,
+      "reason": "_business_structured in entity_info owns lat, long, work_hours; coverage in reading owns last_synced_at, last_event_at, last_delta_checked_at, sync_coverage_pct. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "e3315a6637855f4f79c1aa84aeb2237e4e85d81923de8cff270c9adaa3a67f21",
+      "count": 1,
+      "reason": "_business_structured in entity_info owns lat, long, work_hours; _message_lifecycle_fields in reading owns repeat_period, expected_version, scheduled_coverage, dialog_name. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "5c16c5ebe951990ab6992bd18a2f0a1d1b10ea43cdd9a19642012792b951701e",
+      "count": 1,
+      "reason": "MANAGE_FOLDER_OUTPUT_SCHEMA in folders owns ok, account_id, operation_key, folder_id; LIST_MESSAGES_OUTPUT_SCHEMA in reading owns limits, requested_limit, applied_limit, returned_count. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "0d8256fb9a402769ca1283bf611bc6ed4322840a17f7efcd8646d04d06b37b91",
+      "count": 1,
+      "reason": "LIST_MESSAGES_OUTPUT_SCHEMA in reading owns read_scope, since_utc, until_utc; SEARCH_MESSAGES_OUTPUT_SCHEMA in reading owns message_state, ownership, since_utc, until_utc. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "ee7885aff91c2141414ad24d237b0a323df53824b8949813d86a7ad36c467b4b",
+      "count": 1,
+      "reason": "LIST_MESSAGES_OUTPUT_SCHEMA in reading owns returned_count, requested_context_size, applied_context_size, navigation; LIST_MESSAGES_OUTPUT_SCHEMA in reading owns source_cursor, direction, anchor_message_id, truncation. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "97b4901a8836efc998985e2e36c3c2d6175d393680ca062fbec71e13bae07505",
+      "count": 1,
+      "reason": "LIST_MESSAGES_OUTPUT_SCHEMA in reading owns reason, presentation, messages_order, is_chronological; SEARCH_MESSAGES_OUTPUT_SCHEMA in reading owns offset, limits, requested_limit, applied_limit. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "0b61c641eb264fe984214df03a8a7536e400a3d460d10bfcf1572d120cce45cb",
+      "count": 1,
+      "reason": "LIST_MESSAGES_OUTPUT_SCHEMA in reading owns selection_state, interval_coverage, observation_horizon_at, history_sync_state; GET_DIALOG_STATS_OUTPUT_SCHEMA in stats owns history_sync_state, coverage, observation_horizon_at, top_n. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "f2d39d4dc82469416387ebeb41401d0989d0f95faf11f878ac2e26acf7e823c5",
+      "count": 1,
+      "reason": "LIST_MESSAGES_OUTPUT_SCHEMA in reading owns count, result_count_semantics; GET_DIALOG_STATS_OUTPUT_SCHEMA in stats owns count, result_count_semantics. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "88861afcfcd0b85238302373f2316f6456b086666ccc0cad2ec0c2bf3b6deca0",
+      "count": 1,
+      "reason": "SEARCH_MESSAGES_OUTPUT_SCHEMA in reading owns limits, requested_limit, applied_limit, returned_count; GET_DIALOG_STATS_OUTPUT_SCHEMA in stats owns section_counts, top_reactions, top_mentions, top_hashtags. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "a67af663d0e45b1be9952f7ccf1907c5a98db93bddc808323c2bf1fc2a26c6de",
+      "count": 1,
+      "reason": "LIST_MESSAGES_OUTPUT_SCHEMA in reading owns display_name_source, access, is_self; GET_SYNC_STATUS_OUTPUT_SCHEMA in sync owns access_lost_at, access_last_revalidated_at, access_next_revalidate_at, action. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "cbdb1722e17e8e583f4ad23c993696ca9674784d98d5205efc508a4f84329b02",
+      "count": 1,
+      "reason": "LIST_MESSAGES_OUTPUT_SCHEMA in reading owns count, result_count_semantics; GET_SYNC_STATUS_OUTPUT_SCHEMA in sync owns access_next_revalidate_at, action. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "bdd992ea9338337ebe181380532f6f317001a454b0fa82dab00e8da491ac33b9",
+      "count": 1,
+      "reason": "SEARCH_MESSAGES_OUTPUT_SCHEMA in reading owns count, next_navigation, result_count_semantics; GET_SYNC_STATUS_OUTPUT_SCHEMA in sync owns access_last_revalidated_at, access_next_revalidate_at, action. These are separate record properties and required contracts."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "98c066d87a8662f0338d9096389f1e0ada8d63877df73e3fe9dadc894c02d425",
+      "count": 1,
+      "reason": "submit_feedback writes agent feedback with severity and context; topic resolution reads a topic catalog by dialog selector."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "a6145cdc22363df6ec5f32740d14e601b1bcd3bfce6a18d250497ae90a8e7a10",
+      "count": 1,
+      "reason": "get_my_recent_activity and list_messages are separately registered MCP calls with distinct arguments and response schemas despite matching read-only annotations."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "102a7532488e815650e877e70fb7c408c177f12f8a21336c904eec24258b14b7",
+      "count": 1,
+      "reason": "list_conversation_changes and search_messages register distinct event and search contracts, each with read-only annotations."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "023c2ef73d3db5dc95ea0e1e1e51323c93efa08d590ca6ee60e41aaf099c4e15",
+      "count": 1,
+      "reason": "list_conversation_changes and list_messages register distinct event and history contracts, each with read-only annotations."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "3e712a692bce50d976bf585b6b899757bc33c917367d6abea84d5101cee28e1b",
+      "count": 1,
+      "reason": "Dialog ID and dialog name have different types and fallback order: request ID has priority while a missing name returns its supplied fallback."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "b44f54afd7782ab614d4de0db3b616e61e1d48b6b8d1bff908d54bd307f1271d",
+      "count": 1,
+      "reason": "list_messages limits require requested_context_size and applied_context_size; search_messages limits require offset. Their required wire contracts differ."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "c792016bd512f25d8d1938221497940fc1c66b5d554c2a6b7d5e4a022f7016d4",
+      "count": 1,
+      "reason": "Different demand adapters own their dependencies and enforce positive account scope at construction; matching statements do not share work or persistence."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "2ce0ef6bd192f7222599a0f784a5aecde737636505f0a78781f8f5f3649f7e0c",
+      "count": 1,
+      "reason": "Image transfer owner uses different guarded transactions: reserve one reference refresh, persist offset fenced by source generation, and fail/revoke selected attempt. Preserve each CAS, scope and transaction boundary."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "efa89fab3396acf062383921bd3357dcad07ac9f6dcf121b4512d7ea55d6f6ff",
+      "count": 1,
+      "reason": "Image transfer owner uses different guarded transactions: reserve one reference refresh, persist offset fenced by source generation, and fail/revoke selected attempt. Preserve each CAS, scope and transaction boundary."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "f3f49f072030b50f22fd2acb6af990f622ede88496207c28aa52f0a51d79a620",
+      "count": 1,
+      "reason": "Demand aggregation sums units and tracks maximum ages; profile pair aggregation tracks event/attempt totals, readiness latency and reuse; metrics and owners differ."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "74be1eb8133fc10014bb0e927ff3f3ed28644e9bfe685766e7e194b7bc905200",
+      "count": 1,
+      "reason": "Different demand adapters own their dependencies and enforce positive account scope at construction; matching statements do not share work or persistence."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "d11a44d162426899130b6200d46936c9156913cc3ccefe21307686f7981908ef",
+      "count": 1,
+      "reason": "Folder metadata and image transfer demand selection own different row sources, scope gates, revisions and due-time semantics."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "9ea03ef132c9bfd3e5748dfba9453f03424217e2a7ecc5fed2de5e77495e14d1",
+      "count": 1,
+      "reason": "Image transfer owner uses different guarded transactions: reserve one reference refresh, persist offset fenced by source generation, and fail/revoke selected attempt. Preserve each CAS, scope and transaction boundary."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "cfd4a20d43555d511f2c01bc43c58a46dd07df51768ad72740ea4b485649ad38",
+      "count": 1,
+      "reason": "Image transfer owner uses different guarded transactions: reserve one reference refresh, persist offset fenced by source generation, and fail/revoke selected attempt. Preserve each CAS, scope and transaction boundary."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "3035a1bff6978b3ac2d95559cb3a3524c5cfb342097397c1a36dc28b19d19cdf",
+      "count": 1,
+      "reason": "Image transfer owner uses different guarded transactions: reserve one reference refresh, persist offset fenced by source generation, and fail/revoke selected attempt. Preserve each CAS, scope and transaction boundary."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "6e23da9adff6bac97ef202d6c55e947a99316e8b77f2b606ba39ef918bd8d505",
+      "count": 1,
+      "reason": "Image transfer owner uses different guarded transactions: reserve one reference refresh, persist offset fenced by source generation, and fail/revoke selected attempt. Preserve each CAS, scope and transaction boundary."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "6f5a5e5d29857fb460291917a1d0934dea1ecad2a99ffe13c08421676d59bb48",
+      "count": 1,
+      "reason": "Canonical message projection fields and runtime_observations event fields describe separate schemas and are consumed independently."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "828774d0002bf72b7d42fc19955a008cbe210494e65c724135e62b32bfd3cfc7",
+      "count": 1,
+      "reason": "Independent signatures carrying event, lifecycle or message selection values; no shared control flow or write."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "0237f9ce9a85c93f1af74ec7de30473a90e0af9dab3db4801ebf35dbf34abd46",
+      "count": 1,
+      "reason": "Protocol property declarations or function parameters across unrelated configuration/query owners, no executable duplicate."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "2aaff1e7185b1c35d9a8cfd7be1deed3c966f1033cfd39a00481e1009c8abd11",
+      "count": 1,
+      "reason": "Protocol property declarations or function parameters across unrelated configuration/query owners, no executable duplicate."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "e4015bc635196aa2a7a1c5d81d2f26ca059a00f36c3c62a36be15fb7521bc8f3",
+      "count": 1,
+      "reason": "Profile evidence validation/aggregation, observation job preparation and peer-sweep state use different structured data and persistence owners; shared parameter syntax only."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "894bdd0d7bf360575915a94534a0c6811c65f3358bfcb50aee5737391af4aea7",
+      "count": 1,
+      "reason": "Telemetry preparation and peer-sweep state carry distinct fields and owners; similarity is parameter syntax, not an identical operation."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "f9d2630c5482179afa1ad35540992d714f71bc34546bde58fc0626ef9c09f9c4",
+      "count": 1,
+      "reason": "Configuration validation and observation preparation validate different domains and outputs; not one shared timer or writer."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "6f34b43d32de08af5a3391e157a11c8cb6c4470b1141faaf1db17fb706a8ccb3",
+      "count": 1,
+      "reason": "Different demand adapters own their dependencies and enforce positive account scope at construction; matching statements do not share work or persistence."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "10aa979a165d610cbf1eb9fd1d86a51b0a493fcaca9609519ba2353b1e1f3bd3",
+      "count": 1,
+      "reason": "Profile pair observation protocol and aggregator implementation intentionally share the same evidence signature; only the latter aggregates."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "0b9b197445871aae9b90665393c738923c1f9b211c93d8b0c476699daf981297",
+      "count": 1,
+      "reason": "Pre-read pacing check and in-transaction recheck straddle acquisition to preserve concurrency and claim fencing; do not remove either."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "e359d514ce37ddd070f8ad4c8e132e121ec12bb0c1fcbe0c71e0c9f986beccc8",
+      "count": 1,
+      "reason": "Overlapping argument lists and telemetry call fields; counterpart has distinct scheduled projection or public tool schema, no shared write action."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "4b6b3ba7c3c7990ad2bc80af7e1f1f5cbe6a34e33c3fd086b9b92ec0296048f7",
+      "count": 1,
+      "reason": "Reaction fact refresh and reaction persistence use distinct producer and stored-fact operations; no duplicate common write."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "50ae7da02e45389864b5cf1f3e7401db4ff88a7a3afa77f8e82f497c55819d13",
+      "count": 1,
+      "reason": "Overlapping argument lists and telemetry call fields; counterpart has distinct scheduled projection or public tool schema, no shared write action."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "5e97ebe1fa8545e8a763440b38525c9edd06d6dad264e91f4465bc22775a462b",
+      "count": 1,
+      "reason": "Overlapping argument lists and telemetry call fields; counterpart has distinct scheduled projection or public tool schema, no shared write action."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "3f34cd5f4fe8b5c0c462c8b34d1a49d4ad0a7d3c87e561d2014f9efd796a08e2",
+      "count": 1,
+      "reason": "Distinct demand owner revision/status handling for read receipts and self-profile cadence; no shared acquisition or timer ownership."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "660c60b3d93cfbebbd3dd9126b95054ffc7969324cb2b8ee10ff216addb6e144",
+      "count": 1,
+      "reason": "refresh_message_facts_once reports completed refresh-cycle counters to telemetry; trace_account_messages forwards user query filters to the daemon. The repeated keyword-call shape passes different values to different owners."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "350c8cc3cd1d6fd857f4c9c92ebd1bda2031d58c88e0160c07dcdf9140c5f81f",
+      "count": 1,
+      "reason": "Different demand adapters own their dependencies and enforce positive account scope at construction; matching statements do not share work or persistence."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "0fc9967a3c52d82f529d977295058f930c0595ea81cd60d46744574e474534f6",
+      "count": 1,
+      "reason": "Independent RPC telemetry payload, navigation token and discovery filters have distinct schemas and consumers; repeated field construction is data shape only."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "0705409bb0d2b8fd30221b8e5c36759ab6d436f510a79736badb13db44aeb339",
+      "count": 1,
+      "reason": "Independent signatures carrying event, lifecycle or message selection values; no shared control flow or write."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "6d4a39a675d862ef3f4cbe6250f5557300f527d1be1a93bd31b4ff4b4601466a",
+      "count": 1,
+      "reason": "Protocol property declarations or function parameters across unrelated configuration/query owners, no executable duplicate."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "9fcb78e92bfeec758b1d3b361b6fab4e9554397815fcb3efeef2103934722be0",
+      "count": 1,
+      "reason": "Scheduled global list query filters and telemetry insertion fields are distinct request and observation signatures; no common action."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "2a77be98df7fd773d002c24299e4d16b4c0c2e619d9781193cf0ca2335d9bb49",
+      "count": 1,
+      "reason": "Finite allowlists belong to separate RPC and delta-gap event vocabularies; overlap is lexical, not shared transition logic."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "b687ed8ee9731e03491206912e42fa6201c97121f638faa58615366511f4e967",
+      "count": 1,
+      "reason": "Separate RPC anomaly and budget-rejected producers each record distinct payload, count failed output under lock; budget payload additionally enforces size."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "c9dbfe3820ea118e18a3d3698c098f8ff1f031d30b75158ce8ab4b6b494a6611",
+      "count": 1,
+      "reason": "Overlapping windows of the same profile measurement payload, not separate copies."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "8d1ff7e98793a9df115d4e935a752ce77f9b816fabb2e888fcc0981e25900771",
+      "count": 1,
+      "reason": "Profile evidence validation/aggregation, observation job preparation and peer-sweep state use different structured data and persistence owners; shared parameter syntax only."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "cdf39b2a764ee79c168266a61cefbf2806a0d6d7e916931d29b90fadf2e7d727",
+      "count": 1,
+      "reason": "Demand observation protocol and implementation deliberately share a signature; policy/owner boundary rather than duplicate implementation."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "35daa733dd38a72a66d2728c760b734f86316bcf20463a77b4554c16c6ff4406",
+      "count": 1,
+      "reason": "Protocol property declarations or function parameters across unrelated configuration/query owners, no executable duplicate."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "4ffc9ab1b2289f2a95363149d08e145c0abdbc76d2da188989552068865477a3",
+      "count": 1,
+      "reason": "Telemetry entrypoints and preparation share explicit field signature for same observation; synchronous insert and queued producer have different durability and return contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "50a48b16077118ff00eaba7639f779038c84cb43597bb63569b9a6dff6757647",
+      "count": 1,
+      "reason": "Telemetry entrypoints and preparation share explicit field signature for same observation; synchronous insert and queued producer have different durability and return contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "5575d22609de55e967e29ae5c79e4330c791f1bcbc6e95dcec325776b7269c59",
+      "count": 1,
+      "reason": "Overlapping ranges of one telemetry stats property/counter declaration; no duplicated producer or timer."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "f1e886cd83dbe2febb5adf51bf1a546da57b5bdb659877387b0273c89625c67e",
+      "count": 1,
+      "reason": "Overlapping ranges of one telemetry stats property/counter declaration; no duplicated producer or timer."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "4881767bf80fb00019dd1f10b2a4b460524391b92d0390dd4ab537eb221121c4",
+      "count": 1,
+      "reason": "DraftCommandOwner drains verification persistence and marks result_persisted false on failure; DraftMessageOwner drains claim release and rethrows non-cancellation errors. Cancellation and error semantics differ."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "a1f5a4516324feb6d87fd87bbc326eb8e783161f6f30326e078b007ffb4a5159",
+      "count": 1,
+      "reason": "DraftSQLiteProjection._source_order_floor reads the draft source-order fence; scheduled_message_time reads a scheduled message timestamp by dialog and queue ID. Their values and absence semantics differ."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "6e92008fc31b9dc34a015721bab5e479b1bf165f8eb5df7ec21a04a1532d6632",
+      "count": 1,
+      "reason": "DraftSQLiteProjection._source_order_floor reads an account-scoped source-order fence; recovery_due_at reads the active account and retry deadline from the runtime singleton. Separate time and ownership meanings."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "264f692bbfee801448c43eeb86374647abb1a8a55068a8ab9f0ee351a82914f6",
+      "count": 1,
+      "reason": "Scheduled _parse_scope validates account, dialog and topic; _parse_item_version validates scheduled queue message ID and expected version. Their inputs and error messages are independent."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "889546d2e8b57fe9168f88fec90dd1a9601a6741339585e73b483a8f7cce45d5",
+      "count": 1,
+      "reason": "Contact-note validate_binding proves the exact physical attempt reached a terminal wire outcome; folder validate_binding performs the corresponding check against its own receipt table and binding predicate."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "366ec4c4f88ff7f73d8bbbdf0606914206fe2ba59664b5229b1ab25b29139d9a",
+      "count": 1,
+      "reason": "DraftSQLiteProjection._source_order_floor reads a draft account source-order fence; the compared daemon, reaction detail or entity profile read owns a different table and value, so their fallback policies must remain independent."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "ecf8fa264229053041f530e7f9dbc0375164f04a4c01ca8e4b6e92ff0bb37a93",
+      "count": 1,
+      "reason": "DraftSQLiteProjection.recovery_revision reads draft status, projection_revision and active account; the compared daemon, folder or scheduled owner reads independently scoped state and revision fields."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "a00d0c892787a041fa19536d2aa79031561b650acbfb15d142cabb51a524c398",
+      "count": 1,
+      "reason": "DraftSQLiteProjection.recovery_revision reads draft status, projection_revision and active account; the compared daemon, folder or scheduled owner reads independently scoped state and revision fields."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "24f6b01ab0f6ad602d9a16e63c22002449fcb671e5f2ac25d3098d754eccb9d9",
+      "count": 1,
+      "reason": "DraftSQLiteProjection.recovery_revision reads draft status, projection_revision and active account; the compared daemon, folder or scheduled owner reads independently scoped state and revision fields."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "67891f5fda4083db1603c4b7fc96e5f79d18d75d3f6d1ba23005cb2382aa04de",
+      "count": 1,
+      "reason": "DraftCommandOwner and ScheduledCommandOwner initialize different scope locks, preflight or postflight callbacks and scheduled mutation fence; constructor wiring and account-bound lifecycle are independently owned."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "a71abc7da488e7aff9bcbc91d6d8385724a878e578127ea1b32b3c17025c8fe3",
+      "count": 1,
+      "reason": "DraftSQLiteProjection._source_order_floor reads a draft account source-order fence; the compared daemon, reaction detail or entity profile read owns a different table and value, so their fallback policies must remain independent."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "ebdef71523089b8354a7fa429dbed40157d2202da39123404d3c3011ca5320b7",
+      "count": 1,
+      "reason": "DraftMessageOwner._claim_with_custody drains a cancelled claim and releases any acquired token; _publish_snapshot drains a cancelled publication before propagating cancellation. Their storage effects and compensation differ."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "c6996276d6065ae664de988d7cb86c039dd83ae874b2cc2eb1bce77af429ad1b",
+      "count": 1,
+      "reason": "DraftSQLiteProjection.release_recovery_claim restores the exact draft claim token and its due floor; profile mark_section_failure or mark_core_failure defer profile cursor work with distinct section creation policy."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "f974a6e766326e9a2d3a687b92475cebed8b3e4eaaa82cd09b50bb3ceef97c31",
+      "count": 1,
+      "reason": "DraftSQLiteProjection.release_recovery_claim restores the exact draft claim token and its due floor; profile mark_section_failure or mark_core_failure defer profile cursor work with distinct section creation policy."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "3c6e12afe05ad6fa60fdfee1212b56ff2f4e60b4ebfb22d3ceef1f1baac1a723",
+      "count": 1,
+      "reason": "ColdBackfill.run_slice advances cold self-search scheduling, whereas DraftMessageOwner.run_slice claims and applies account-wide draft recovery under its snapshot lock. Both validate coordinator budgets but own different work."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "b634349b905049176af1aa399338864674feda7a30c224bfc89be5c02ded5ee1",
+      "count": 1,
+      "reason": "The contact-note command owner, DraftMessageOwner and ScheduledCommandOwner wire independently owned clients, stores and gateways; overlapping constructor assignments do not encode a shared operation."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "ea9079df750536369e17ff56c4a1e48a14a4d0b3ae0ab135a8e49aec21711036",
+      "count": 1,
+      "reason": "Contact-note bind_attempt attaches an attempt to pending note receipt; folder recover_binding classifies an interrupted folder attempt as unknown and schedules verification. Different operations and transaction outcomes."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "8bc0c0edc499d443fec4eae3ba5718070f2f2613869eae545be0d2070c4ba0b2",
+      "count": 1,
+      "reason": "read_note projects authoritative full_user.note fields and coverage; read_note_command_state additionally reads provenance and user.contact eligibility to validate commands. The query results serve distinct read contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "6ddfe4a973316b6d7e57e7c4d974a6b6f93f5e08d5d9f068fed190255b053b72",
+      "count": 1,
+      "reason": "Draft _parse_scope accepts explicit None account as the current account and rejects subdialogs; scheduled _parse_scope validates its own account, nonzero dialog and optional topic with distinct error text."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "43ef4eee0c7891ac08363d67b49ea0a9e82d10d01eecd61ab7ad8966999e2727",
+      "count": 1,
+      "reason": "DraftCommandOwner and ScheduledCommandOwner initialize different scope locks, preflight or postflight callbacks and scheduled mutation fence; constructor wiring and account-bound lifecycle are independently owned."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "5f385099c55627f7f18bc8219a35841a28bdb36aeff6e620cab0da8646f615c3",
+      "count": 1,
+      "reason": "Draft RuntimeObserver protocol declares the callback interface; DraftMessageOwner._record invokes the injected observer with content-free lifecycle fields. Interface and invocation are not duplicate operations."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "8a2ccf8511415f88e6911b0f8573b392f951ec39a4fe2303d8d4234af2aff33c",
+      "count": 1,
+      "reason": "DraftMessageOwner.request_recovery persists a new recovery reason before offering demand; _release_claim restores an owned claim with its token and due time before offering demand. Their write ordering and scope differ."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "e382a9d40c79074e68b8596ec65e3c6977fb5f171530f61a6162e8143ec1e07c",
+      "count": 1,
+      "reason": "The contact-note command owner, DraftMessageOwner and ScheduledCommandOwner wire independently owned clients, stores and gateways; overlapping constructor assignments do not encode a shared operation."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "b5c66f48a7f19523f4313094b7b8df3afd2378cb94eea0c8e4427aa29e87c177",
+      "count": 1,
+      "reason": "DraftSQLiteProjection.recovery_due_at reads an account-bound draft recovery deadline; folder SQLite snapshot read reconstructs folder projection state. The selected fields and ownership differ."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "f1863760500939f236944c296ed8b262a7905c63b169485d40e6d14b81d91e72",
+      "count": 1,
+      "reason": "ScheduledCommand.fingerprint describes a scheduled write payload; profile membership code computes membership change signals. Similar syntax does not represent the same domain operation."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "17a5d908fe7830eb4eb1b4fa49588808619ffa34d8cb5ef89be2ad7ab3d6c76f",
+      "count": 1,
+      "reason": "TRACE_ACCOUNT_MESSAGES_OUTPUT_SCHEMA.groups[].evidence describes a trace evidence record (dialog/topic, message_id/sent_at and authorship fields); MESSAGE_VIEW_SCHEMA.composition describes a normalized message body (entities, reply_to, media, suggested_post, rich_message and reference gaps). Shared object/type syntax serves separate record roles."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "7fe18f158de22b64a69e1042a78c454ef044f34b738fd598f97f1e98a6639d79",
+      "count": 1,
+      "reason": "TRACE_ACCOUNT_MESSAGES_OUTPUT_SCHEMA evidence rows include untrusted rich_message plus availability/status evidence; MESSAGE_VIEW_SCHEMA.composition carries the normalized body and its media/reply fields. rich_media_reference_gaps is the shared imported sub-schema; rich_message_status has distinct allowed states (trace includes unknown, composition only absent/complete/partial)."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "62f4f630ca41c385d14ff676da990a245c3d9fc178055b5af0000e569c83fd95",
+      "count": 1,
+      "reason": "Account trace evidence uses dialog_title/dialog_type/topic_title, message_id and sent_at to identify authorship evidence; MESSAGE_VIEW_SCHEMA.composition uses formatting_text, effect_id, no_webpage, invert_media, completeness and normalization_version to describe message composition. Same primitive schema forms have different owners and consumers."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "c04c574c0bc0781be712f915cc531a14eec2dda6a499649f95f666eb6be5f25b",
+      "count": 1,
+      "reason": "TRACE_ACCOUNT_MESSAGES_OUTPUT_SCHEMA evidence has source/evidence_kind, topic identity, effective_sender_id and authorship_basis; GET_MY_RECENT_ACTIVITY_OUTPUT_SCHEMA.context has neighboring message ids, sender names, out direction, availability and relation labels. The overlapping dialog/message identifiers join distinct evidence and context records."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "fa91659673a2490ab942ba73341ab128fbe6a82387d23cdeef5b551db919c156",
+      "count": 1,
+      "reason": "Account trace evidence dialog_title/dialog_type/topic fields identify where an authored message was observed; conversation-change events use time_basis, dialog_id/title, optional message_id/version and summary to describe a change event. Shared nullable title/id types do not make the event and evidence records interchangeable."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "2d957bf8943a46d5305a573d575f5e4340b0eb226ee5b0c66615c0af19ea4147",
+      "count": 1,
+      "reason": "Account trace evidence carries topic_title, message_id/sent_at, sender identifiers and authorship_basis for authored-message provenance; conversation-change output carries pagination counts, has_more, next_navigation and truncation/coverage. They occupy different nested object contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "dc7a8be22e5d73a53815a3ec62a2573724e9c77982dbcba34feedeb8d4ce8973",
+      "count": 1,
+      "reason": "TraceAccountMessages accepts account/user, exact dialog/topic, coverage goal and trace grouping/view fields; GetMyRecentActivity accepts a sent-time window, dialog kinds, text filter and optional neighbor context. The matching sent_after/sent_before fields are the same UTC bound role, while the surrounding queries and outputs remain distinct MCP contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "63e77dd447c411df0b430fc867e5f0a0d9a79122c15e0b2781174a3eee26915f",
+      "count": 1,
+      "reason": "TraceAccountMessages selectors bind an account-authorship trace, with exact topic, sent-time and grouped-view options; ListConversationChanges selects event kinds, dialog and RFC3339 event-time bounds with page_limit/navigation. Both expose an exact dialog selector, but their time/event and account-authorship semantics differ."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "f46729b4fe954efea07c0aed701136ce9caad6c935d65b1f63e5bcd332e0494b",
+      "count": 1,
+      "reason": "MESSAGE_VIEW_SCHEMA identifies a canonical message with msg_id, sender, direction/service action and Telegram sent-time; activity comments identify a per-comment authored message with dialog name/category, text/content, history_sync_state, reply_count and reactions. The shared sent_at field is nullable in activity because retained comment timestamps can be unavailable."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "d0b1670215948c0950acbb0ae74cd75f728c2faffe8294095e40fb6832da952f",
+      "count": 1,
+      "reason": "Activity context entries expose sender_id/name, out, availability, Telegram-content status and relations for chronological neighbors; MESSAGE_VIEW_SCHEMA composition exposes rich-text status and media rendering flags. The neighboring context record and normalized message body intentionally carry different properties."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "920a2b5177bec2b7c17778a1e445dfc25fe67ec0bb001f067d5ba80840a163cd",
+      "count": 1,
+      "reason": "GET_MY_RECENT_ACTIVITY_OUTPUT_SCHEMA.context uses message-id/time/sender/relation fields for supplemental neighbors; _HISTORY_ENTRY_SCHEMA records draft history_id, presence, archived_at, restorable and restore_reason. Shared nullable observation/time fields have different meanings and lifetimes."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "5263df0af7574668e76982ed1ea6661b94d453a962fce159959740e495532b6b",
+      "count": 1,
+      "reason": "Within TRACE_ACCOUNT_MESSAGES_OUTPUT_SCHEMA, coverage_bounds describes exact dialog/topic and sent-time query filters, while resolved_account describes confidence, account identity, candidate ids and aliases. The detector windows are separate properties of one response, not a repeated property block."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "af3a5a4d11f3aab0ea4e0ca15efc78f3ad51d68ad9133c564d8c599e37f07dd8",
+      "count": 1,
+      "reason": "Within TRACE_ACCOUNT_MESSAGES_OUTPUT_SCHEMA, coverage state/count fields report trace completeness; gaps[] has kind/severity/dialog/topic/detail/action fields for actionable omissions. Both are independent nested response sections with different required keys."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "280b381fc57354023c3d874288c350490c72bb3ef6688477867b50b4dd682f42",
+      "count": 1,
+      "reason": "The account-trace coverage's known_common_chats property calls common_chat_trace_schema(), whose separate declaration defines peer_kind/id/title/username and chat flags. The shared lines are adjacent declarations within the trace coverage schema; the named property is a reusable nested schema hook, not a second copy of its fields."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "36f0f6001768babecaf2b92c866ac002bbc3a59197d53bd862e12b9ec3ab00f7",
+      "count": 1,
+      "reason": "get_usage_stats and get_sync_status both declare readOnlyHint=true, destructiveHint=false, idempotentHint=true and openWorldHint=false because both read persisted local service data without remote mutation. Their output schemas and daemon methods are distinct."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "d3d76ed202c293e69fa720549259e0ba4fcdee50036ae04c7b416841eafdaba4",
+      "count": 1,
+      "reason": "Within GET_DIALOG_STATS_OUTPUT_SCHEMA, top_mentions and top_hashtags each are arrays of {value, count}; one value is a mention and the other a hashtag. Their shared item contract is deliberate, while top_reactions uses {emoji,count} and top_forwards uses peer_id/name/count."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "5fcdbf5dd8aceb9a75a7c958565ba29f46346a54c25e7baac50d3045846c2b2e",
+      "count": 1,
+      "reason": "TRACE_ACCOUNT_MESSAGES_OUTPUT_SCHEMA provenance carries source/query_basis/coverage_goal and trace cache-write/direct-chat facts; GET_DIALOG_STATS_OUTPUT_SCHEMA carries top_reactions/top_mentions/top_hashtags/top_forwards section summaries. Both are object-valued response sections but describe different tool outputs."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "4dec4515ad98009cceb3899c4f16e1a64b1059d4144f936600a352cb2c42e26a",
+      "count": 1,
+      "reason": "TRACE_ACCOUNT_MESSAGES_OUTPUT_SCHEMA provenance/query bounds records the trace's authored-message filters; GET_DIALOG_STATS_OUTPUT_SCHEMA count/section_counts records aggregate output cardinality. The schema windows overlap structurally but no property names or meanings are duplicated."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "6c3bb0933a733709b4eb11c189288d1dca333f500d74b433a455315421eba980",
+      "count": 1,
+      "reason": "submit_feedback output fields (has_context, has_model, has_harness, follow_up_available, tracking_id, status, message) describe feedback acceptance; GET_USAGE_STATS_OUTPUT_SCHEMA fields (summary, empty, total_calls, distributions) describe persisted telemetry aggregates. Their adjacent object-property shapes have no shared tool contract."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "8b559667db9d042c854881442101b47a31eeb3091fcdf3d794ecf8c17b6fd037",
+      "count": 1,
+      "reason": "Feedback response status/message and optional-context flags report one submitted feedback receipt; usage statistics total_calls/distribution/page-depth fields report a time-window aggregate. These are separate payload owners despite matching primitive JSON property syntax."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "46f0407b97739a820595cf5d33e32829e7baa2420af37df0f33ec124a61ca58a",
+      "count": 1,
+      "reason": "Feedback output's tracking_id/status/message fields describe the feedback queue receipt; usage stats' tool/capability/contract/error distributions and max_page_depth describe aggregate telemetry. No field or consumer is duplicated."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "67ba53bc13a6b7a831b90244a1a776fcefd8be8cb4a7aec12af7948c3c8b8d66",
+      "count": 1,
+      "reason": "The feedback receipt schema's optional-context booleans and status/message are distinct from GET_USAGE_STATS_OUTPUT_SCHEMA's filter_count and nullable median/p95 latency. They share JSON type declarations only."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "0e332fd80a4ba57f5881aed89ee102e1dbf0796152dda0eb6da50a810f0ae18b",
+      "count": 1,
+      "reason": "DRAFT_CURRENT_SCHEMA describes current presence/expected_version/content omission/uncertainty; _HISTORY_ENTRY_SCHEMA describes archived history_id, restorable state, restore_reason and archived/source-order times. Shared rich-message/status fields preserve the same content representation, while presence and omission semantics differ by current versus archived state."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "71cd73dbae8796c04858dd3325cfbd6669ee12b866ff9e50f6badb04a7ce5c27",
+      "count": 1,
+      "reason": "_HISTORY_ENTRY_SCHEMA reports archival/restoration metadata and content_included=false; MESSAGE_VIEW_SCHEMA composition reports normalized Telegram message facts such as formatting/effect/webpage flags and normalization version. These are draft-history versus message-content contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "640d11ceda8bc44388f032c4f9065bee2958fb8fd185a1201d97ee3cbebd5f28",
+      "count": 1,
+      "reason": "MANAGE_DRAFT_OUTPUT_SCHEMA reports outcome, mutation dispatch, persisted result and operation-confirmation status; scheduled-message output reports its scheduled-item identity/state and publish/cancel result. Both receipts need safe mutation outcome facts, but a draft remains unsent while a scheduled item publishes at its selected time."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "d3cf63fc86b0236b13e339ce06b1082e8c5a62f4a7d4ba806f0d7a6ad6c4e5e7",
+      "count": 1,
+      "reason": "MANAGE_DRAFT_OUTPUT_SCHEMA verification distinguishes post-write snapshot/preflight and draft confirmation; scheduled-message result fields identify its own native item and scheduled execution. Shared verification/status structure preserves uncertain-write reporting across distinct Telegram operations."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "437932e83a6160fabbbe958d3bbe47490740ef4e703604101b9bb146237caa57",
+      "count": 1,
+      "reason": "MESSAGE_VIEW_SCHEMA.reply_context_ref describes one message's reply target and inclusion status; GET_SYNC_STATUS_OUTPUT_SCHEMA automatic_group_sync describes eligibility/reason/fresh Telegram total/retry time. Both are nested objects with required fields but distinct message versus synchronization meanings."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "8baf03e0527e44c911de2aec244c4cd02b83d796840ffdb34d094dd194a2ef4e",
+      "count": 1,
+      "reason": "structured coverage schema status/completed_at/age_seconds/complete reports a retained projection's freshness/completeness; GET_SYNC_STATUS_OUTPUT_SCHEMA access_lost_at/revalidation timestamps/action reports dialog access and next operator action. These are different coverage and access sub-contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "193362fb969a9d2363e37c0d93f3b2bec56db372337f3b7b3219dde75f5c2eb8",
+      "count": 1,
+      "reason": "The folder-refresh coverage fields (coverage, last_attempt_at, last_outcome, next_retry_at, consecutive_failures) report folder projection attempts; GET_SYNC_STATUS_OUTPUT_SCHEMA fields (sync_coverage_pct, access_lost_at and access revalidation timestamps) report dialog history/access state. The similarly nullable timestamps have distinct owners and meanings."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "d00d1c3516ef7f73447d321263c037acc6ff13ae66cea7840bbc1b649e25ebb3",
+      "count": 1,
+      "reason": "Account Trace projects dialog-resolution failures into a trace error and preserves has_filter/has_cursor for its navigation contract; ListTopics handles saved-messages exclusion, dialog-not-found wording, and its own retry action. The shared resolution projection branch has different tool-specific error envelopes."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "d3c0311734912f96dd06362784d35310985ae525105d7f80920839999f15c090",
+      "count": 1,
+      "reason": "manage_contact applies contact identity and verification semantics to a contact update; manage_draft applies expected_version/history and rich-body semantics to a draft. Their connection and daemon-error shell is shared around separate mutation contracts."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "a36050040152fe9bb7782c86ed76e80d60f751dbcb31b0700aa750440561b0c9",
+      "count": 1,
+      "reason": "manage_folder updates a native folder and returns the daemon folder result; manage_draft projects a native draft write and uses draft-specific uncertainty/operation receipt fields. Same-key retry guidance is common safety behavior for separate write models."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "5aab6202a6b18485ea3ea5e3e5281d6bef81774ff59f448f5e95b877d891dd24",
+      "count": 1,
+      "reason": "submit_feedback sends feedback text/severity/context and synthesizes an accepted receipt; mark_dialog_for_sync submits an enrollment mutation and returns daemon sync state. The matching connection/request guard does not duplicate either tool’s domain operation."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "d801151621517ca9f986a2c696a53f9362bfc0179ee55fdf3663658c712d3193",
+      "count": 1,
+      "reason": "list_conversation_changes accepts event filters and navigation and returns a paged event history; mark_dialog_for_sync accepts one dialog and an enable switch and persists enrollment. Their similar tool wrappers serve unrelated request and output contracts."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "5d276ea4a419d873b35c550c8f9a588c78d24cadb93ea3e240ed3a6f492bac8b",
+      "count": 1,
+      "reason": "TraceAccountMessages validates an optional dialog selector plus topic scope and mutually exclusive account selectors; entity-info validates its entity-id/selector input for universal peer lookup. The shared validation shape enforces different fields and invariants."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "12ffef9815196e4e171c9120997db7e45842c804daad92207224030532d1ef13",
+      "count": 1,
+      "reason": "get_draft performs a local read and returns the retained current/history projection; manage_draft dispatches a write, projects the operation result, and preserves unconfirmed completion. Their shared daemon request/response handling is bounded by read versus mutation behavior."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "f5a08070e799492043ba302380541800761fa34ad254ed81d82c926f4170a2c0",
+      "count": 1,
+      "reason": "trace_account_messages forwards account authorship, topic, grouping, coverage-goal, and navigation selectors, then handles resolution errors with filter/cursor metadata; get_my_recent_activity forwards time, dialog-kind and text filters and structures authored-message comments. The transport shell does not merge their distinct query guarantees or response shaping."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "3068fe21023c18213644e2e264061fef936e9a74927988ec57d60b4dc97916a7",
+      "count": 1,
+      "reason": "get_dialog_stats resolves a natural or exact dialog selector and requests aggregate counts; mark_dialog_for_sync sends an explicit enrollment toggle and returns sync-state facts. The similar daemon call/error branch wraps separate read and mutation contracts."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "99414729eaf3204efff523c5398d8756851bfa07fa815b08f659c8a1e782018e",
+      "count": 1,
+      "reason": "get_dialog_stats may resolve dialog ambiguity and builds aggregate statistics; submit_feedback sends a feedback record and constructs an acceptance receipt. Their daemon-unavailable handling is standard tool transport behavior."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "ec432d2c6586e1f85b0f0d966eed5f1d217c68c755bc6d49b7a79e0ed3209cad",
+      "count": 1,
+      "reason": "get_folder reads and projects a selected local folder; mark_dialog_for_sync changes persistent dialog enrollment and returns sync action facts. Matching request/error scaffolding surrounds different local state operations."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "7a15945efb3fe3f130c75c3edfc2aa1b37865cf0e8a762b14fa2aba7a8a10e60",
+      "count": 1,
+      "reason": "list_contacts reads the retained contacts catalogue and returns it; mark_dialog_for_sync mutates sync enrollment and returns daemon-reported progress/action. Their shared daemon-call shell carries different request methods and result types."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "76cb619f2b08c3b00ab000c4f1b4e91d2925cd380e5a511c49fd8a4a4d59fb5b",
+      "count": 1,
+      "reason": "_attach_trace_item_content removes daemon wrappers and emits the trace content/media envelope only when source text or media exists; _comment_content guarantees an empty-body text wrapper for activity compatibility. Their content-kind decisions deliberately differ for empty messages and have different output owners."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "db21923851569f3492bcea274033de6705fabfdd35adb8bdcceacf362f5a52bc",
+      "count": 1,
+      "reason": "trace_account_messages forwards account/topic/grouping and coverage arguments and reports navigation-aware errors; get_my_recent_activity forwards time/dialog/text filters and projects chronological activity rows. Both preserve daemon error handling for separate MCP query surfaces."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "e109beec7696cd9324cf8756eaa3191e5dd593d2af2abd6298eda3186b54aa6f",
+      "count": 1,
+      "reason": "TraceAccountMessages carries account, authorship, time, topic, grouping and pagination selectors; GetDraft carries a concrete dialog/topic/account and optional history id. Shared dialog/account field types do not duplicate the request contract."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "1ed369bbb6561aaf5ea3a0bd8990ec3d05ecc9df76bae0bf1291c24a82387bb1",
+      "count": 1,
+      "reason": "trace_account_messages is a read that can request bounded visible sampling and exposes a trace schema; mark_dialog_for_sync changes enrollment. Their tool metadata differs in open-world and mutation posture as well as daemon operation."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "1dc50ec791de5d105dad9132e38478c69712a50c81f813cc97976adc18a1b03d",
+      "count": 1,
+      "reason": "get_my_recent_activity is a filtered own-message reader with an output schema for comments and navigation; list_conversation_changes is a paginated event reader with event-time and event-kind filters. The tool registration fields share only the common read-only MCP annotation contract."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "7ef236cd872078970da625b133790cc66ee89d831d320194e644f28a49388591",
+      "count": 1,
+      "reason": "get_my_recent_activity returns own-message activity with comment counts, reactions and navigation; entity_info retrieves a universal peer profile with identity/access facts. Their read-only tool metadata is a shared annotation pattern."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "13d09819d0ea83f53daea0c22e9b169aa4f9fccb0abbdae6e23bd70dd3cee17b",
+      "count": 1,
+      "reason": "list_dialogs projects a page of directory entries with stale-snapshot warnings; get_sync_status validates and projects one dialog’s canonical sync and access state. The similar structured_result tail returns distinct data and count semantics."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "2f98042f517e1c0658a79c2d377971ea54f9e440d1926aa863ea4bc436841918",
+      "count": 1,
+      "reason": "get_draft is an idempotent local read; manage_draft is a non-idempotent native draft mutation with version checks and uncertain-write handling. Their annotations intentionally declare opposite read/write safety."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "8c3b70c7df0ded86c82bebc529f29872c46f5a09c0a43f8a29c0d64866427f43",
+      "count": 1,
+      "reason": "submit_feedback writes a feedback receipt without Telegram mutation; mark_dialog_for_sync changes persistent history enrollment and returns sync state. Their shared daemon-call shell surrounds distinct local mutations."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "5b13c172593c7f309838b12985345d24fe5a076fef31eedc4292dc944417c7d6",
+      "count": 1,
+      "reason": "ManageDraft.validate_action enforces operation_key, expected_version and restore/history_id coupling; entity-info selector validation checks entity selection constraints. Both raise on invalid MCP arguments, but the fields and invariants are different."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "2dfc5e7eaae68a75c27c193163ecffad91ee8867deef0afc4292114211d3716b",
+      "count": 1,
+      "reason": "list_contacts calls the contact-catalogue RPC and returns its response; get_draft builds a request from concrete dialog/account/topic/history selectors, applies draft-specific error projection, and omits nulls. The shared daemon read wrapper serves distinct inputs and outputs."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "8ec4567f4923304e051c6549d97855e692ae2d92366ec9f09de837b30804dfc4",
+      "count": 1,
+      "reason": "get_draft selects a locally retained draft/history state and returns its current snapshot; manage_scheduled_message submits a scheduled-item mutation and returns its native item receipt. Their request guards and response processing reflect separate local/Telegram state contracts."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "f08538b99fbd4a8e06969b3d0215e28475bd3701f4efb5ca4dd1095a4a565757",
+      "count": 1,
+      "reason": "get_draft returns current and archived draft state through a projected response; get_folder reads one retained Telegram folder and preserves its folder response. Similar daemon wrappers do not duplicate their selectors or projections."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "9133a73df67cf7703b672dbc107525335b1aec27a55d9dc997f732d9ea586e96",
+      "count": 1,
+      "reason": "get_draft registers an idempotent local read with GET_DRAFT_OUTPUT_SCHEMA; manage_scheduled_message registers a non-idempotent write with the scheduled-message receipt schema. Shared MCP registration syntax expresses opposite user-visible operations."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "dcb7814d08710f89d85db80b866a85fca47f3dca393dfa9b9ab449c35b8b5c45",
+      "count": 1,
+      "reason": "MESSAGE_VIEW_SCHEMA composition fields describe normalized Telegram body formatting and references; activity’s matched lines describe the time-window and local-match fields of its query result. These are separate composition and activity-envelope contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "e9ba170bfbafd75a5aef678990401218ceb2528f4c611d53d19942b32303987c",
+      "count": 1,
+      "reason": "MESSAGE_VIEW_SCHEMA composition reports rich text/media normalization; GetSyncStatus reports sync progress, history coverage and access state. Matching JSON type declarations do not make message-body and acquisition-status properties interchangeable."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "6472776cee0eff42042a16211dd9ce4736dff57bc7d6d43b7baceecb4b4198f2",
+      "count": 1,
+      "reason": "Account Trace’s group evidence requires trace source and message authorship identifiers; contacts output describes saved contact identity, display name, username and local note state. The shared nested-object schema syntax owns distinct records."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "06e60e1dd2a2432b41b30a4bd2404b9194e03cea10cfabb360339f16ec0fd3ba",
+      "count": 1,
+      "reason": "Account Trace dialog summaries identify where matching message evidence was observed; draft history entries identify archived native draft states with history_id, restoration metadata and omission status. Shared id/title/time primitive schemas have separate owners."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "1a6e51763ba7d2df6029804190122f8345ac5241f6746976059818bbfe2c6775",
+      "count": 1,
+      "reason": "Account Trace dialog summaries identify where matching message evidence was observed; draft history entries identify archived native draft states with history_id, restoration metadata and omission status. Shared id/title/time primitive schemas have separate owners."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "5b444f38554a82970d6c6bec986f0ad7d84a869d45a4f0b051e9fccef6c806cf",
+      "count": 1,
+      "reason": "Account Trace output structures retained authorship evidence; entity-info returns a peer inspection result and typed profile capability facts. Shared field-schema syntax supports different tool payloads."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "8a022f64d2d052af91a81acd89a7196b59f765c108810dcfe838866d2bacec42",
+      "count": 1,
+      "reason": "Account Trace coverage/gaps describe evidence completeness and actionable missing message scopes; feedback output describes receipt status and context flags. The overlapping object property blocks carry unrelated result meanings."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "3a03c113381a267fbf25cbcaba5a28e452f75f0848dc3b1d3040f9e170ca6cbb",
+      "count": 1,
+      "reason": "Account Trace coverage/gaps describe evidence completeness and actionable missing message scopes; feedback output describes receipt status and context flags. The overlapping object property blocks carry unrelated result meanings."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "4f6a722049e7ed7f3a4699871d06fd23e579ecc322d29371c11cbb899e8ceaba",
+      "count": 1,
+      "reason": "Account Trace evidence marks account authorship and local trace provenance; search-hit schema describes a text-match excerpt and hit locations. Shared message fields serve distinct result roles."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "e36ac8166aa352f2b1bc7b1a90527d3eea1f01dbade82e2cc09acaea1f8894d3",
+      "count": 1,
+      "reason": "Account Trace coverage reports sampled/observed authorship evidence and trace provenance; GetDialogStats coverage and section counts describe the retained history horizon and category aggregates. Shared status/count fields have separate units and meanings."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "a828b218769159af0eaf0db865563a778ea07f3d300989455ed0a42f9bc7a1da",
+      "count": 1,
+      "reason": "Account Trace coverage reports sampled/observed authorship evidence and trace provenance; GetDialogStats coverage and section counts describe the retained history horizon and category aggregates. Shared status/count fields have separate units and meanings."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "ac27df62690086a45b4f6593ded5d649ed0357dbc8c7ae8b6a1eb0b6aa387157",
+      "count": 1,
+      "reason": "Account Trace coverage reports sampled/observed authorship evidence and trace provenance; GetDialogStats coverage and section counts describe the retained history horizon and category aggregates. Shared status/count fields have separate units and meanings."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "4867074cdd7750546234439d811ff86ffcf455e3b8cf244c50a95e8d7b413143",
+      "count": 1,
+      "reason": "Account Trace coverage reports sampled/observed authorship evidence and trace provenance; GetDialogStats coverage and section counts describe the retained history horizon and category aggregates. Shared status/count fields have separate units and meanings."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "4721bd73fa8fcbbae18093027c41e71d122b9398e5ae0644af73ac58056d33bb",
+      "count": 1,
+      "reason": "Account Trace coverage reports sampled/observed authorship evidence and trace provenance; GetDialogStats coverage and section counts describe the retained history horizon and category aggregates. Shared status/count fields have separate units and meanings."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "21ca00ee3bfaa2a3c71b42421e4d6b92877a2b851499b7715f71a420635b2996",
+      "count": 1,
+      "reason": "Account Trace reports authorship evidence for selected messages; GetSyncStatus reports persistence/enrollment, history progress and access. The matched identifiers/status primitives are attached to separate records."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "f65f7ef01d9f3e78b2227e3fa4635d9650b80213e1cff04e85c4f49542dfa8b1",
+      "count": 1,
+      "reason": "Activity’s sent-time bounds describe the authored-message query window; stats’ nullable timestamps report telemetry history and latency measurements. They share scalar types but express separate time axes."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "bf25fcb575bf0823d51e6f00e47030ce9ee071af2c255cc0a450d7f34996bd81",
+      "count": 1,
+      "reason": "Contact catalogue output describes retained contact identity; draft output describes current/history presence and whether native draft content was included. Both can carry object-shaped content but have different lifecycle and restoration semantics."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "0f18cdbfbb510c7a77b20f1c536d96934da62dc9f56daab8236acee0a77ded22",
+      "count": 1,
+      "reason": "Conversation-change events use dialog/message identifiers and event summary/time to describe an observed change; usage/dialog stats use counts and time horizons to report aggregates. Their scalar property syntax is not a shared event schema."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "623c39381b6c10c067ba7d1b5902282ee97ea88ccfab3a1e43649f24b24b585e",
+      "count": 1,
+      "reason": "Conversation changes are a paginated event feed with event kinds and event-time bounds; sync status is one-dialog acquisition/access state. Shared dialog id and history-state names represent different facts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "ae6bd84e8d7ecb422fe90f64334a45474e9db0eb9a2d0be09d95fa7dfd69406d",
+      "count": 1,
+      "reason": "Conversation changes are a paginated event feed with event kinds and event-time bounds; sync status is one-dialog acquisition/access state. Shared dialog id and history-state names represent different facts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "aa6bd20876495d8ce3e83e7a3a9804948ce521de6316f49df6bb54b4be709148",
+      "count": 1,
+      "reason": "Conversation changes are a paginated event feed with event kinds and event-time bounds; sync status is one-dialog acquisition/access state. Shared dialog id and history-state names represent different facts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "f0d7ea5eb960e64dc1cd28406fc669c3555e80c7c9b37350d8c33df6df1bb281",
+      "count": 1,
+      "reason": "Draft history times record when a retained draft state was observed or archived; dialog stats observation_horizon_at records the age boundary of local message aggregates. Same timestamp primitives have unrelated measurement bases."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "bf9590ecfa838a2d77fff411c1611decbfec723792580f7fd1fc4b797af3acb8",
+      "count": 1,
+      "reason": "Draft schemas describe current draft presence/content omission/history; sync schemas describe message history enrollment, coverage and access evidence. Their shared enum/integer declarations serve different state machines."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "3b536bc8a42ebd63ef1b21ad3c349f34723aca4ccc0a682c6a17d4bafa7b2186",
+      "count": 1,
+      "reason": "Entity-info reports profile identity and capability facts; dialog stats report aggregate reactions, mentions, hashtags and forwards. Their nested count/status fields belong to peer inspection versus analytics."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "833919dad60d5d2ac4c3b23c394896e30243bee81797632e5da03e151980dda2",
+      "count": 1,
+      "reason": "Folder output reports native folder identity, title and membership; stats output reports aggregate message-history coverage and analytics. The overlapping status/count primitives are not the same projection."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "f8952c31c5f87adb248bba1c6773ab74a2041f143842528f6a64edf36cada2c4",
+      "count": 1,
+      "reason": "Search-hit fields locate matched text in a returned message; dialog-stat fields count aggregate categories. The shared value/count scalar form does not duplicate a search-hit item."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "07d2490a5d91b9cc8b71b4261340abc57d9f3a25698f04ca914d55c0aadac5a5",
+      "count": 1,
+      "reason": "The visitor initializes distinct alias sets for different imported symbol namespaces; combining them would lose categories used by later checks."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "15bef439d0ebcc4b071af6203ed3cf795ec5ee9c7b6576d5d9f9a244fdd2d643",
+      "count": 1,
+      "reason": "The message checker’s canonical message fields and transaction gate’s bootstrap migration exceptions are independent declarations with different consumers."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "1871f4cb9a0791b6be6bfec6bb548b8e42d36adfd6f4aadb2cb733081dba15f8",
+      "count": 1,
+      "reason": "The import checker lists source paths allowed to import this dependency; config parsing defines scheduled-message fields and validation. They have no shared runtime behavior."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "1ec1e75cd8b856fda40c08241e776c7033441de4aa1977e346200b2876378ab3",
+      "count": 1,
+      "reason": "ALLOWED_IMPORTER_PATHS declares dependency ownership; the message checker declares canonical message projection fields. These are independent contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "2482a847a90f0aba1d7fee95c9b4ab1f02e9bd62bb953351d860c40ec1e40819",
+      "count": 1,
+      "reason": "The detector matched overlapping ranges in one violations_for function. The rule-specific analyzer call list appears once; the ranges are not two executions."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "39c2f948da869fdd5249060c736f25c05025454af37326e0e80d7efb3a981e89",
+      "count": 1,
+      "reason": "The import checker lists permitted source import owners; profile_history defines profile-change fields and projection. The data declarations have separate consumers."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "5a4db6bc2498e70023e9cd2346ea56e83e4187c8759168fb045062133b3d7706",
+      "count": 1,
+      "reason": "These visitor methods handle different Python import forms or owned dependencies; each records a separate alias namespace and diagnostic."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "6431047840acf9564f4f69a1d187e5004507471689a330fcc5eab7d2e7f3165f",
+      "count": 1,
+      "reason": "The detector matched overlapping slices within the single _PRIVATE_SENDER_SEAMS declaration. The tuples enumerate distinct approved owner/method/receiver triples."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "73ec43448b25d9966c0ea53df2beeb55e84e567dc234f74b0816a1c3e61bed76",
+      "count": 1,
+      "reason": "Tool-call and prompt expectation checks share the already extracted text-membership primitive, but decode distinct MCP result schemas and use different expectation field names. The remaining adapter code is action-specific."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "74cb47b1afd57aa46f15206e63ed72fad08998c1b58e886310425a786f43c2ba",
+      "count": 1,
+      "reason": "The checker declares canonical message projection fields; telegram_rpc_consumers declares RPC demand contracts. The list entries have distinct meanings and owners."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "8483c53d8f58f9c984fff38594424f282622e470484703db15b744658e5763be",
+      "count": 1,
+      "reason": "The message-boundary assignment visitor tracks tainted message content; the Telegram RPC visitor tracks transport aliases. Their AST visitor state and effects are separate."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "89fdea4b7a45ba8d18c2fdedc04c1063bb10f7cdd80831b22aa90e9ef00b10a7",
+      "count": 1,
+      "reason": "Import ownership and transaction exception scopes are different static policies, even where both use explicit source-path declarations."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "8ac00d8f25126b1cf7e913d3e795d66625b0b04475103e007de9ba9e747c9e84",
+      "count": 1,
+      "reason": "The import checker lists Telethon owners; telegram_rpc_consumers declares RPC acquisition contracts. Their overlapping names do not make these the same policy."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "9df8b2b218c60b46276035ef774a99f0da2bc17b1acd4bb68581b4ef8a519495",
+      "count": 1,
+      "reason": "The import checker lists source paths allowed to import this dependency; config parsing defines scheduled-message fields and validation. They have no shared runtime behavior."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "a2f3be9fc4ae45aeab7d6e0f8a47113f2a6cc3489545778aabddeaa353b40ff9",
+      "count": 1,
+      "reason": "The checker’s canonical message projection field list is an explicit contract; profile_history’s change-field list is its independent persisted domain representation."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "a664d4587adb61ab12ec96369e685f313bb87fe1711eb4bb2dbba6781b423978",
+      "count": 1,
+      "reason": "AST Dict construction and AugAssign mutation are different event kinds and extract different facts; both delegate to common rule-specific recorders."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "b25ce98ed7072da7efee3204552371a1d9088b023bb03c0301fc80a0ed7efe3b",
+      "count": 1,
+      "reason": "These are AST FunctionDef/AsyncFunctionDef hooks in two local visitors. Each delegates to its own stateful function traversal; AST node-specific hook names are required."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "bafe0d845aa625fa63fd5be02a5ad6488c0c2bdc46ec0f5c80682514db1535cc",
+      "count": 1,
+      "reason": "The demand-cutover gate lists legacy worker/task labels; message-boundary constants list canonical message fields and bypass names. These declarations encode independent policies."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "c1024073bd26fcd05661815dba2f24654cef5e5b60af267c1f41737504b7616b",
+      "count": 1,
+      "reason": "A module import and from-import require different AST fields and populate different aliases; they share owner policy but retain separate parsing context."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "dcea7a778b7b486832d4e82b4220fdb11bcd5a45a352b4dbbab25c2ed43ccedd",
+      "count": 1,
+      "reason": "Both are AST function visitor hooks, but one traverses canonical-message projections and the other checks policy placement. Each delegates to different state and rules."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "e17d4c17c40e5636a579b92693cff1660dc391e3aaf985880f81ed15602430a7",
+      "count": 1,
+      "reason": "The checker declares allowed source import owners; the export code declares its own public data fields. Similar collection syntax does not duplicate runtime behavior or ownership policy."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "e2b38f08bd4d0458bf76fdf3428ac96fee3c2c159cde5c10ec9510b38974ebe5",
+      "count": 1,
+      "reason": "The import handlers classify separate dependency contracts, populate different state, and emit distinct policy messages."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "e6291a3ba9225b9507d8ca9c28b66b8f548f9a742081c7c982e94226ed7057a8",
+      "count": 1,
+      "reason": "visit_Attribute and visit_Call are distinct AST dispatch hooks checking different syntax families."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "eaa76a70a060dedf83ea6004075e72a6fb71ebf5e188d2a6732e80f0ac4328b2",
+      "count": 1,
+      "reason": "Async context entry starts and initializes one MCP session; exit closes it. They are separate lifecycle protocol hooks with intentionally opposite effects."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "eba13a36dcae9a7815c13ec31a71e963410a9163d7ffef01a58c18537889afdb",
+      "count": 1,
+      "reason": "The checker declares allowed source import owners; the export code declares its own public data fields. Similar collection syntax does not duplicate runtime behavior or ownership policy."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "f15a18273e1ed043eb17760e51bc42e64fcf9669bee94f83da05459f60429795",
+      "count": 1,
+      "reason": "sqlite3 and Telethon each have an explicit owner set because their import policies differ. Keep the dependency declarations independently reviewable."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "f8f66d4f79af1acb3ef715742f6a9dc82cd9d614d8639241309c1e8c6c4af231",
+      "count": 1,
+      "reason": "Message-view schema declarations and Telegram lifecycle/private-sender policy declarations describe unrelated checker contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "ff5b187d01cb3cfb0c3e7bafd509fb9223bd6d804a499f8298cbf7f433ea2490",
+      "count": 1,
+      "reason": "The import handlers classify separate dependency contracts, populate different state, and emit distinct policy messages."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "58774f0f7a2c97f017fea61d8fadc87f4ade771a84afab626357de808d4ac31b",
+      "count": 1,
+      "reason": "The generic step checker evaluates shared path_equals expectations; list_tools has a separate action-specific tool_expectations map and per-tool lookup. The overlap is generic validation followed by one interface-specific assertion."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "a3ea1b21b71a2a5cd6b692f5df6d1bb754c520b520256c27c0addb17175c476f",
+      "count": 1,
+      "reason": "Path existence and path nonempty are different assertions with different failure conditions; both already share _assert_path_list for normalization."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "44869287e6ef335e24226d75f9c9db0673b4ee431eb2ec19cf91d1557b33c3d3",
+      "count": 1,
+      "reason": "Account difference and channel difference delegate to different Telethon superclass methods and associate distinct account/channel recovery traces."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "80ff72ebc959fe4d47577f7c62bec5fca22182f78deb16de63ec1438286db072",
+      "count": 1,
+      "reason": "History enrollment reads sync coverage status for a dialog; scheduled projection reads the scheduled timestamp of one message."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "516069343de541ec7503e5e37b0571f33d5d6ba937dee0118c48081454323c53",
+      "count": 1,
+      "reason": "Catch-up telemetry observes a stage before completion with in_flight=False and emits stage; physical claim telemetry observes in_flight=True at admission, with distinct timestamps and decisions."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "619b81d342d22ddf980ad30319fed4bf34dd3d8eea354a236ae734327fdee7c9",
+      "count": 1,
+      "reason": "Catch-up telemetry observes a stage before completion with in_flight=False and emits stage; physical claim telemetry observes in_flight=True at admission, with distinct timestamps and decisions."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "6322e7ee72abb4225f3e2aefedecf41b9cd2440a71333f910a0aebaed736eb9e",
+      "count": 1,
+      "reason": "Cold backfill releases its exact running claim with a compare-and-swap retry timestamp; image job fence decrements its account-scoped attempt and setup budget."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "77e84f3e7557e5364e3767954191184d8d62ae5e5013b88d244188c2fcdc963c",
+      "count": 1,
+      "reason": "Hot sweep window retains paging cursors and freshness; scheduled message attempt retains discovery generation, account owner and due times."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "d7675c8349309d4c9b59e38f7080e9039b06844f7f3745f2bc415700bdf5edc7",
+      "count": 1,
+      "reason": "Cold adapter validates and runs enrollment or claimed backfill page; hot adapter validates its timed window, updates enrollment preference, and dispatches hot work. Both reject stale account/demand."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "bb9ca30d0d6096a2979d89c438ce129a961ab318de3e725a0b4bbf0dc3f0da60",
+      "count": 1,
+      "reason": "Cold adapter validates and runs enrollment or claimed backfill page; hot adapter validates its timed window, updates enrollment preference, and dispatches hot work. Both reject stale account/demand."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "2add5b36610854ca4c775631ae3c42f6765042e6a6ae16e6ae948ff84392244d",
+      "count": 1,
+      "reason": "Reconnect wait clears its reconnect event and returns whether shutdown won; scheduler wait uses timeout and leaves wakeup scheduling to its owner."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "5d4b0b53c20d0696d619792bc907dd189a7177d8570b2a22a1e0757b22979a32",
+      "count": 1,
+      "reason": "Activity sweep identifies forwarded-from peers in the provided batch; history adapter identifies sender peers in response messages. Both pass their distinct peer sets to shared identity observation."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "e20a685b880a1e1e07cbe54dbd0206af39b1ddb0f0474be2b909008962f12dbd",
+      "count": 1,
+      "reason": "Activity sweep identifies forwarded-from peers in the provided batch; history adapter identifies sender peers in response messages. Both pass their distinct peer sets to shared identity observation."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "e5c8151327d89606fdc8664d74b302537e0d95cc864798eb8d77705ac02c954e",
+      "count": 1,
+      "reason": "Hot sweep state owns incremental sync cursors and retry progress; history context validates a user read cursor. Their timestamps and ownership differ."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "eb308dc202e948cd13121687ff0ccd4c028813f325e77ce6c0ac4e7f74abcc7a",
+      "count": 1,
+      "reason": "Cold finish context carries a claimed peer result and claim deadline; hot window state carries cursor, window and sync cadence."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "4de6eb7db1bddb9a5b6b5c72bba5afa4f30127b5e3597d30e5b60ad326652c68",
+      "count": 1,
+      "reason": "Incremental preparation requires completed backfill and existing last sync and calculates date window; backfill preparation requires incomplete backfill and returns checkpoint/start time."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "cd5712427ad6f3d5f66c1fd0a6f0349d5fcf30812419e4177f70e3225439a976",
+      "count": 1,
+      "reason": "Entity store updates and rereads a pending/failed profile revision in a transaction; enrollment reads a dialog sync status without mutation."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "2391775d05e77246ba2b2b9943d6dc757f3bfb4342dd5f44e51b65411fe73bab",
+      "count": 1,
+      "reason": "Hot window is per-peer acquisition progress; demand contract is code-owned policy for source, admission and attempt limits."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "6acba9f44d03f3cc911311f145d03efffedad204b50f28e8ba44882febc173be",
+      "count": 1,
+      "reason": "Channel sibling reads retained profile revision conditionally on schema; history enrollment reads dialog coverage status."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "3d6ff421507b776eb0b7fe8024c016f18e4822cef707c65a7d60cf3fe37bff73",
+      "count": 1,
+      "reason": "Recovery observation creates intake trace and records update identity; box observation records stage on an existing envelope trace and propagates it to resulting updates."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "aa809aa67e7d23ffe9560539954bc30f645cc58ce67e97bc2fd9c577c0c14af2",
+      "count": 1,
+      "reason": "Public cold-backfill entry installs a durable demand scope before calling the implementation; implementation performs the claimed peer pass using the same explicit arguments."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "56cd613bfc0733ff8582d78f2db38bc084ff5e65ebb3a71a7e1697f2a40ab97c",
+      "count": 1,
+      "reason": "Cold peer adapter owns backfill pacing; hot adapter owns hot policy and enrollment preference. Both use distinct durable demand kinds and work state."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "40b8709a73b97c3349eb71a3c543f636e85f0d432d1bb1250a6255218a90142d",
+      "count": 1,
+      "reason": "Activity dialog aliases map user-facing categories to peer kinds; rich content registries map Telegram page blocks to their fields."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "96a27de6e6d0a63c83c0b5067dd23b1db4db13dce44fd3916df431e960d6e358",
+      "count": 1,
+      "reason": "Activity dialog aliases map user-facing categories to peer kinds; rich content registries map Telegram page blocks to their fields."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "9df9bc5faf5ba7df5a57c54cf294d2c145f4bd904cdb05e0ef36b4e225943332",
+      "count": 1,
+      "reason": "Detector reports two overlapping ranges from one argument-decoding block, not two implementations."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "c613ecf92edbc277566ed34a6b28a189b59c7c66817a9c518e2acf6cd592d3c8",
+      "count": 1,
+      "reason": "Enabling records intent and selects sync transition from persisted coverage; disabling records an explicit off intent and removes active hydration jobs while preserving stored history."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "38a35bfe2f7690133197e9f40bc89cb898641aeee530d67ba27df21c756ef986",
+      "count": 1,
+      "reason": "Forward gap and full-history adapters implement distinct page contracts and opposite cursor directions while sharing typed access/unavailable error policy."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "8df26e8b5580d3fc007f4bd9bc50e16dd62388588a1dee1252b3c46944a6a16f",
+      "count": 1,
+      "reason": "Forward-gap adapter exposes forward page retrieval; access probe exposes single-message availability/total. Both must independently forward auth-scope ownership to the gateway."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "5472afbdb26d13a14fb31f67c1b0f9542f5287c86d3d31a12d5e8293040ce780",
+      "count": 1,
+      "reason": "Access-skip result records ACCESS_SKIP and page count; flood-wait result records FLOOD_WAIT and retry duration. They communicate different worker decisions."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "030b21c7e25e08020b36156cb1c60da889b4055d18448bac19aaaed9ff2d00d5",
+      "count": 1,
+      "reason": "Light dialog and profile claim identity ordering independently; completeness preservation and producer ownership differ."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "d14823c718e481d02450933b015921ea0369d8943bf9955a87294b3bc126f06b",
+      "count": 1,
+      "reason": "Profile normalization and membership use distinct domain facts; the matching declarations or dictionaries do not share an operation."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "d9c97f5c691f03e079997e93daf7241b95a764342d7a105ae50da2b58e8ae139",
+      "count": 1,
+      "reason": "Refresh-state and work-revision reads select different field subsets and return different status and cursor contracts."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "8eb09724952d655efc910431b90e8ef7e89e96d1dbae3e3143aa0544784d6180",
+      "count": 1,
+      "reason": "Legacy-group and user-pair guards accept different statuses, despite common generation checks."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "785746a5aac8d08c2d31c34d2c453021199f2bdb46817d2fbe67e2edb8ce13d4",
+      "count": 1,
+      "reason": "Reaction page and failure transactions share stale-writer handling but persist different data, states, and retry schedule."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "810236cc34098fd0d069406be8eda45b31c2571145a533600bdb78135f0d30be",
+      "count": 1,
+      "reason": "Transaction or constructor forms belong to separate reaction, topic, profile, draft, daemon or read ownership; failure and mutation semantics differ."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "b39e13b401e3bab744ec888c8dfbd02a22890679c8e53fd63ce8642b96b08ffd",
+      "count": 1,
+      "reason": "Export identity packing and expansion are opposite transformations; reaction compaction validates references while restoring uses index bounds."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "73ae16ec374b912817625030899aa92403d3c82123d8ffb824278d77d852af1e",
+      "count": 1,
+      "reason": "Export identity packing and expansion are opposite transformations; reaction compaction validates references while restoring uses index bounds."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "06c4a22b18ea651e9e6b96bd5fbd3d30dc3897e1c47a6ff7d3d6b06d03329408",
+      "count": 1,
+      "reason": "Transaction or constructor forms belong to separate reaction, topic, profile, draft, daemon or read ownership; failure and mutation semantics differ."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "2820effb9a19a16d54e8d499a38d42f71b9011d6a7fac69262f171e86c77458d",
+      "count": 1,
+      "reason": "Transaction or constructor forms belong to separate reaction, topic, profile, draft, daemon or read ownership; failure and mutation semantics differ."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "cd4bac4ea4eecbe029e82bc8914a0073f52bfd6bd2a939d15649f23a549c2262",
+      "count": 1,
+      "reason": "Reaction page and failure transactions share stale-writer handling but persist different data, states, and retry schedule."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "144ab376705acfdc08be0d04ce61033ba736099ab13a7258889e02076c1dc74d",
+      "count": 1,
+      "reason": "Transaction or constructor forms belong to separate reaction, topic, profile, draft, daemon or read ownership; failure and mutation semantics differ."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "bb5f5e66176fe548b48640bd9abcad548e01ab9bd722299ea5a769bd24c6995e",
+      "count": 1,
+      "reason": "Empty reaction aggregate publishes complete empty facts and deletes events; invalidation retains displayed generation and schedules retry; the other match is producer vs persistence call."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "8a152c42cb4192e1dcbd3f94e3bba2ef4d37267752aa264a8862a3cf96f9d08a",
+      "count": 1,
+      "reason": "Message and admin-event projection own different identity, reply and reaction fields."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "d6a8d865c42001c9d03fd24f4cb4584a0a364b4ff9d053e5272c2e06640d7ffd",
+      "count": 1,
+      "reason": "Sticker accepts absent alt and carries set name; custom emoji requires alt and falls back to document. Different TL constructors and semantics."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "2c26a14774f4e969500f4e35df8eb1e8ceafd55c1ab348d2cc2e2a1db63ff88b",
+      "count": 1,
+      "reason": "Independent typed contracts carry distinct coverage, membership, demand, cursor or status data; similarities are declarations, not shared actions."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "e63e5bb54bb659cfb13346974400271dce535f19e3a90dadefa1814710624c82",
+      "count": 1,
+      "reason": "Independent typed contracts carry distinct coverage, membership, demand, cursor or status data; similarities are declarations, not shared actions."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "785f85e5347ee0be1b9a37c4f7a3971b9a61cbfc3194bb2f4daafcf16f099044",
+      "count": 1,
+      "reason": "Export role and topic caches use different request, key, result projection and malformed-response contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "5e7e2f5a73dd596a2ed7a18a985486396dc6accfb47df1b2c7e2ecb10e2de0a8",
+      "count": 1,
+      "reason": "Export identity packing and expansion are opposite transformations; reaction compaction validates references while restoring uses index bounds."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "1ff88b596402fdff0f614a48b08f365d3f760d86f05b2dc51b5eda01a4b8c129",
+      "count": 1,
+      "reason": "Explicit versioned schemas preserve different historical export wire contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "02a4ebcc6dd7b25998fcec148d869d9cf79db17d23d7f598ecf88a1c80451c4c",
+      "count": 1,
+      "reason": "Explicit versioned schemas preserve different historical export wire contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "1ed5a3cba007a7fd2721b7702711065bf89fcd7ad4c37fe5f87b02be56137b96",
+      "count": 1,
+      "reason": "Explicit versioned schemas preserve different historical export wire contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "ed090c15849da90b4aa4ccd2a91c4a19abce44cf8c32e48e5331529ba9e9b823",
+      "count": 1,
+      "reason": "Independent typed contracts carry distinct coverage, membership, demand, cursor or status data; similarities are declarations, not shared actions."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "159b99548706202aadec9720c1306e5c1823ecdfb443efac3b4e3efe9adb61e0",
+      "count": 1,
+      "reason": "Independent typed contracts carry distinct coverage, membership, demand, cursor or status data; similarities are declarations, not shared actions."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "e89904490960bb3faf62fa15112eef6eaf781c8922dcdcfc0f7a7182e21db2e2",
+      "count": 1,
+      "reason": "Profile normalization and membership use distinct domain facts; the matching declarations or dictionaries do not share an operation."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "97cab1217f54a010f7c4259ece19eddb4e466ad4dd995d1836620eeaf297f144",
+      "count": 1,
+      "reason": "Boundary checker, profile history and RPC registries enumerate independent field or event domains."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "775edad839fcb8e7e0c9afdc486c73f16dfbe16e463b02bd599722e364e019ee",
+      "count": 1,
+      "reason": "item['value'] in read_schema owns peer_kind, id, title, username; SUBMIT_FEEDBACK_OUTPUT_SCHEMA in feedback owns severity, has_context, has_model, has_harness. They describe distinct result fields and contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "4c164c8a0b5e7eb5f994e0666ef00ea2a0e5293bcfb304c3827e703cc2cd15a6",
+      "count": 1,
+      "reason": "Profile collection coverage or previous observation fields and tool response fields have different consumers; some matches are overlapping windows."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "994ec4d23541fb4114815b556f61bea6e4739de9eef00c130b557eb0df49fb09",
+      "count": 1,
+      "reason": "Collection cursor fixes membership generation/scan and item keys; history cursor fixes event watermark and event IDs."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "91c6ad2815f7b10d00f7c039528fdfe5b44635d26427a7b40520c239149b48dd",
+      "count": 1,
+      "reason": "Profile collection coverage or previous observation fields and tool response fields have different consumers; some matches are overlapping windows."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "bb353603b498821705960d0e90a1a4ad47935acc730b89adb92e383049a11d00",
+      "count": 1,
+      "reason": "Profile collection coverage or previous observation fields and tool response fields have different consumers; some matches are overlapping windows."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "fbec8a733bae61ea36ad1d029db6a1736f36f0fc73551dbd0969bbccbc02efd1",
+      "count": 1,
+      "reason": "Profile collection coverage or previous observation fields and tool response fields have different consumers; some matches are overlapping windows."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "a866ea8906128d2463cc3ea4bf4d264c2d9e6944e0e1d70d73fbe7736356566e",
+      "count": 1,
+      "reason": "Profile collection coverage or previous observation fields and tool response fields have different consumers; some matches are overlapping windows."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "056d7a6f21fd7a629384298de85c6e9e2fd7f8b1c64d92868138f73e031bdb31",
+      "count": 1,
+      "reason": "Profile collection coverage or previous observation fields and tool response fields have different consumers; some matches are overlapping windows."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "e74cfcb61f318efba5bab15de4e6efd7ad68d6f1df4a8514611a5e6fd03b3ef4",
+      "count": 1,
+      "reason": "Refresh-state and work-revision reads select different field subsets and return different status and cursor contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "046326f4a722f734060e19b7a310183d729bcf3a7f0294ae5fc251577f8da024",
+      "count": 1,
+      "reason": "Draft and profile owners implement different cursor, status and failure transitions; similar guards do not imply a shared write."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "6b4b8e626c3171e76ec1f520708ef3060aac26ea51e1a1ba5a20faa2e27420cf",
+      "count": 1,
+      "reason": "Imports belong to separate module dependencies and are not duplicate runtime behavior."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "e4e653ae1086d1f1cb50daa9b4c36f16a105033d1d286f3435f4e5a5627df898",
+      "count": 1,
+      "reason": "Import-list match only: profile repository owns profile persistence and collection observations; reading imports scheduled and local SQLite projections."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "de539837697b9a7b3c360ceed85c51b1f0cecc7f183f9b1a8319076e2c38d2d7",
+      "count": 1,
+      "reason": "Profile identity patch and rich-content projection construct different fact dictionaries."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "70f758c142b1cf6d997184726e81f601db1ced636aa5be12040c8c97636b5856",
+      "count": 1,
+      "reason": "Reaction page and failure transactions share stale-writer handling but persist different data, states, and retry schedule."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "a0d35afac6ad6c3c7ea185ec3c1e751981b49d67c5b8af360e967d77bd78031e",
+      "count": 1,
+      "reason": "Reaction page and failure transactions share stale-writer handling but persist different data, states, and retry schedule."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "292d54222a6292ed2751159bb8d64ed66160e5c5e3b18546f4bee294b13cbc1c",
+      "count": 1,
+      "reason": "Sticker accepts absent alt and carries set name; custom emoji requires alt and falls back to document. Different TL constructors and semantics."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "6690bf910003fc91fa766967b7ec2e439665590d7c146965cafc73ad4cf9f2f9",
+      "count": 1,
+      "reason": "Export page continuation and item order enforce distinct bounds and diagnostic errors."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "badace7f3167f171170ff8dd06ac84b642bcb058d4dd658f5f49ca0174c193ac",
+      "count": 1,
+      "reason": "Sticker accepts absent alt and carries set name; custom emoji requires alt and falls back to document. Different TL constructors and semantics."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "adac4bd6c26f27906ccace390a0128ef72517d874b9f628445af211b45c887ac",
+      "count": 1,
+      "reason": "manage_contact_note writes a private note and handles unconfirmed completion; list_contacts reads retained contact state."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "656c2499c3cb60cd7ab7e093eefe96e2efae08c9edd8352819cddc62536760c9",
+      "count": 1,
+      "reason": "list_conversation_changes reads event history with navigation; submit_feedback writes feedback with severity and context."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "ad7552be279ede721129c4308d833da22faac8e896225ad5b84cfb99a53f14f4",
+      "count": 1,
+      "reason": "submit_feedback writes feedback; get_folder reads retained folder content and coverage."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "6547c51c804b4161908e5b3b013503bd80d25d4e88e33bef030315e35d9bc69e",
+      "count": 1,
+      "reason": "list_contacts reads the retained contact catalog; submit_feedback writes a feedback record."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "fa6f1872ee68e17c05d703c011540cafe6fc495999d28ffa7c1a23e9b39c06f2",
+      "count": 1,
+      "reason": "DRAFT_MESSAGE_VIEW_SCHEMA in message_view owns formatting_text, effect_id, no_webpage, invert_media; CONVERSATION_CHANGES_OUTPUT_SCHEMA in conversation_changes owns dialog_id, dialog_title, message_id, version. They describe distinct result fields and contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "08e5ca87a1bf4d0a200c99744e9f7ec791f41f49dd428faa74093bc8a02b43e8",
+      "count": 1,
+      "reason": "DRAFT_MESSAGE_VIEW_SCHEMA in message_view owns entities, reply_to, media, suggested_post; SEARCH_HIT_SCHEMA in search_hit owns inclusion_basis, repeat_period, expected_version, scheduled_coverage. They describe distinct result fields and contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "73b692162f0dd1b3bfbe799c006610af48de7176285fe8d84a6f32157518a3b0",
+      "count": 1,
+      "reason": "manage_contact_note mutates a private note; list_contacts reads a retained contact catalog. Their annotations and outputs have different side effects."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "1eb9103a6ce3408dc7b8d226dba4ea3d750301b99e4209bba54b614ac69e2f7b",
+      "count": 1,
+      "reason": "CONTACT_STATE_SCHEMA in contacts owns first_name, last_name, phone_state, phone; MANAGE_SCHEDULED_MESSAGE_OUTPUT_SCHEMA in scheduled owns dialog_id, scheduled_message_id, outcome, mutation_dispatched. They describe distinct result fields and contracts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "82b33469d4b2986f2923f7b226867a6de6fd68da7d6935b4c7d8824e687936c7",
+      "count": 1,
+      "reason": "manage_contact changes contact data while manage_scheduled_message writes a scheduled queue item; same write annotations describe separate operations."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "3cf0229e5e197486dda3641f74bb81b6aba8c2c37b94d0ec9d60032ac2b221f4",
+      "count": 1,
+      "reason": "conversation_changes imports change-kind contracts for retained events; scheduled imports authoring and scheduling contracts for a native mutation. Similar import lists are module boundaries."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "8a364392fdeace86c47cdc5f6203179c635a9b3cba500e1d22bd22641627a793",
+      "count": 1,
+      "reason": "Repair queues local composition recovery; deletion verification uses a control message and explicit list of IDs."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "c2de1d5e37b4e469fa82d2b98caf59b6ac9b0ff4fb85b091dfb546987bde4838",
+      "count": 1,
+      "reason": "Both guard intake and drop bound permits, but note capture/claim scope can be absent whereas contact scope is mandatory; retain domain-specific watch ownership."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "d95b97f39e8fb40f272aee29de8ece6553f04c36a18ec8728974dd8de9235515",
+      "count": 1,
+      "reason": "Note checks retained contact status and scope before validation; contact checks observation order and intake with cancellation settlement; outcome and rejection semantics differ."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "ff146959d05fd190bde4207a5cef2f0260bc7a81bae31be20df15a5e5e9fb3b1",
+      "count": 1,
+      "reason": "serve starts and coordinates daemon plus HTTP; http connects to an existing daemon. Shared host/port arguments do not imply shared lifecycle."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "73a5cd24d25a2038a2d6c2a68697f847f9b5cb0394ca589ebbda9838a61fcbf0",
+      "count": 1,
+      "reason": "Repair and deletion verification use distinct IPC requests, messages and success contracts; loop/error syntax alone is boilerplate."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "0500bdd8a0a0d7bebf595c6b4908f5fc6b78883f43a6b4776d006f0a80a3dc62",
+      "count": 1,
+      "reason": "Feedback empty-state queries separate visible open records from filtered smoke records to select actionable guidance."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "7e104332e092f7e4185edffff9e6fe13809f0d1a81812cef51ec209b3ab1886a",
+      "count": 1,
+      "reason": "Adjacent note receipt methods record outcome, validate or recover binding; each delegates a different transactional action."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "9a609137cbe71fef2a79eb1660c72dc86b1e425a01913df27a03717ebf6ba56e",
+      "count": 1,
+      "reason": "Import lists overlap across distinct contact and note owners; some dependencies are domain-specific."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "9f85a2778cfe9d81c8d0f82edba6758f0ff797dd7a56c00ae12a4d6b2dc7b24f",
+      "count": 1,
+      "reason": "Authority constructor signatures describe shared gateway interface but initialize separate state and validations."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "a70896f7e1000a158cfac71b6ca7cadc41c96a253019d87cc3cea3512d4f073b",
+      "count": 1,
+      "reason": "Both wire domain adapters list required callbacks, but they bind to different authorities; sharing list would hide which owner implements each callback."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "fafde045c90d77a6e922ad0a5b248502286634b71e30cfe2516ad7ab83cb5de6",
+      "count": 1,
+      "reason": "Both revalidate preclaim, but note checks version/contact and account within writer; contact checks observation order/intake and uses settlement wrapper; no blind fusion."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "244a5ca65f47a89359db460c4e94b4f796d9a470d49dff2423a4da8ca22b834c",
+      "count": 1,
+      "reason": "Watch currentness follows separate tracked-intake owners and scope tokens; identical permit shapes are not interchangeable."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "932bdfa8c253a2f716a6d750bc8e21000dfd613bbec92d217e7996b0fc37f55e",
+      "count": 1,
+      "reason": "Arm validates separate domain identifiers and permit ownership; each authority binds its own receipt and uses different note/contact fields."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "e379b35608b039b7e4bd09e2cb32ac7cb3e02b91e1ab829447cbfa8308e6bfce",
+      "count": 1,
+      "reason": "Note authority and folder refresh constructor accept similar auth-scope callbacks while owning unrelated operations."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "0f744e301839eb0debd8fafea627f5e403c9ae96c3bdc0ccc9f51602bbf7ea43",
+      "count": 1,
+      "reason": "Contact mutation authority and contact refresh constructor accept shared scope callbacks but perform separate write vs acquisition work."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "03fb9a82985c23b2633deb0a4ed3fdf40d62138b7d40b94c2dc21d08553862b8",
+      "count": 1,
+      "reason": "Overlapping contiguous fields of one dependency dataclass, not independent code."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "080e4285c62ad36e983adbc9d950b533fb2d93dabb71c9b14a80c553ed39a3f3",
+      "count": 1,
+      "reason": "Hot activity and cold peer adapters use distinct sweep policies, timing and demand classes despite sharing dependencies."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "10801a7efa8d942401f607f2ca3f0a4e5ad8bf84fde6805c5f1667a3bc902a8f",
+      "count": 1,
+      "reason": "Separate incremental archive and cold peer adapters bind different freshness policies and pacing."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "4a37e0b8bba1eb67ea2c4facdba78b53424defe06394dc44e023a51277713296",
+      "count": 1,
+      "reason": "Overlapping entries of the same demand-kind-to-snapshot-reader map; each entry resolves its own owner."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "5abf0d04439552d07b7d0d74ba8024c3ee56edee0efaaa4ec6a2fd03b1b71502",
+      "count": 1,
+      "reason": "Missing dialog versus topic errors instruct different discovery tools and valid selector fields."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "46b0ee600168be8fcc379464caac22dee538d9d225b55c3a40952eea471eb64c",
+      "count": 1,
+      "reason": "Topic errors and sender errors require different recovery actions and entity scope."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "727787b1dabcd44fd96fed8de4ddd34be7f5ee9ae895eb43c931e0e9149f2e94",
+      "count": 1,
+      "reason": "Linked-chat and scheduled adapters validate account identity at their own separate owner boundaries."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "55ff297e622eb2cb21aef5cbbfc537884c836c944e0c24aa055550659b72438c",
+      "count": 1,
+      "reason": "Deleted topic and missing dialog have different causes and call different discovery tools."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "4d533336ed2990a6adb29c3818419eca75a696f10fd5168533b6e1df37bd4d83",
+      "count": 1,
+      "reason": "Usage telemetry failure versus no active forum topics have unrelated user actions."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "d144d289c521fbd5c7e611f5d10c2efb7819aa0c45920c207dad8a1267ee833d",
+      "count": 1,
+      "reason": "Missing usage rows and nonexistent telemetry DB report different service state and should remain independently worded."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "5f0d701df03957b9560f629b8402abee7dd105e599e40b65b75e2359c3480800",
+      "count": 1,
+      "reason": "No telemetry and no visible dialogs have different causes and next steps."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "7120e751281b2ce32841c6d37025204081dad559aa4c7d31d80cffa4559502a3",
+      "count": 1,
+      "reason": "Concrete request carries direction enum and unread behavior; SQLite protocol declares only query fields. Keeping the port structural prevents storage depending on application service."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "120279b1e6c9d6533efc4d320466de45a3f44dcb57149986c36658ccc077fed6",
+      "count": 1,
+      "reason": "History cursor binds dialog, direction and time filters; scheduled snapshot records generation, owner and repair deadlines. Different lifecycle and access responsibilities."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "54f377f764e68a6c38fee02e6dc12149b0eafe59760b6ce324c253eaf3f1b94c",
+      "count": 1,
+      "reason": "Folder refresh receipt tracks committed generation and observation order; history cursor binds read filters and direction. No shared operation."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "d164c49e99889882de16bcbdfde32e108bd31b374a885b043bdd5d24a6cc029f",
+      "count": 1,
+      "reason": "Archived membership query returns nullable archival facts; read-state query aggregates inbox/outbox positions and unread counts. Both batch IDs via json_each, but their SQL, null semantics and consumers differ."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "a1e3199720b9b1770dde4e2908e347ba1b465e9aed8f5367820bf05f2d1c376e",
+      "count": 1,
+      "reason": "Folder refresh generation receipt and scoped search request carry unrelated parameters; refresh publishes observations while search reads local indexed facts."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "b447908c72a39cd967dc7063f12c6613930a9ed616c36ae759f0a09c57849f2d",
+      "count": 1,
+      "reason": "Account trace cursor binds target account, grouping and time bounds; history cursor binds message state, topic, direction and unread. Their cursor validation and privacy scopes differ."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "0343ab18f4164a6b03290b0ddfd279c46c4abb6a838a34f1dfb5d8ad01159164",
+      "count": 1,
+      "reason": "Unread ranked identity/count entry and SQLite list-query request have unrelated fields and ownership; the latter is a structural read port."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "57d9ea7e21a8517c53203b2f410f5f020b2d29ce0f0f7ce817a865b0821114a2",
+      "count": 1,
+      "reason": "Similar import-list syntax: contacts ingestion imports observation/writer components, while reading imports navigation and local projection; no executable operation duplicated."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "8a9f2d1848bfbb3371431c48863d6b87e68d02be8c6a016eebbf1e49acb9b4c4",
+      "count": 1,
+      "reason": "List and search parsers both validate the shared UTC interval already owned by _parse_request_boundary; list adds direction/unread/topic and search adds query/offset and their different defaults."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "677b16f2b973b3b07f4bf3bf1514d564bfa349dcd0851bacaa1868e51f0bcb73",
+      "count": 1,
+      "reason": "Context-window SQL sides intentionally use <= anchor/DESC and > anchor/ASC, respectively. Bounds and order prevent duplicate anchor and preserve chronological split; a common SQL rewrite risks inclusivity."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "7da05d0643d00bb1a5c3a722a06faead6c75cf48ab66f6f3d724600db29fee95",
+      "count": 1,
+      "reason": "Sent and scheduled navigation contexts bind distinct message_state and sent-only unread semantics. Shared _NextNavContext and encoder already exist; do not unify source-specific cursor behavior."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "63747eca856067f666f08713374a23cfb0eb6a0f7c22395bbc602f355ba288c6",
+      "count": 1,
+      "reason": "Detector reports adjacent overlapping line ranges within the same draft response dictionary, not two independent copies. One serializer preserves author-only draft composition."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "ad4e06be87684cd26ffe7c52372426f0c601202c9eb92dd9af803cc8b431d3af",
+      "count": 1,
+      "reason": "Draft _optional_int explicitly rejects bool and preserves None; reading _object_to_int_or_none accepts int/bool and raises on malformed values. A single coercer would change persisted draft or reading semantics."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "aabc00e259d1abaabfd483c15ada665c41199183d237f89227afca2998a63241",
+      "count": 1,
+      "reason": "list_contacts requests a paginated contact catalogue using the supplied list arguments; get_folder requests one folder by folder_id. Both strip daemon request_id and return structured facts, but their input selectors, daemon methods and output schemas differ."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "5fcff32c4cf15edcd508112888751a5ee9bfa8ad89f032e40d8881c0baff331e",
+      "count": 1,
+      "reason": "manage_contact sends contact command fields and returns contact verification plus required_action; manage_folder sends folder command fields and returns phase, dispatch, acknowledgement, verification and preserved overrides. The repeated mutation wrapper surrounds different operations and receipts."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "83a01548ad95b794de14236de9e5ca4f62bb7064b807c9033ec912e5f95d8a92",
+      "count": 1,
+      "reason": "manage_contact relies on entity_id and expected_version and explains unknown phone preservation; manage_folder uses folder_id/catalog version and applies add/remove/exclusion semantics. Both preserve uncertain operation keys while guarding distinct Telegram mutations."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "c5d2697c77d3b1ddb4328a91e7da8894059f0ffe80d13492382bb0de2e43e7cf",
+      "count": 1,
+      "reason": "list_contacts performs a Telegram-read-only catalogue read and returns snapshot coverage; manage_contact performs a versioned write and handles unknown outcomes and phone preservation. The same module’s read and mutation shells intentionally return different contracts."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "0947316c144879ee919cd0c562c113b6035820145e33d51fd74fbab9ef789a3a",
+      "count": 1,
+      "reason": "list_contacts reads and paginates retained contact records; manage_folder changes native folder definitions and membership. Similar response guards do not duplicate the catalogue projection or mutation receipt."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "47de3820662b2bdd1e7ccfbbebbaf2a2d8c91ffff515f24fdede79304a9da129",
+      "count": 1,
+      "reason": "get_folder reads one folder definition without remote access; manage_folder sends a native folder mutation with operation key and version guard. Their shared `request_id` cleanup follows different read/write paths and result safety."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "cae8dd52680274e7f9b7af0c7cdf667c8b1b3487f9fff1332d60709d67b8eb52",
+      "count": 1,
+      "reason": "DIALOG_AVAILABILITY_OUTPUT_SCHEMA access fields state, scope, reason_code, cause and observed_at explain dialog access; CONTACT_STATE_SCHEMA fields membership, names, phone visibility and expected_version report a contact snapshot. Both are nested structured facts with distinct owners."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "22f8c9b3dd0c677e1aaa259c84750a0b43c5827a44eccab1ac32f3a83b5847f5",
+      "count": 1,
+      "reason": "ManageContact output includes entity_id, Telegram error details and contact verification; ManageFolder output includes folder_id, dispatch/acknowledgement, verification phase and preserved overrides. Shared operation_key/outcome fields form distinct mutation receipts."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "4b061401d3777e3580f0c3097f087482bc51aaae35b72d7475cd740c58df5772",
+      "count": 1,
+      "reason": "manage_contact sends contact arguments and adds domain-specific phone/verification guidance; manage_folder sends folder arguments and returns folder-specific dispatch, membership and override facts. The repeated daemon request/error shell is not shared state projection."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "9d8ec0fad4c4662ddd7c4f1432060e7766f5212ff0b0eb36848cf2baaef00c77",
+      "count": 1,
+      "reason": "ManageContact registration declares a destructive, non-idempotent contact write; get/prepare_message_image registrations declare image retrieval/acquisition behavior and their own image status schema. The shared MCP annotation syntax describes distinct tool side effects."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "8f608a9450cd3424ebb787f5740e20d67f9dd0aa156568841c9bafdabc83b9da",
+      "count": 1,
+      "reason": "Within _user_or_bot_structured, identity fields (names, username, birthday, language) are separate from flags and phone visibility. The clone spans adjacent sections of one typed user result rather than repeated computation."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "2a9a5193c0d2ad9eaec808a1535dba23f0c65766d5904860c9d4d6e75cb9a6c8",
+      "count": 1,
+      "reason": "Within _user_or_bot_structured, folder placement and message options are separate nested facts sourced from different fields; their matching object/property syntax does not duplicate a projection."
     }
   ]
 }

@@ -72,8 +72,7 @@ ORDER BY
 LIMIT ?
 """
 
-_READ_AT_CANDIDATES_SQL = """
-SELECT m.dialog_id, m.message_id, m.sent_at
+_READ_AT_ELIGIBILITY_SQL = """
 FROM messages m
 JOIN synced_dialogs sd ON sd.dialog_id = m.dialog_id
 JOIN full_history_enrollment fhe ON fhe.dialog_id = sd.dialog_id AND fhe.enabled = 1
@@ -88,30 +87,30 @@ WHERE sd.status = 'synced'
   AND sd.read_outbox_max_id IS NOT NULL
   AND m.message_id <= sd.read_outbox_max_id
   AND (x.expired_through_sent_at IS NULL OR m.sent_at > x.expired_through_sent_at)
+"""
+
+_READ_AT_CANDIDATES_SQL = (
+    """
+SELECT m.dialog_id, m.message_id, m.sent_at
+"""
+    + _READ_AT_ELIGIBILITY_SQL
+    + """
   AND (f.dialog_id IS NULL OR (f.next_attempt_at IS NOT NULL AND f.next_attempt_at <= ?))
 ORDER BY m.sent_at DESC, m.dialog_id, m.message_id
 LIMIT ?
 """
+)
 
 
-_NEXT_READ_AT_RELEASE_SQL = """
+_NEXT_READ_AT_RELEASE_SQL = (
+    """
 SELECT MIN(CASE WHEN f.dialog_id IS NULL THEN 0 ELSE f.next_attempt_at END)
-FROM messages m
-JOIN synced_dialogs sd ON sd.dialog_id = m.dialog_id
-JOIN full_history_enrollment fhe ON fhe.dialog_id = sd.dialog_id AND fhe.enabled = 1
-JOIN entities e ON e.id = m.dialog_id
-JOIN read_date_expiry_state x ON x.singleton = 1
-LEFT JOIN message_read_facts f
-  ON f.dialog_id = m.dialog_id AND f.message_id = m.message_id
-WHERE sd.status = 'synced'
-  AND lower(e.type) = 'user'
-  AND m.out = 1
-  AND m.is_deleted = 0
-  AND sd.read_outbox_max_id IS NOT NULL
-  AND m.message_id <= sd.read_outbox_max_id
-  AND (x.expired_through_sent_at IS NULL OR m.sent_at > x.expired_through_sent_at)
+"""
+    + _READ_AT_ELIGIBILITY_SQL
+    + """
   AND (f.dialog_id IS NULL OR f.next_attempt_at IS NOT NULL)
 """
+)
 
 
 _NEXT_READ_POSITION_RELEASE_SQL = """
@@ -661,20 +660,7 @@ def _revalidate_reaction_candidates(
     if not candidates or limit <= 0:
         return []
     keys = [(dialog_id, message_id) for dialog_id, message_id, _, _ in candidates]
-    query, key_params = _reaction_candidates_query(keys=keys)
-    rows = cast(
-        list[tuple[object, ...]],
-        conn.execute(query, (*key_params, now, limit)).fetchall(),
-    )
-    return [
-        (
-            int(cast(int, row[0])),
-            int(cast(int, row[1])),
-            int(cast(int, row[2])),
-            None if row[3] is None else str(row[3]),
-        )
-        for row in rows
-    ]
+    return _reaction_candidates(conn, stale_before_utc=now, limit=limit, keys=keys)
 
 
 def _reserve_reaction_candidates(  # noqa: PLR0913 - explicit claim transaction inputs

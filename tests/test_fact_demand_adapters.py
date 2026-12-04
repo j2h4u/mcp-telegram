@@ -1311,3 +1311,17 @@ async def test_exact_read_date_refines_message_fact_root() -> None:
         DemandKind.MESSAGE_FACT_REFRESH,
     ]
     assert {scope.acquisition_kind for scope in observed} == {AcquisitionKind.READ_RECEIPT_SNAPSHOT}
+
+
+def test_hydration_account_binding_rejects_invalid_and_rebinding(request: pytest.FixtureRequest) -> None:
+    conn = _hydration_db()
+    request.addfinalizer(conn.close)
+    worker = _hydration_worker(conn, _HydrationHandler())
+    for invalid in (True, 0, -1):
+        with pytest.raises(ValueError, match="account_id must be a positive integer"):
+            worker.bind_account_id(invalid)
+    worker.bind_account_id(42)
+    worker.bind_account_id(42)
+    with pytest.raises(RuntimeError, match="fact hydration account does not match verified startup identity"):
+        worker.bind_account_id(43)
+    assert worker._profile_owner_account_id == 42

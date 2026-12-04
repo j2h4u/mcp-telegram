@@ -244,7 +244,7 @@ depends_on = ["mcp_telegram.daemon_message", "mcp_telegram.reading.query_records
 [[modules]]
 path = "mcp_telegram.scheduled_messages"
 layer = "application"
-depends_on = ["mcp_telegram.messages.sqlite_bundle", "mcp_telegram.telegram_rpc_error", "mcp_telegram.observation_order", "mcp_telegram.access_lifecycle", "mcp_telegram.fts", "mcp_telegram.message_contracts", "mcp_telegram.messages.telegram_adapter", "mcp_telegram.telegram_access", "mcp_telegram.telegram_demand", "mcp_telegram.telegram_gateway", "mcp_telegram.flood", "mcp_telegram.telegram_rpc_consumers", "mcp_telegram.telegram_rpc_scheduler", "mcp_telegram.sync_transactions", "mcp_telegram.sqlite_writer", "mcp_telegram.telegram_demand_progress", "mcp_telegram.scheduled_write_fence", "mcp_telegram.scheduled_state"]
+depends_on = ["mcp_telegram.auth_scope", "mcp_telegram.messages.sqlite_bundle", "mcp_telegram.telegram_rpc_error", "mcp_telegram.observation_order", "mcp_telegram.access_lifecycle", "mcp_telegram.fts", "mcp_telegram.message_contracts", "mcp_telegram.messages.telegram_adapter", "mcp_telegram.telegram_access", "mcp_telegram.telegram_demand", "mcp_telegram.telegram_gateway", "mcp_telegram.flood", "mcp_telegram.telegram_rpc_consumers", "mcp_telegram.telegram_rpc_scheduler", "mcp_telegram.sync_transactions", "mcp_telegram.sqlite_writer", "mcp_telegram.telegram_demand_progress", "mcp_telegram.scheduled_write_fence", "mcp_telegram.scheduled_state"]
 
 [[modules]]
 path = "mcp_telegram.drafts"
@@ -301,7 +301,7 @@ depends_on = ["mcp_telegram.image_authorization"]
 [[modules]]
 path = "mcp_telegram.fact_hydration"
 layer = "application"
-depends_on = ["mcp_telegram.entity_profile.repository", "mcp_telegram.image_authorization", "mcp_telegram.messages.sqlite_bundle", "mcp_telegram.messages.telegram_adapter", "mcp_telegram.reactions.contracts", "mcp_telegram.reactions.persistence",
+depends_on = ["mcp_telegram.auth_scope", "mcp_telegram.entity_profile.repository", "mcp_telegram.image_authorization", "mcp_telegram.messages.sqlite_bundle", "mcp_telegram.messages.telegram_adapter", "mcp_telegram.reactions.contracts", "mcp_telegram.reactions.persistence",
     "mcp_telegram.hydration_queue", "mcp_telegram.flood",
     "mcp_telegram.messages.sqlite_hydration_jobs",
     "mcp_telegram.telegram_access", "mcp_telegram.telegram_demand", "mcp_telegram.telegram_rpc_consumers", "mcp_telegram.telegram_rpc_error",
@@ -537,7 +537,7 @@ depends_on = ["mcp_telegram.draft_write_fence", "mcp_telegram.telegram_demand", 
 [[modules]]
 path = "mcp_telegram.telegram_rpc"
 layer = "telegram_gateway"
-depends_on = ["mcp_telegram.scheduled_contracts", "mcp_telegram.draft_write_fence", "mcp_telegram.telegram_rich_diagnostics", "mcp_telegram.telegram_update_ring", "mcp_telegram.message_delivery_observations", "mcp_telegram.contacts.intake", "mcp_telegram.contact_notes.intake", "mcp_telegram.folders.intake", "mcp_telegram.native_write_fence", "mcp_telegram.peer_access", "mcp_telegram.state", "mcp_telegram.image_authorization", "mcp_telegram.telegram_image_download", "mcp_telegram.auth_scope", "mcp_telegram.delivered_update", "mcp_telegram.telegram_delivery", "mcp_telegram.update_delivery", "mcp_telegram.flood", "mcp_telegram.request_timing", "mcp_telegram.telegram_demand", "mcp_telegram.telegram_demand_progress", "mcp_telegram.telegram_rpc_consumers", "mcp_telegram.telegram_rpc_recovery", "mcp_telegram.telegram_rpc_scheduler", "mcp_telegram.telegram_transport", "mcp_telegram.telegram_update_admission", "mcp_telegram.scheduled_write_fence"]
+depends_on = ["mcp_telegram.telegram_rpc_rate_limit", "mcp_telegram.scheduled_contracts", "mcp_telegram.draft_write_fence", "mcp_telegram.telegram_rich_diagnostics", "mcp_telegram.telegram_update_ring", "mcp_telegram.message_delivery_observations", "mcp_telegram.contacts.intake", "mcp_telegram.contact_notes.intake", "mcp_telegram.folders.intake", "mcp_telegram.native_write_fence", "mcp_telegram.peer_access", "mcp_telegram.state", "mcp_telegram.image_authorization", "mcp_telegram.telegram_image_download", "mcp_telegram.auth_scope", "mcp_telegram.delivered_update", "mcp_telegram.telegram_delivery", "mcp_telegram.update_delivery", "mcp_telegram.flood", "mcp_telegram.request_timing", "mcp_telegram.telegram_demand", "mcp_telegram.telegram_demand_progress", "mcp_telegram.telegram_rpc_consumers", "mcp_telegram.telegram_rpc_recovery", "mcp_telegram.telegram_rpc_scheduler", "mcp_telegram.telegram_transport", "mcp_telegram.telegram_update_admission", "mcp_telegram.scheduled_write_fence"]
 [[modules]]
 path = "mcp_telegram.telegram_rich_diagnostics"
 layer = "telegram_gateway"
@@ -849,9 +849,14 @@ layer = "foundation"
 depends_on = []
 
 [[modules]]
-path = "mcp_telegram.config"
+path = "mcp_telegram.telegram_rpc_rate_limit"
 layer = "foundation"
 depends_on = []
+
+[[modules]]
+path = "mcp_telegram.config"
+layer = "foundation"
+depends_on = ["mcp_telegram.telegram_rpc_rate_limit"]
 
 [[modules]]
 path = "mcp_telegram.state"
@@ -1334,6 +1339,11 @@ layer = "persistence"
 depends_on = []
 
 [[modules]]
+path = "mcp_telegram.contact_receipt_persistence"
+layer = "persistence"
+depends_on = ["mcp_telegram.observation_order"]
+
+[[modules]]
 path = "mcp_telegram.contact_write_availability"
 layer = "persistence"
 depends_on = []
@@ -1341,7 +1351,7 @@ depends_on = []
 [[modules]]
 path = "mcp_telegram.contact_notes.receipts"
 layer = "persistence"
-depends_on = ["mcp_telegram.contact_write_availability", "mcp_telegram.contact_notes.intake", "mcp_telegram.contact_notes.state", "mcp_telegram.auth_scope", "mcp_telegram.contact_notes.schema", "mcp_telegram.native_write_fence", "mcp_telegram.observation_order", "mcp_telegram.sync_transactions"]
+depends_on = ["mcp_telegram.contact_receipt_persistence", "mcp_telegram.contact_write_availability", "mcp_telegram.contact_notes.intake", "mcp_telegram.contact_notes.state", "mcp_telegram.auth_scope", "mcp_telegram.contact_notes.schema", "mcp_telegram.native_write_fence", "mcp_telegram.sync_transactions"]
 
 [[modules]]
 path = "mcp_telegram.contact_notes.domain"
@@ -1401,7 +1411,7 @@ depends_on = ["mcp_telegram.contacts.contracts", "mcp_telegram.sync_transactions
 [[modules]]
 path = "mcp_telegram.contacts.receipts"
 layer = "persistence"
-depends_on = ["mcp_telegram.contacts.contracts", "mcp_telegram.contacts.composition", "mcp_telegram.contacts.state", "mcp_telegram.contact_write_availability", "mcp_telegram.auth_scope", "mcp_telegram.native_write_fence", "mcp_telegram.observation_order", "mcp_telegram.sync_transactions"]
+depends_on = ["mcp_telegram.contact_receipt_persistence", "mcp_telegram.contacts.contracts", "mcp_telegram.contacts.composition", "mcp_telegram.contacts.state", "mcp_telegram.contact_write_availability", "mcp_telegram.auth_scope", "mcp_telegram.native_write_fence", "mcp_telegram.sync_transactions"]
 
 [[modules]]
 path = "mcp_telegram.contacts.domain"
