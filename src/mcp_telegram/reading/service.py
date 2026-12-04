@@ -318,12 +318,8 @@ class _InvalidReadArgumentError(ValueError):
 
 
 def _read_int_argument(req: Mapping[str, object], field: str, default: int) -> int:
-    value = req.get(field)
-    if value is None:
-        return default
-    if not isinstance(value, int):
-        raise _InvalidReadArgumentError(f"{field} must be an integer")
-    return value
+    value = _read_optional_int_argument(req, field)
+    return default if value is None else value
 
 
 def _read_optional_int_argument(req: Mapping[str, object], field: str) -> int | None:
@@ -343,18 +339,11 @@ def _read_string_argument(req: Mapping[str, object], field: str, default: str | 
 def _validate_read_arguments(
     req: Mapping[str, object],
     *,
-    integers: tuple[str, ...] = (),
     strings: tuple[str, ...] = (),
     non_null_strings: tuple[str, ...] = (),
 ) -> None:
-    for field in integers:
-        value = req.get(field)
-        if value is not None and not isinstance(value, int):
-            raise _InvalidReadArgumentError(f"{field} must be an integer")
     for field in strings:
-        value = req.get(field)
-        if value is not None and not isinstance(value, str):
-            raise _InvalidReadArgumentError(f"{field} must be a string")
+        _read_string_argument(req, field)
     for field in non_null_strings:
         if field in req and not isinstance(req[field], str):
             raise _InvalidReadArgumentError(f"{field} must be a string")
@@ -786,22 +775,31 @@ class ReadingService:
 
     @staticmethod
     def _parse_list_messages_request(req: Mapping[str, object]) -> _ListMessagesRequest:
+        sender_id = _read_optional_int_argument(req, "sender_id")
+        topic_id = _read_optional_int_argument(req, "topic_id")
+        unread_after_id = _read_optional_int_argument(req, "unread_after_id")
+        context_message_id = _read_optional_int_argument(req, "context_message_id")
+        sender_name = _read_string_argument(req, "sender_name")
+        navigation = _read_string_argument(req, "navigation")
+        direction = _read_string_argument(req, "direction", "newest")
+        message_state = _read_string_argument(req, "message_state", "all")
+        read_scope = _read_string_argument(req, "read_scope", "dialog")
         since_utc = _parse_request_boundary(req, "since_utc")
         until_utc = _parse_request_boundary(req, "until_utc")
         _validate_time_bounds(since_utc, until_utc)
         return _ListMessagesRequest(
             limit=_clamp(_read_int_argument(req, "limit", 50), 1, 500),
-            navigation=_read_string_argument(req, "navigation"),
-            direction=_read_string_argument(req, "direction", "newest"),
-            sender_id=_read_optional_int_argument(req, "sender_id"),
-            sender_name=_read_string_argument(req, "sender_name"),
-            topic_id=_read_optional_int_argument(req, "topic_id"),
-            unread_after_id=_read_optional_int_argument(req, "unread_after_id"),
+            navigation=navigation,
+            direction=direction,
+            sender_id=sender_id,
+            sender_name=sender_name,
+            topic_id=topic_id,
+            unread_after_id=unread_after_id,
             unread=bool(req.get("unread")),
-            context_message_id=_read_optional_int_argument(req, "context_message_id"),
+            context_message_id=context_message_id,
             context_size=_clamp(_read_int_argument(req, "context_size", 10), 2, 50),
-            message_state=_read_string_argument(req, "message_state", "all"),
-            read_scope=_read_string_argument(req, "read_scope", "dialog"),
+            message_state=message_state,
+            read_scope=read_scope,
             since_utc=since_utc,
             until_utc=until_utc,
         )
@@ -2941,11 +2939,6 @@ class ReadingService:
     async def _list_messages(self, req: dict) -> dict:
         """Return retained messages from sync.db without acquiring Telegram facts."""
         try:
-            _validate_read_arguments(
-                req,
-                integers=("sender_id", "topic_id", "unread_after_id", "context_message_id"),
-                strings=("sender_name", "navigation", "direction", "message_state", "read_scope"),
-            )
             request = self._parse_list_messages_request(req)
             if request.read_scope == "all_dialogs":
                 selector = None
