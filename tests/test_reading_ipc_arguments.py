@@ -19,6 +19,10 @@ from tests.test_dialog_directory_pages import _directory_db
         ({"method": "list_messages", "dialog_id": 1, "context_size": []}, "context_size"),
         ({"method": "list_messages", "dialog_id": 1, "navigation": []}, "navigation"),
         ({"method": "list_messages", "dialog_id": 1, "message_state": []}, "message_state"),
+        (
+            {"method": "list_messages", "dialog_id": 1, "sender_id": "bad", "navigation": [], "since_utc": "bad"},
+            "sender_id",
+        ),
         ({"method": "search_messages", "query": "hello", "offset": "bad"}, "offset"),
         ({"method": "search_messages", "query": []}, "query"),
         ({"method": "search_messages", "query": None}, "query"),
@@ -45,7 +49,7 @@ async def test_invalid_reading_arguments_return_structured_error_over_unix_socke
             "ok": False,
             "error": "invalid_arguments",
             "message": f"{field} must be an integer"
-            if field in {"limit", "context_size", "offset"}
+            if field in {"limit", "context_size", "offset", "sender_id"}
             else f"{field} must be a string",
         }
     finally:

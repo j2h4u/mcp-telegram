@@ -5506,7 +5506,8 @@ async def test_list_messages_direction_oldest() -> None:
 
 
 @pytest.mark.asyncio
-async def test_list_messages_direction_newest() -> None:
+@pytest.mark.parametrize("direction", ["newest", None])
+async def test_list_messages_direction_newest(direction: str | None) -> None:
     """list_messages with direction=newest returns messages ORDER BY message_id DESC."""
     DIALOG_ID = 9011
     conn = _make_db()
@@ -5516,7 +5517,7 @@ async def test_list_messages_direction_newest() -> None:
     _insert_message(conn, DIALOG_ID, 103, text="third", sent_at=1700000003)
 
     server = make_server(conn)
-    result = await server._list_messages({"dialog_id": DIALOG_ID, "limit": 10, "direction": "newest"})
+    result = await server._list_messages({"dialog_id": DIALOG_ID, "limit": 10, "direction": direction})
 
     assert result["ok"] is True, f"Unexpected error: {result}"
     messages = _response_messages(result)
