@@ -192,3 +192,11 @@ ContactCommandState.phone_state
 # HTMLParser calls this callback dynamically; the wire reader accesses this TypedDict key.
 _MediaDetector.handle_starttag
 Attachment.todo_status
+
+# Inbox projection fields consumed through serialized mappings.
+_UnreadPage.remaining_dialog_count
+_UnreadPage.next_page
+_UnreadGroup.reaction_freshness
+_InboxData.remaining_dialog_count
+_InboxData.next_page
+_InboxData.total_message_count
