@@ -19,3 +19,15 @@ def test_dto_boundary(decorator: str, annotation: str, expected: list[str]) -> N
         f"{decorator}\nclass Request: pass\nclass Service:\n    def read(self, request: {annotation}): pass\n"
     )
     assert _check_dto_boundaries(tree, (("Service", "read", "request", "Request"),)) == expected
+
+
+def test_dto_union_requires_both_frozen_types_and_exact_annotation() -> None:
+    tree = ast.parse(
+        "@dataclass(frozen=True)\nclass Request: pass\n"
+        "@dataclass\nclass Rejected: pass\n"
+        "class Service:\n    def read(self, request: Request): pass\n"
+    )
+    assert _check_dto_boundaries(tree, (("Service", "read", "request", "Request | Rejected"),)) == [
+        "Rejected must be declared with @dataclass(frozen=True)",
+        "Service.read must annotate request as Request | Rejected",
+    ]

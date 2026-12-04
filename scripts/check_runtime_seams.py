@@ -16,10 +16,24 @@ DTO_BOUNDARIES = (
     ("reading/service.py", "ReadingService", "list_messages", "request", "_ListMessagesRequest"),
     ("reading/service.py", "ReadingService", "search_messages", "request", "_SearchMessagesRequest"),
     ("reading/service.py", "ReadingService", "_list_messages_from_db", "req", "_ListMessagesDbRequest"),
-    ("reading/service.py", "ReadingService", "list_dialogs", "req", "DirectoryRequest"),
-    ("reading/service.py", "ReadingService", "_list_dialogs_from_reader", "req", "DirectoryRequest"),
-    ("reading/service.py", "ReadingService", "_list_dialogs_sync", "req", "DirectoryRequest"),
+    ("reading/service.py", "ReadingService", "list_dialogs", "req", "DirectoryRequest | DirectoryRejectedRequest"),
+    (
+        "reading/service.py",
+        "ReadingService",
+        "_list_dialogs_from_reader",
+        "req",
+        "DirectoryRequest | DirectoryRejectedRequest",
+    ),
+    (
+        "reading/service.py",
+        "ReadingService",
+        "_list_dialogs_sync",
+        "req",
+        "DirectoryRequest | DirectoryRejectedRequest",
+    ),
     ("reading/service.py", "", "", "", "DirectoryReadContext"),
+    ("reading/service.py", "", "", "", "DirectoryInputError"),
+    ("inbox_projection.py", "", "", "", "InboxProjectionOptions"),
 )
 
 
@@ -30,7 +44,7 @@ def _tree(path: Path) -> ast.Module:
 def _check_dto_boundaries(tree: ast.Module, boundaries: tuple[tuple[str, str, str, str], ...]) -> list[str]:
     errors: list[str] = []
     classes = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
-    for owner, method, parameter, dto in boundaries:
+    for dto in sorted({name for *_, annotation in boundaries for name in annotation.split(" | ")}):
         record = classes.get(dto)
         frozen = record and any(
             isinstance(decorator, ast.Call)
@@ -44,6 +58,7 @@ def _check_dto_boundaries(tree: ast.Module, boundaries: tuple[tuple[str, str, st
         )
         if not frozen:
             errors.append(f"{dto} must be declared with @dataclass(frozen=True)")
+    for owner, method, parameter, dto in boundaries:
         if not owner:
             continue
         owner_class = classes.get(owner)
@@ -62,7 +77,7 @@ def _check_dto_boundaries(tree: ast.Module, boundaries: tuple[tuple[str, str, st
             else [*methods[0].args.posonlyargs, *methods[0].args.args, *methods[0].args.kwonlyargs]
         )
         if not any(
-            arg.arg == parameter and isinstance(arg.annotation, ast.Name) and arg.annotation.id == dto for arg in args
+            arg.arg == parameter and arg.annotation is not None and ast.unparse(arg.annotation) == dto for arg in args
         ):
             errors.append(f"{owner}.{method} must annotate {parameter} as {dto}")
     return errors
