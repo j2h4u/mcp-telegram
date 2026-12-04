@@ -352,3 +352,46 @@ def test_daemon_and_fallback_share_immutable_projection_options() -> None:
     expected = project_inbox_payload(options, response["data"], applied_since_utc=None)
     result = _project(response, preview_chars=32, include_dialog_types=["user", "bot", "user"])
     assert result.structured_content == expected
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("limit", []),
+        ("group_size_threshold", {}),
+        ("dialogs_per_page", []),
+        ("messages_per_dialog", {}),
+        ("limit", True),
+        ("include_dialog_types", {}),
+        ("include_dialog_types", []),
+        ("include_dialog_types", [[]]),
+        ("include_dialog_types", ["invalid"]),
+    ],
+)
+def test_daemon_projection_rejects_mutable_or_invalid_options(field: str, value: object) -> None:
+    from mcp_telegram.daemon_api import _parse_inbox_projection_options
+
+    result = _parse_inbox_projection_options({"preview_chars": 400, field: value})
+    assert isinstance(result, dict)
+    assert result["error"] == "invalid_params"
+
+
+def test_daemon_projection_preserves_validation_precedence_and_defaults() -> None:
+    from mcp_telegram.daemon_api import _parse_inbox_projection_options
+    from mcp_telegram.inbox_projection import InboxProjectionOptions
+
+    invalid_budget = _parse_inbox_projection_options({"preview_chars": 1, "timezone": "bad", "limit": []})
+    assert isinstance(invalid_budget, dict)
+    assert invalid_budget["message"] == "Invalid inbox projection budgets"
+    invalid_timezone = _parse_inbox_projection_options({"preview_chars": 400, "timezone": "bad", "limit": []})
+    assert isinstance(invalid_timezone, dict)
+    assert invalid_timezone["message"] == "Invalid inbox timezone"
+    defaults = _parse_inbox_projection_options({"preview_chars": 400})
+    assert isinstance(defaults, InboxProjectionOptions)
+    assert (defaults.limit, defaults.group_size_threshold, defaults.dialogs_per_page, defaults.messages_per_dialog) == (
+        40,
+        100,
+        20,
+        5,
+    )
+    assert defaults.include_dialog_types is None

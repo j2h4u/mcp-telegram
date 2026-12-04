@@ -745,20 +745,31 @@ def _resolve_sync_db_path(conn: sqlite3.Connection, explicit_path: Path | None) 
 # ---------------------------------------------------------------------------
 
 
+def _valid_inbox_projection_budgets(preview: object, response: object) -> bool:
+    return preview is None or (
+        type(preview) is int
+        and 32 <= preview <= 4000  # noqa: PLR2004
+        and type(response) is int
+        and 4000 <= response <= 64000  # noqa: PLR2004
+    )
+
+
+def _parse_inbox_projection_types(raw: object) -> tuple[DialogType, ...] | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, list) or not raw or any(not isinstance(value, str) for value in raw):
+        raise ValueError("dialog types must be a non-empty list of strings")
+    return tuple(DialogType(value) for value in raw)
+
+
 def _parse_inbox_projection_options(req: dict[str, object]) -> InboxProjectionOptions | dict[str, object]:
     """Validate the requested wire budgets and presentation before inbox acquisition."""
     from .inbox_projection import InboxProjectionOptions
-    from .models import DialogType
     from .temporal import validate_timezone
 
     preview_chars = req.get("preview_chars")
     response_chars = req.get("response_chars", 24000)
-    if preview_chars is not None and (
-        type(preview_chars) is not int
-        or not 32 <= preview_chars <= 4000  # noqa: PLR2004
-        or type(response_chars) is not int
-        or not 4000 <= response_chars <= 64000  # noqa: PLR2004
-    ):
+    if not _valid_inbox_projection_budgets(preview_chars, response_chars):
         return {"ok": False, "error": "invalid_params", "message": "Invalid inbox projection budgets"}
     try:
         timezone_raw = req.get("timezone", "UTC")
@@ -767,19 +778,26 @@ def _parse_inbox_projection_options(req: dict[str, object]) -> InboxProjectionOp
         timezone = validate_timezone(timezone_raw)
     except ValueError, TypeError:
         return {"ok": False, "error": "invalid_params", "message": "Invalid inbox timezone"}
+    limit = req.get("limit", 40)
+    group_size_threshold = req.get("group_size_threshold", 100)
+    dialogs_per_page = req.get("dialogs_per_page", 20)
+    messages_per_dialog = req.get("messages_per_dialog", 5)
+    raw_types = req.get("include_dialog_types")
+    if any(type(value) is not int for value in (limit, group_size_threshold, dialogs_per_page, messages_per_dialog)):
+        return {"ok": False, "error": "invalid_params", "message": "Invalid inbox projection options"}
+    try:
+        dialog_types = _parse_inbox_projection_types(raw_types)
+    except ValueError:
+        return {"ok": False, "error": "invalid_params", "message": "Invalid inbox projection options"}
     return InboxProjectionOptions(
-        limit=cast(int, req.get("limit", 40)),
-        group_size_threshold=cast(int, req.get("group_size_threshold", 100)),
-        dialogs_per_page=cast(int, req.get("dialogs_per_page", 20)),
-        messages_per_dialog=cast(int, req.get("messages_per_dialog", 5)),
+        limit=cast(int, limit),
+        group_size_threshold=cast(int, group_size_threshold),
+        dialogs_per_page=cast(int, dialogs_per_page),
+        messages_per_dialog=cast(int, messages_per_dialog),
         preview_chars=cast(int, preview_chars),
         response_chars=cast(int, response_chars),
         timezone=timezone,
-        include_dialog_types=(
-            tuple(DialogType(value) for value in cast(list[str], req["include_dialog_types"]))
-            if req.get("include_dialog_types") is not None
-            else None
-        ),
+        include_dialog_types=dialog_types,
     )
 
 
