@@ -502,15 +502,7 @@ class CanonicalDialogDirectory:
         except Exception as exc:  # noqa: BLE001 - transport classes vary under Telethon
             self._propagate_policy_exception(exc)
             reason = f"pinned_{folder_id}:{type(exc).__name__}"
-            try:
-                await self._writer.run(
-                    lambda db: self._mark_source_incomplete(
-                        db, state.generation, reason, account_id, scope, source_column=None
-                    )
-                )
-            except ReceivedMessageScopeChangedError:
-                return None
-            self._set_detail(f"canonical dialog directory: retry ({reason})")
+            await self._record_acquisition_failure(state.generation, reason, account_id, scope)
             return None
         page = normalize_pinned_dialogs_response(response)
         observed_at = int(time.time())
@@ -593,15 +585,7 @@ class CanonicalDialogDirectory:
         except Exception as exc:  # noqa: BLE001 - transport classes vary under Telethon
             self._propagate_policy_exception(exc)
             reason = f"ordinary:{type(exc).__name__}"
-            try:
-                await self._writer.run(
-                    lambda db: self._mark_source_incomplete(
-                        db, state.generation, reason, account_id, scope, source_column=None
-                    )
-                )
-            except ReceivedMessageScopeChangedError:
-                return None
-            self._set_detail(f"canonical dialog directory: retry ({reason})")
+            await self._record_acquisition_failure(state.generation, reason, account_id, scope)
             return None
         page = normalize_dialogs_response(response, state.cursor)
         observed_at = int(time.time())
@@ -617,6 +601,15 @@ class CanonicalDialogDirectory:
         if detail is not None:
             self._set_detail(detail)
         return successor
+
+    async def _record_acquisition_failure(
+        self, generation: int, reason: str, account_id: int, scope: ScopeToken
+    ) -> None:
+        try:
+            await self._writer.run(lambda db: self._mark_source_incomplete(db, generation, reason, account_id, scope))
+        except ReceivedMessageScopeChangedError:
+            return
+        self._set_detail(f"canonical dialog directory: retry ({reason})")
 
     @staticmethod
     def _reserve_received_order(conn: sqlite3.Connection) -> tuple[int, ReactionObservationBoundary]:
@@ -804,20 +797,17 @@ class CanonicalDialogDirectory:
             )
         return True
 
-    def _mark_source_incomplete(  # noqa: PLR0913
+    def _mark_source_incomplete(
         self,
         conn: sqlite3.Connection,
         generation: int,
         reason: str,
         account_id: int,
         scope: ScopeToken,
-        *,
-        source_column: str | None,
     ) -> None:
-        source_update = "" if source_column is None else f", {source_column}='incomplete'"
         with write_transaction(conn), self._source_scope(scope, account_id):
             conn.execute(
-                f"UPDATE dialog_directory_state SET status='incomplete'{source_update}, reason=?, retry_at=? "
+                "UPDATE dialog_directory_state SET status='incomplete', reason=?, retry_at=? "
                 "WHERE singleton=1 AND account_id=? AND generation=?",
                 (reason, int(time.time()) + 60, account_id, generation),
             )

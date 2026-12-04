@@ -1369,17 +1369,13 @@ def _parse_folder_projection(data: dict[str, object], path: Path, defaults: Sche
         raise ConfigError(
             f"Invalid scheduling.folder_projection.jitter_ratio in {path}: expected number between 0 and 1"
         )
-    refresh_interval_seconds = _positive_float(
+    refresh_interval_seconds = _at_least_one_float(
         folder_data,
         "refresh_interval_seconds",
         "scheduling.folder_projection",
         path,
         folder_defaults.refresh_interval_seconds,
     )
-    if refresh_interval_seconds < 1:
-        raise ConfigError(
-            f"Invalid scheduling.folder_projection.refresh_interval_seconds in {path}: expected number >= 1"
-        )
     return FolderProjectionConfig(
         refresh_interval_seconds=refresh_interval_seconds,
         jitter_ratio=float(jitter),

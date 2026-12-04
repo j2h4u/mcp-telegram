@@ -600,7 +600,8 @@ per-function CRAP only; the project has no aggregate coverage floor. The
 Ruff gate includes expanded production complexity and reviewed security rules.
 `typecheck-pyright` applies strict diagnostics to the execution environments
 explicitly listed in `pyproject.toml`.
-vulnerability export and CRAP JSON are temporary; `gate-crap` leaves
+The dependency export for the vulnerability audit and CRAP JSON are temporary;
+`gate-crap` leaves
 `.coverage` for local inspection. Optional `just report-fitness` writes reports
 to `reports/`; `just report-clones` is separate, and `just check-mutation` is an
 on-demand check of navigation-token pagination (`src/mcp_telegram/pagination.py`
@@ -608,7 +609,10 @@ with `tests/test_pagination.py`), not repo-wide mutation coverage. Neither is
 part of `gate-full`. `just gate-clones` is also explicit and stays
 outside the default gates while remaining findings receive individual review.
 Current review scopes are the declarative profile field manifest, migrations,
-and duplicate groups that contain executable code. WorkGraph TG-358,
+and duplicate groups that contain executable code. Reviewed dispositions record
+exact fingerprints and counts in `.clone-acceptances.json`; the 536 reviewed
+profile-manifest pairs and previously accepted pairs remain individually checked.
+WorkGraph TG-358,
 "Разобрать накопленные клоны и расширить строгие правила Ruff и basedpyright,"
 tracks clone dispositions and rule expansion. `just report-coverage` prints the
 existing `.coverage` data and runs no tests. A clone report alone does not pass

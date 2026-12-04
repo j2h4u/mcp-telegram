@@ -634,13 +634,6 @@ class _SQLiteRealtimeHistoryStatusReader:
         return cast(str | None, row[0]), bool(row[1])
 
 
-def _first_non_empty_str(*values: object) -> str | None:
-    for value in values:
-        if isinstance(value, str) and value != "":
-            return value
-    return None
-
-
 def _newer_dialog_identity_fields(conn: sqlite3.Connection, dialog_id: int, order: int) -> frozenset[str]:
     rows = cast(
         list[tuple[str]],
@@ -1021,8 +1014,8 @@ class EventHandlerManager:
             return None
         first_raw = getattr(sender, "first_name", USERNAME_UNOBSERVED)
         last_raw = getattr(sender, "last_name", USERNAME_UNOBSERVED)
-        first = _first_non_empty_str(first_raw) or ""
-        last = _first_non_empty_str(last_raw) or ""
+        first = first_raw if isinstance(first_raw, str) else ""
+        last = last_raw if isinstance(last_raw, str) else ""
         raw_username = getattr(sender, "username", USERNAME_UNOBSERVED)
         raw_usernames = getattr(sender, "usernames", USERNAME_UNOBSERVED)
         observed_username = observe_username(raw_username, raw_usernames)
