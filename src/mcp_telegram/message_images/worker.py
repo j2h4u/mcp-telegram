@@ -63,6 +63,16 @@ def _matches_resolved_photo(source: ImageSource, updated: ImageSource | None, lo
     )
 
 
+def _same_photo(left: PhotoLocator, right: PhotoLocator) -> bool:
+    return (left.photo_id, left.rendition, left.size, left.width, left.height) == (
+        right.photo_id,
+        right.rendition,
+        right.size,
+        right.width,
+        right.height,
+    )
+
+
 def _transfer_generation(transfer: _Transfer | None, attempt: int, fallback: int) -> int:
     return transfer.source.generation if transfer is not None and transfer.attempt == attempt else fallback
 
@@ -300,19 +310,7 @@ class MessageImageWorker:
         previous = transfer.locator
         await self.close()
         refreshed = await self._open(transfer.scope, transfer.target, transfer.attempt, transfer.source.generation)
-        if refreshed is None or (
-            refreshed.locator.photo_id,
-            refreshed.locator.rendition,
-            refreshed.locator.size,
-            refreshed.locator.width,
-            refreshed.locator.height,
-        ) != (
-            previous.photo_id,
-            previous.rendition,
-            previous.size,
-            previous.width,
-            previous.height,
-        ):
+        if refreshed is None or not _same_photo(refreshed.locator, previous):
             await self.close()
             raise ValueError("photo changed during reference refresh")
         refreshed.data = data
@@ -417,14 +415,7 @@ class MessageImageWorker:
             and resume.scope == scope
             and resume.target == target
             and resume.attempt == attempt
-            and (
-                resume.locator.photo_id,
-                resume.locator.rendition,
-                resume.locator.size,
-                resume.locator.width,
-                resume.locator.height,
-            )
-            == (locator.photo_id, locator.rendition, locator.size, locator.width, locator.height)
+            and _same_photo(resume.locator, locator)
         ):
             return resume.data
         return bytearray()

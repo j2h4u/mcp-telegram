@@ -18,7 +18,6 @@ from ._base import (
     DaemonNotRunningError,
     ToolArgs,
     ToolResult,
-    _check_daemon_response,
     _daemon_not_running_text,
     daemon_connection,
     dialog_selector_request,
@@ -27,7 +26,7 @@ from ._base import (
     omit_none_mapping_values,
     structured_result,
 )
-from .dialog_resolution import project_dialog_resolution_error
+from ._mutation_error import mutation_error_response
 from .message_view import RICH_MEDIA_REFERENCE_GAPS_SCHEMA
 
 
@@ -208,29 +207,17 @@ MANAGE_DRAFT_OUTPUT_SCHEMA = {
 }
 
 
-def _draft_error_response(response: Mapping[str, object]) -> ToolResult | None:
-    if response.get("ok") is True:
-        return None
-    projection = project_dialog_resolution_error(response, fallback_action="Retry with an exact_dialog_id.")
-    if projection is not None:
-        err = error_result(projection.text)
-        return ToolResult(content=err.content, is_error=True, structured_content=projection.structured_content)
-    supplied = response.get("details")
-    details = dict(cast(Mapping[str, object], supplied)) if isinstance(supplied, Mapping) else {}
-    for field in (
-        "outcome",
-        "operation_key",
-        "mutation_dispatched",
-        "save_acknowledged",
-        "result_persisted",
-        "backup_history_id",
-        "current",
-        "current_is_operation_confirmation",
-        "verification",
-    ):
-        if field in response:
-            details[field] = response[field]
-    return _check_daemon_response({**response, "details": details})
+_DRAFT_ERROR_FIELDS = (
+    "outcome",
+    "operation_key",
+    "mutation_dispatched",
+    "save_acknowledged",
+    "result_persisted",
+    "backup_history_id",
+    "current",
+    "current_is_operation_confirmation",
+    "verification",
+)
 
 
 def _draft_request(args: GetDraft, method: str) -> dict[str, object]:
@@ -256,7 +243,7 @@ async def get_draft(args: GetDraft) -> ToolResult:
             response = await conn.request(_draft_request(args, "get_draft"))
     except DaemonNotRunningError as exc:
         return error_result(_daemon_not_running_text(exc), error_code=f"daemon_{exc.kind}")
-    if err := _draft_error_response(response):
+    if err := mutation_error_response(response, _DRAFT_ERROR_FIELDS):
         return err
     response.pop("request_id", None)
     return structured_result(cast(Mapping[str, object], omit_none_mapping_values(response)))
@@ -286,7 +273,7 @@ async def manage_draft(args: ManageDraft) -> ToolResult:
         )
     if response.get("ok") is True or response.get("result_persisted") is True:
         response = project_draft_result(response)
-    if err := _draft_error_response(response):
+    if err := mutation_error_response(response, _DRAFT_ERROR_FIELDS):
         return err
     response.pop("request_id", None)
     return structured_result(cast(Mapping[str, object], omit_none_mapping_values(response)))

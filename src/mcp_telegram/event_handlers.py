@@ -3548,16 +3548,7 @@ class EventHandlerManager:
                     return 0
                 marked = 0
                 for message_id in evidence.deleted_ids:
-                    current = cast(
-                        tuple[int] | None,
-                        conn.execute(
-                            "SELECT observation_order FROM message_observations WHERE dialog_id=? AND message_id=?",
-                            (dialog_id, message_id),
-                        ).fetchone(),
-                    )
-                    if (current is None or current[0] <= observation_order) and mark_message_deleted(
-                        conn, dialog_id, message_id, now
-                    ):
+                    if _mark_deleted_if_not_newer(conn, dialog_id, message_id, observation_order, now):
                         marked += 1
                 if not self._client.claim_image_scope(scope):
                     raise RuntimeError("account scope changed during verification")
@@ -3655,18 +3646,12 @@ class EventHandlerManager:
                 )
                 owners = find_unique_nonchannel_message_dialogs(conn, tuple(evidence.deleted_ids))
                 for queried_id in evidence.deleted_ids:
-                    if can_mark_deleted and owners.get(queried_id) == dialog_id:
-                        current = cast(
-                            tuple[int] | None,
-                            conn.execute(
-                                "SELECT observation_order FROM message_observations WHERE dialog_id=? AND message_id=?",
-                                (dialog_id, queried_id),
-                            ).fetchone(),
-                        )
-                        if (current is None or current[0] <= observation_order) and mark_message_deleted(
-                            conn, dialog_id, queried_id, now
-                        ):
-                            marked += 1
+                    if (
+                        can_mark_deleted
+                        and owners.get(queried_id) == dialog_id
+                        and _mark_deleted_if_not_newer(conn, dialog_id, queried_id, observation_order, now)
+                    ):
+                        marked += 1
                 persist_received_messages(
                     conn,
                     survivors,
@@ -3679,6 +3664,21 @@ class EventHandlerManager:
             return marked
 
         return await self._writer.run(_persist_event_0)
+
+
+def _mark_deleted_if_not_newer(
+    conn: sqlite3.Connection, dialog_id: int, message_id: int, observation_order: int, now: int
+) -> bool:
+    current = cast(
+        tuple[int] | None,
+        conn.execute(
+            "SELECT observation_order FROM message_observations WHERE dialog_id=? AND message_id=?",
+            (dialog_id, message_id),
+        ).fetchone(),
+    )
+    return (current is None or current[0] <= observation_order) and mark_message_deleted(
+        conn, dialog_id, message_id, now
+    )
 
 
 _EXPORTED_SYMBOLS = (

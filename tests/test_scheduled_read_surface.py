@@ -16,6 +16,7 @@ from mcp_telegram.auth_scope import AUTH_SCOPE_VERSION, TelegramAuthScope
 from mcp_telegram.fts import INSERT_FTS_SQL, stem_text
 from mcp_telegram.pagination import decode_navigation_token, encode_history_navigation, encode_search_navigation
 from mcp_telegram.reading import ReadingService
+from mcp_telegram.reading.draft_projection import read_drafts
 from mcp_telegram.reading.scheduled_projection import scheduled_row_to_wire
 from mcp_telegram.tools.reading import (
     SearchMessages,
@@ -110,6 +111,49 @@ def _create_draft_projection(conn: sqlite3.Connection) -> None:
         );
         """
     )
+
+
+@pytest.mark.parametrize(
+    ("entities", "reply", "expected_entities", "expected_reply"),
+    [
+        (
+            '[{"offset": 1}, {"nested": null}]',
+            '{"message_id": 5}',
+            ({"offset": 1}, {"nested": None}),
+            {"message_id": 5},
+        ),
+        ('[{"offset": 1}, null]', "[]", (), None),
+        ("invalid", None, (), None),
+    ],
+)
+def test_draft_read_normalizes_stored_json(
+    entities: str,
+    reply: str | None,
+    expected_entities: tuple[dict[str, object], ...],
+    expected_reply: dict[str, object] | None,
+) -> None:
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    try:
+        _create_draft_projection(conn)
+        conn.execute(
+            "INSERT INTO draft_current VALUES (7, 1, 0, 0, 'present', NULL, ?, ?, NULL, NULL, NULL, NULL, 0, 0, 1, 'realtime_present', 100, 100, 101, 2, 1)",
+            (entities, reply),
+        )
+        records, _ = read_drafts(
+            conn,
+            account_id=7,
+            dialog_id=1,
+            topic_id=None,
+            sender_id=None,
+            sender_name=None,
+            since_utc=None,
+            until_utc=None,
+        )
+        assert records[0].entities == expected_entities
+        assert records[0].reply_to == expected_reply
+    finally:
+        conn.close()
 
 
 @pytest.mark.asyncio

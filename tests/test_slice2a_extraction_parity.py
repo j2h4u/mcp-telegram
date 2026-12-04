@@ -180,6 +180,7 @@ def test_build_access_metadata_archived(make_synced_db: Callable[[], sqlite3.Con
 
     meta = _build_access_metadata(conn, dialog_id=100, status="access_lost")
     assert meta["dialog_access"] == "archived"
+    assert "access_lost_at" in meta and "sync_coverage_pct" in meta
     assert meta["access_lost_at"] == 1700000500
     assert meta["sync_coverage_pct"] == 62
 
