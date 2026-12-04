@@ -326,6 +326,20 @@ def _read_int_argument(req: Mapping[str, object], field: str, default: int) -> i
     return value
 
 
+def _read_optional_int_argument(req: Mapping[str, object], field: str) -> int | None:
+    value = req.get(field)
+    if value is not None and not isinstance(value, int):
+        raise _InvalidReadArgumentError(f"{field} must be an integer")
+    return value
+
+
+def _read_string_argument(req: Mapping[str, object], field: str, default: str | None = None) -> str | None:
+    value = req.get(field, default)
+    if value is not None and not isinstance(value, str):
+        raise _InvalidReadArgumentError(f"{field} must be a string")
+    return value
+
+
 def _validate_read_arguments(
     req: Mapping[str, object],
     *,
@@ -399,11 +413,9 @@ class ReadingDeps:
 
 @dataclass(frozen=True)
 class _ListMessagesRequest:
-    dialog_id: int
-    dialog: str | None
     limit: int
     navigation: str | None
-    direction: str
+    direction: str | None
     sender_id: int | None
     sender_name: str | None
     topic_id: int | None
@@ -411,8 +423,8 @@ class _ListMessagesRequest:
     unread: bool
     context_message_id: int | None
     context_size: int
-    message_state: str
-    read_scope: str = "dialog"
+    message_state: str | None
+    read_scope: str | None = "dialog"
     since_utc: int | None = None
     until_utc: int | None = None
 
@@ -534,7 +546,7 @@ class _HistoryNavigationContext:
 
     dialog_id: int
     direction: str
-    message_state: str
+    message_state: str | None
     topic_id: int | None
     unread: bool = False
     since_utc: int | None = None
@@ -770,25 +782,23 @@ class ReadingService:
         return self._deps.logger
 
     @staticmethod
-    def _parse_list_messages_request(req: dict) -> _ListMessagesRequest:
+    def _parse_list_messages_request(req: Mapping[str, object]) -> _ListMessagesRequest:
         since_utc = _parse_request_boundary(req, "since_utc")
         until_utc = _parse_request_boundary(req, "until_utc")
         _validate_time_bounds(since_utc, until_utc)
         return _ListMessagesRequest(
-            dialog_id=req.get("dialog_id", 0) or 0,
-            dialog=req.get("dialog"),
             limit=_clamp(_read_int_argument(req, "limit", 50), 1, 500),
-            navigation=req.get("navigation"),
-            direction=req.get("direction", "newest"),
-            sender_id=req.get("sender_id"),
-            sender_name=req.get("sender_name"),
-            topic_id=req.get("topic_id"),
-            unread_after_id=req.get("unread_after_id"),
+            navigation=_read_string_argument(req, "navigation"),
+            direction=_read_string_argument(req, "direction", "newest"),
+            sender_id=_read_optional_int_argument(req, "sender_id"),
+            sender_name=_read_string_argument(req, "sender_name"),
+            topic_id=_read_optional_int_argument(req, "topic_id"),
+            unread_after_id=_read_optional_int_argument(req, "unread_after_id"),
             unread=bool(req.get("unread")),
-            context_message_id=req.get("context_message_id"),
+            context_message_id=_read_optional_int_argument(req, "context_message_id"),
             context_size=_clamp(_read_int_argument(req, "context_size", 10), 2, 50),
-            message_state=req.get("message_state", "all"),
-            read_scope=req.get("read_scope", "dialog"),
+            message_state=_read_string_argument(req, "message_state", "all"),
+            read_scope=_read_string_argument(req, "read_scope", "dialog"),
             since_utc=since_utc,
             until_utc=until_utc,
         )
