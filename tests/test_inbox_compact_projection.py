@@ -342,6 +342,7 @@ def test_daemon_and_fallback_share_immutable_projection_options() -> None:
     types = ["user", "bot", "user"]
     options = _parse_inbox_projection_options({"preview_chars": 32, "include_dialog_types": types})
     assert isinstance(options, InboxProjectionOptions)
+    assert options.include_dialog_types is not None
     assert options.include_dialog_types == (DialogType.USER, DialogType.BOT, DialogType.USER)
     types.clear()
     assert len(options.include_dialog_types) == 3
@@ -349,7 +350,9 @@ def test_daemon_and_fallback_share_immutable_projection_options() -> None:
         options.limit = 1  # type: ignore[misc]
 
     response = _response([_group()])
-    expected = project_inbox_payload(options, response["data"], applied_since_utc=None)
+    data = response["data"]
+    assert isinstance(data, dict)
+    expected = project_inbox_payload(options, data, applied_since_utc=None)
     result = _project(response, preview_chars=32, include_dialog_types=["user", "bot", "user"])
     assert result.structured_content == expected
 
