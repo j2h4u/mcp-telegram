@@ -499,6 +499,40 @@ def _persist_own_message_rows(
             admit_profile_peer(conn, account, dialog_id, now=int(time.time()))
 
 
+async def _search_archive_page(
+    client: ActivityClient,
+    *,
+    demand: DemandKind,
+    min_date: int | None,
+    offset_id: int,
+    timeout_s: float,
+) -> object:
+    with _archive_demand_scope(demand):
+        with rpc_scope(
+            TelegramRpcSource.ACTIVITY_ARCHIVE,
+            timeout_seconds=timeout_s,
+            acquisition_kind=AcquisitionKind.MESSAGE_SEARCH_PAGE,
+        ):
+            return await call_with_timeout(
+                client,
+                SearchRequest(
+                    peer=InputPeerEmpty(),
+                    q="",
+                    filter=InputMessagesFilterEmpty(),
+                    min_date=datetime.fromtimestamp(min_date, tz=UTC) if min_date is not None else None,
+                    max_date=None,
+                    offset_id=offset_id,
+                    add_offset=0,
+                    limit=_BACKFILL_BATCH_LIMIT,
+                    max_id=0,
+                    min_id=0,
+                    hash=0,
+                    from_id=InputPeerSelf(),
+                ),
+                timeout_s=timeout_s,
+            )
+
+
 async def _search_backfill_batch(
     client: ActivityClient,
     checkpoint: int,
@@ -509,30 +543,13 @@ async def _search_backfill_batch(
 ) -> object:
     """Run the backfill SearchRequest and translate control-flow exceptions."""
     try:
-        with _archive_demand_scope(DemandKind.ARCHIVE_BACKFILL):
-            with rpc_scope(
-                TelegramRpcSource.ACTIVITY_ARCHIVE,
-                timeout_seconds=timeout_s,
-                acquisition_kind=AcquisitionKind.MESSAGE_SEARCH_PAGE,
-            ):
-                return await call_with_timeout(
-                    client,
-                    SearchRequest(
-                        peer=InputPeerEmpty(),
-                        q="",
-                        filter=InputMessagesFilterEmpty(),
-                        min_date=None,
-                        max_date=None,
-                        offset_id=checkpoint,
-                        add_offset=0,
-                        limit=_BACKFILL_BATCH_LIMIT,
-                        max_id=0,
-                        min_id=0,
-                        hash=0,
-                        from_id=InputPeerSelf(),
-                    ),
-                    timeout_s=timeout_s,
-                )
+        return await _search_archive_page(
+            client,
+            demand=DemandKind.ARCHIVE_BACKFILL,
+            min_date=None,
+            offset_id=checkpoint,
+            timeout_s=timeout_s,
+        )
     except TelegramRpcThrottled as exc:
         logger.warning(
             "activity_sync_floodwait seconds=%s total_fetched=%d",
@@ -564,30 +581,13 @@ async def _search_incremental_batch(  # noqa: PLR0913 - explicit worker state an
 ) -> object:
     """Run the incremental SearchRequest and translate control-flow exceptions."""
     try:
-        with _archive_demand_scope(DemandKind.ARCHIVE_INCREMENTAL):
-            with rpc_scope(
-                TelegramRpcSource.ACTIVITY_ARCHIVE,
-                timeout_seconds=timeout_s,
-                acquisition_kind=AcquisitionKind.MESSAGE_SEARCH_PAGE,
-            ):
-                return await call_with_timeout(
-                    client,
-                    SearchRequest(
-                        peer=InputPeerEmpty(),
-                        q="",
-                        filter=InputMessagesFilterEmpty(),
-                        min_date=datetime.fromtimestamp(min_date, tz=UTC),
-                        max_date=None,
-                        offset_id=offset_id,
-                        add_offset=0,
-                        limit=_BACKFILL_BATCH_LIMIT,
-                        max_id=0,
-                        min_id=0,
-                        hash=0,
-                        from_id=InputPeerSelf(),
-                    ),
-                    timeout_s=timeout_s,
-                )
+        return await _search_archive_page(
+            client,
+            demand=DemandKind.ARCHIVE_INCREMENTAL,
+            min_date=min_date,
+            offset_id=offset_id,
+            timeout_s=timeout_s,
+        )
     except TelegramRpcThrottled as exc:
         logger.warning("activity_sync_incremental_floodwait seconds=%s", exc.retry_after_seconds)
         if _coordinator_owns_throttle():

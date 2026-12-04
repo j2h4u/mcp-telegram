@@ -21,6 +21,7 @@ from mcp_telegram.chat_export_schema import (
     migrate_record,
     read_export_version,
 )
+from mcp_telegram.durable_files import sync_directory as _sync_directory
 
 
 def _write_migration(path: Path, stream: TextIO, version: int) -> None:
@@ -71,14 +72,6 @@ def migrate_export(path: Path, output: Path) -> dict[str, int]:
         return {"from_version": version, "to_version": CURRENT_FORMAT_VERSION}
     finally:
         temporary.unlink(missing_ok=True)
-
-
-def _sync_directory(path: Path) -> None:
-    directory = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        os.fsync(directory)
-    finally:
-        os.close(directory)
 
 
 if __name__ == "__main__":

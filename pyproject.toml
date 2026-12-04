@@ -142,9 +142,28 @@ select = [
     "PLR0915",
     "PLR0916",
     "PLR0917",
+    "PLR17",
     "PLR1702",
-    # Clean security rules; legacy SQL, asserts and CLI output need separate review.
+    # Security rules that are clean across the current codebase.
+    "S102",
+    "S103",
+    "S107",
+    "S112",
+    "S113",
     "S2",
+    "S30",
+    "S311",
+    "S312",
+    "S313",
+    "S314",
+    "S315",
+    "S316",
+    "S317",
+    "S318",
+    "S319",
+    "S321",
+    "S323",
+    "S324",
     "S4",
     "S5",
     "S601",
@@ -157,6 +176,7 @@ select = [
     "S612",
     "S701",
     "S702",
+    "S704",
 ]
 fixable = ["ALL"]
 unfixable = []
@@ -355,6 +375,42 @@ reportMissingTypeArgument = "error"
 
 [[tool.pyright.executionEnvironments]]
 root = "src/mcp_telegram/reactions"
+reportUnknownVariableType = "error"
+reportUnknownArgumentType = "error"
+reportUnknownMemberType = "error"
+reportUnknownParameterType = "error"
+reportUnknownLambdaType = "error"
+reportMissingTypeArgument = "error"
+
+[[tool.pyright.executionEnvironments]]
+root = "src/mcp_telegram/message_images"
+reportUnknownVariableType = "error"
+reportUnknownArgumentType = "error"
+reportUnknownMemberType = "error"
+reportUnknownParameterType = "error"
+reportUnknownLambdaType = "error"
+reportMissingTypeArgument = "error"
+
+[[tool.pyright.executionEnvironments]]
+root = "src/mcp_telegram/message_history"
+reportUnknownVariableType = "error"
+reportUnknownArgumentType = "error"
+reportUnknownMemberType = "error"
+reportUnknownParameterType = "error"
+reportUnknownLambdaType = "error"
+reportMissingTypeArgument = "error"
+
+[[tool.pyright.executionEnvironments]]
+root = "src/mcp_telegram/contacts"
+reportUnknownVariableType = "error"
+reportUnknownArgumentType = "error"
+reportUnknownMemberType = "error"
+reportUnknownParameterType = "error"
+reportUnknownLambdaType = "error"
+reportMissingTypeArgument = "error"
+
+[[tool.pyright.executionEnvironments]]
+root = "src/mcp_telegram/contact_notes"
 reportUnknownVariableType = "error"
 reportUnknownArgumentType = "error"
 reportUnknownMemberType = "error"

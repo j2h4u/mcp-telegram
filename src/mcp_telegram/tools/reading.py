@@ -28,6 +28,7 @@ from ..models import DialogType, ReadMessage
 from ..search_contracts import SEARCHABLE_QUERY_TOKEN_PATTERN
 from ..temporal import parse_utc_boundary
 from ._base import (
+    DEFAULT_DIRECTORY_COVERAGE,
     DaemonNotRunningError,
     ToolAnnotations,
     ToolArgs,
@@ -58,16 +59,6 @@ from .structured import (
 
 # Archive coverage values are expressed as percentages.
 _ARCHIVE_COVERAGE_COMPLETE_PERCENT = 100
-_DEFAULT_DIRECTORY_COVERAGE = {
-    "status": "never",
-    "publication_generation": 0,
-    "observation_started_at": 0,
-    "age_seconds": 0,
-    "refresh_status": "never",
-    "reason": None,
-    "lookup_complete": False,
-    "lookup_fresh": False,
-}
 _SEARCHABLE_QUERY_TOKEN_RE = re.compile(SEARCHABLE_QUERY_TOKEN_PATTERN)
 
 # ---------------------------------------------------------------------------
@@ -791,7 +782,7 @@ def _list_messages_directory_coverage(data: dict) -> object:
             if isinstance(data.get("scheduled_coverage"), dict)
             else None
         )
-        or dict(_DEFAULT_DIRECTORY_COVERAGE)
+        or dict(DEFAULT_DIRECTORY_COVERAGE)
     )
 
 
@@ -1148,7 +1139,7 @@ def _search_structured_content(ctx: _SearchStructuredContentContext) -> dict[str
         "source": source,
         "coverage": _list_messages_coverage(data_with_source),
         "scheduled_coverage": data.get("scheduled_coverage"),
-        "directory_coverage": data.get("directory_coverage") or dict(_DEFAULT_DIRECTORY_COVERAGE),
+        "directory_coverage": data.get("directory_coverage") or dict(DEFAULT_DIRECTORY_COVERAGE),
         "warnings": warnings,
         "read_state_per_dialog": _search_read_state_per_dialog(data),
         "navigation": {

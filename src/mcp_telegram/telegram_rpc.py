@@ -80,6 +80,7 @@ from .native_write_fence import (
     NativeWriteReceiptBinding,
     NoteWriteRejected,
     current_native_write_check,
+    native_write_scope_matches,
 )
 from .peer_access import PeerAccess, PeerAccessRejectedError, current_peer_target
 from .request_timing import DaemonRequestTiming, current_timing
@@ -5126,8 +5127,7 @@ class TelegramRpcGate(TelegramClient):
             check.binding.domain == domain
             and (scope.demand_kind, scope.source) == expected_root
             and scope.acquisition_kind is None
-            and (check.binding.account_id, check.binding.dc_id, check.binding.key_id)
-            == (auth.account_id, auth.dc_id, auth.auth_key_id)
+            and native_write_scope_matches(auth, check.binding)
             and body == check.body
             and bytes(request) == check.body
         )
@@ -5159,16 +5159,8 @@ class TelegramRpcGate(TelegramClient):
         if bytes(request) != body or not await domain_owner.verify_request(check.binding, request):
             raise error("native_write_request_mismatch")
         auth = self.retained_auth_scope()
-        if bytes(request) != body or not self._native_auth_matches(auth, check.binding):
+        if bytes(request) != body or not native_write_scope_matches(auth, check.binding):
             raise error("native_write_request_changed")
-
-    @staticmethod
-    def _native_auth_matches(auth: TelegramAuthScope | None, binding: NativeWriteReceiptBinding) -> bool:
-        return auth is not None and (auth.account_id, auth.dc_id, auth.auth_key_id) == (
-            binding.account_id,
-            binding.dc_id,
-            binding.key_id,
-        )
 
     @staticmethod
     async def _drain_owned_task(task: asyncio.Future[None]) -> bool:
@@ -5999,8 +5991,7 @@ class TelegramRpcGate(TelegramClient):
             permit.native_token()
             and permit.native_owner_token()
             and bytes(owner.native_request) == owner.native_body
-            and (auth.account_id, auth.dc_id, auth.auth_key_id)
-            == (check.binding.account_id, check.binding.dc_id, check.binding.key_id)
+            and native_write_scope_matches(auth, check.binding)
             and not dispatched
         )
 

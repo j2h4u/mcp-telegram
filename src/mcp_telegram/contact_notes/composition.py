@@ -1,7 +1,7 @@
 """Validate a note-only native mutation before reserving a wire attempt."""
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, cast
 
 from telethon.tl import types
 
@@ -44,8 +44,9 @@ def _valid_text(text: str | None, limit: int) -> str:
 
 
 def _text_changed(intent: NoteIntent, retained: object, text: str) -> bool:
-    if not isinstance(retained, dict) or not isinstance(retained.get("text"), str):
+    if not isinstance(retained, dict) or not isinstance(cast(dict[str, object], retained).get("text"), str):
         raise ValueError("note_state_unknown")
+    retained = cast(dict[str, object], retained)
     if retained["text"] == text:
         return False
     if retained.get("entities") and not intent.drop_formatting:

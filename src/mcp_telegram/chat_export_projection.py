@@ -14,7 +14,7 @@ def omit_empty_fields(value: object) -> object:
         result = {}
         for key, item in value.items():
             normalized = omit_empty_fields(item)
-            if normalized is not None and normalized != {} and normalized != []:
+            if normalized is not None and normalized not in ({}, []):
                 result[key] = normalized
         return result
     if isinstance(value, list):

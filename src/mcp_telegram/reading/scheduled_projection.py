@@ -122,6 +122,34 @@ def _escape_like(value: str) -> str:
     return value.translate(str.maketrans(table))
 
 
+def _scheduled_list_filters(
+    *,
+    sender_id: int | None,
+    sender_name: str | None,
+    topic_id: int | None,
+    since_utc: int | None,
+    until_utc: int | None,
+) -> tuple[list[str], dict[str, object]]:
+    clauses: list[str] = []
+    params: dict[str, object] = {}
+    if sender_id is not None:
+        clauses.append("sm.sender_id = :filter_sender_id")
+        params["filter_sender_id"] = sender_id
+    elif sender_name is not None:
+        clauses.append("sm.sender_first_name LIKE :sender_name_pattern ESCAPE '\\' COLLATE NOCASE")
+        params["sender_name_pattern"] = "%" + _escape_like(sender_name) + "%"
+    if topic_id is not None:
+        clauses.append("sm.forum_topic_id = :topic_id")
+        params["topic_id"] = topic_id
+    if since_utc is not None:
+        clauses.append("sm.scheduled_at >= :since_utc")
+        params["since_utc"] = since_utc
+    if until_utc is not None:
+        clauses.append("sm.scheduled_at < :until_utc")
+        params["until_utc"] = until_utc
+    return clauses, params
+
+
 def build_scheduled_list_query(
     request: _ScheduledListRequest,
     *,
@@ -137,23 +165,15 @@ def build_scheduled_list_query(
         "dialog_id": request.dialog_id,
         "limit": request.limit,
     }
-    if request.sender_id is not None:
-        clauses.append("sm.sender_id = :filter_sender_id")
-        params["filter_sender_id"] = request.sender_id
-    elif request.sender_name is not None:
-        clauses.append("sm.sender_first_name LIKE :sender_name_pattern ESCAPE '\\' COLLATE NOCASE")
-        params["sender_name_pattern"] = "%" + _escape_like(request.sender_name) + "%"
-    if request.topic_id is not None:
-        clauses.append("sm.forum_topic_id = :topic_id")
-        params["topic_id"] = request.topic_id
-    since_utc = getattr(request, "since_utc", None)
-    until_utc = getattr(request, "until_utc", None)
-    if since_utc is not None:
-        clauses.append("sm.scheduled_at >= :since_utc")
-        params["since_utc"] = since_utc
-    if until_utc is not None:
-        clauses.append("sm.scheduled_at < :until_utc")
-        params["until_utc"] = until_utc
+    filters, filter_params = _scheduled_list_filters(
+        sender_id=request.sender_id,
+        sender_name=request.sender_name,
+        topic_id=request.topic_id,
+        since_utc=getattr(request, "since_utc", None),
+        until_utc=getattr(request, "until_utc", None),
+    )
+    clauses.extend(filters)
+    params.update(filter_params)
     anchor_clause = _scheduled_list_anchor_clause(request, anchor_sent_at, params)
     if anchor_clause is not None:
         clauses.append(anchor_clause)
@@ -214,21 +234,15 @@ def build_scheduled_global_list_query(  # noqa: PLR0913
     if dialog_id is not None:
         clauses.append("sm.dialog_id = :dialog_id")
         params["dialog_id"] = dialog_id
-    if sender_id is not None:
-        clauses.append("sm.sender_id = :filter_sender_id")
-        params["filter_sender_id"] = sender_id
-    elif sender_name is not None:
-        clauses.append("sm.sender_first_name LIKE :sender_name_pattern ESCAPE '\\' COLLATE NOCASE")
-        params["sender_name_pattern"] = "%" + _escape_like(sender_name) + "%"
-    if topic_id is not None:
-        clauses.append("sm.forum_topic_id = :topic_id")
-        params["topic_id"] = topic_id
-    if since_utc is not None:
-        clauses.append("sm.scheduled_at >= :since_utc")
-        params["since_utc"] = since_utc
-    if until_utc is not None:
-        clauses.append("sm.scheduled_at < :until_utc")
-        params["until_utc"] = until_utc
+    filters, filter_params = _scheduled_list_filters(
+        sender_id=sender_id,
+        sender_name=sender_name,
+        topic_id=topic_id,
+        since_utc=since_utc,
+        until_utc=until_utc,
+    )
+    clauses.extend(filters)
+    params.update(filter_params)
     if anchor_bucket is not None:
         clauses.append(
             _scheduled_global_anchor_clause(

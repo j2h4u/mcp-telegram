@@ -9,6 +9,8 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Literal
 
+from .auth_scope import TelegramAuthScope
+
 type NativeWriteDomain = Literal["folder", "contact_note", "contact"]
 type NativeWireOutcome = Literal["acknowledged", "rejected", "unknown"]
 
@@ -71,6 +73,14 @@ class NativeWriteReceiptBinding:
         fields = (self.operation_key, self.action, self.semantic_fingerprint)
         if any(not isinstance(value, str) or not value for value in fields):
             raise ValueError("native write binding fields must be nonempty")
+
+
+def native_write_scope_matches(scope: TelegramAuthScope | None, binding: NativeWriteReceiptBinding) -> bool:
+    return scope is not None and (scope.account_id, scope.dc_id, scope.auth_key_id) == (
+        binding.account_id,
+        binding.dc_id,
+        binding.key_id,
+    )
 
 
 @dataclass(frozen=True, slots=True)

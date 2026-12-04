@@ -50,7 +50,7 @@ class MessageImageService:
             raise RuntimeError("verified account unavailable")
         prior = await self.read(dialog_id, message_id)
         content = prior.status["content"]
-        force = isinstance(content, dict) and content.get("reason") == "missing_or_corrupt"
+        force = isinstance(content, dict) and cast(dict[str, object], content).get("reason") == "missing_or_corrupt"
 
         def queue(conn: sqlite3.Connection) -> bool:
             with write_transaction(conn):

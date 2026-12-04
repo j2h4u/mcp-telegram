@@ -291,11 +291,11 @@ class DialogReconciliationWorker:
             else cast(list[tuple[int]], self._conn.execute(_SELECT_DIRTY_DIALOGS_SQL).fetchall())
         )
         count = 0
-        for (dialog_id,) in rows:
+        for (row_dialog_id,) in rows:
             if self._shutdown_event.is_set():
                 logger.info("recon_light_pass_complete count=%d (shutdown)", count)
                 return count
-            refreshed, successor = await self._refresh_light_dialog(dialog_id, expected_revision=expected_revision)
+            refreshed, successor = await self._refresh_light_dialog(row_dialog_id, expected_revision=expected_revision)
             if refreshed is None:
                 return count
             count += int(refreshed)

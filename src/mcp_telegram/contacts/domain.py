@@ -6,6 +6,7 @@ import sqlite3
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from typing import cast
 
 from telethon.tl import functions, types
 
@@ -17,6 +18,7 @@ from ..native_write_fence import (
     NativeWireOutcome,
     NativeWriteDomainOwner,
     NativeWriteReceiptBinding,
+    native_write_scope_matches,
     settle_native_write,
 )
 from ..sqlite_writer import SQLiteWriter
@@ -78,12 +80,7 @@ class ContactWriteAuthority:
                     self._permits.pop(watch.binding, None)
 
     def _scope_matches(self, binding: NativeWriteReceiptBinding) -> bool:
-        scope = self._identity()
-        return scope is not None and (scope.account_id, scope.dc_id, scope.auth_key_id) == (
-            binding.account_id,
-            binding.dc_id,
-            binding.key_id,
-        )
+        return native_write_scope_matches(self._identity(), binding)
 
     async def verify_request(self, binding: NativeWriteReceiptBinding, request: object) -> bool:
         if binding.domain != "contact" or not self._scope_matches(binding):
@@ -108,7 +105,7 @@ class ContactWriteAuthority:
     ) -> bool:
         return (
             binding.action in {"create", "update"}
-            and request.id == peer
+            and cast(object, request.id) == peer
             and request.note is None
             and not request.add_phone_privacy_exception
             and contact_fingerprint(

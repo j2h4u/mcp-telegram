@@ -21,6 +21,7 @@ from mcp.types import (
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ..daemon_client import DaemonConnection, DaemonNotRunningError, daemon_connection
+from ..dialog_selector import required_dialog_selector
 from ..errors import action_text
 from ..sync_assessment import ASSESSMENT_SCHEMA, ASSESSMENT_TOOLS
 from ..temporal import (
@@ -33,6 +34,25 @@ from ..temporal import (
 __all__ = ["DaemonConnection", "DaemonNotRunningError", "daemon_connection"]
 
 logger = logging.getLogger(__name__)
+DEFAULT_DIRECTORY_COVERAGE = {
+    "status": "never",
+    "publication_generation": 0,
+    "observation_started_at": 0,
+    "age_seconds": 0,
+    "refresh_status": "never",
+    "reason": None,
+    "lookup_complete": False,
+    "lookup_fresh": False,
+}
+
+
+def dialog_selector_request(*, exact_id: object, dialog: object) -> dict[str, object]:
+    selector = required_dialog_selector(exact_id=exact_id, dialog=dialog)
+    if selector.exact_id is not None:
+        return {"dialog_id": selector.exact_id}
+    return {"dialog": selector.query}
+
+
 _TOOL_TITLE_WORDS_MIN = 1
 _TOOL_TITLE_WORDS_MAX = 3
 _DAEMON_NOT_RUNNING_KIND = "not_running"
@@ -168,7 +188,7 @@ def _schema_is_null(value: object) -> bool:
     if not isinstance(value, dict):
         return False
     schema_type = value.get("type")
-    if schema_type == "null" or schema_type == ["null"]:
+    if schema_type in ("null", ["null"]):
         return True
     if "const" in value and value["const"] is None:
         return True

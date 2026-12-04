@@ -3,6 +3,7 @@
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
+from typing import cast
 
 _scope_generation = 0
 _peers: dict[int, tuple[int, int]] = {}
@@ -106,9 +107,12 @@ def validate_note_wire_request(binding: object, request: object) -> bool:
 
     if not isinstance(binding, NativeWriteReceiptBinding) or binding.domain != "contact_note":
         return False
-    if not isinstance(request, UpdateContactNoteRequest) or not isinstance(request.id, types.InputUser):
+    if not isinstance(request, UpdateContactNoteRequest):
         return False
-    if request.id.user_id != binding.target or not isinstance(request.note, types.TextWithEntities):
+    peer = cast(object, request.id)
+    if not isinstance(peer, types.InputUser):
+        return False
+    if peer.user_id != binding.target or not isinstance(request.note, types.TextWithEntities):
         return False
     return _note_body_matches(binding.action, binding.semantic_fingerprint, request.note)
 

@@ -70,7 +70,7 @@ def _minimal_schema_value(schema: dict[str, object]) -> object:  # noqa: PLR0911
         return []
     if schema_type == "boolean":
         return False
-    if schema_type == "integer" or schema_type == "number":
+    if schema_type in ("integer", "number"):
         return schema.get("minimum", 0)
     if schema_type == "null":
         return None

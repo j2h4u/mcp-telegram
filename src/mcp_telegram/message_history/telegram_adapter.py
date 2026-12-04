@@ -145,7 +145,7 @@ async def _normalize_full_history_messages(
 ) -> tuple[ExtractedMessage, ...]:
     raw_messages = tuple(cast(Sequence[object], getattr(response, "messages", ()) or ()))
     entities = {
-        get_peer_id(entity): entity
+        cast(int, get_peer_id(entity)): entity
         for entity in (
             *cast(Sequence[object], getattr(response, "users", ()) or ()),
             *cast(Sequence[object], getattr(response, "chats", ()) or ()),
@@ -253,7 +253,7 @@ def _referenced_senders(response: object, dialog_id: int, observed_at: int) -> t
     messages = cast(Sequence[object], getattr(response, "messages", ()) or ())
     peers = (getattr(message, "from_id", None) for message in messages)
     ids = {
-        int(get_peer_id(peer))
+        int(cast(int, get_peer_id(peer)))
         for peer in peers
         if isinstance(peer, (types.PeerUser, types.PeerChat, types.PeerChannel))
     }
@@ -279,7 +279,7 @@ def _forward_raw_messages(
     response: object,
 ) -> tuple[_ForwardMessagesResponse, Sequence[object], dict[int, object]]:
     page = _history_response(response)
-    entities: dict[int, object] = {int(get_peer_id(entity)): entity for entity in (*page.users, *page.chats)}
+    entities: dict[int, object] = {int(cast(int, get_peer_id(entity))): entity for entity in (*page.users, *page.chats)}
     messages = [message for message in page.messages if not isinstance(message, types.MessageEmpty)]
     for message in messages:
         finish_init = getattr(message, "_finish_init", None)
@@ -326,6 +326,7 @@ class TelethonHistoryAccessProbe:
             raise MessageHistoryUnavailableError(f"message history unavailable for dialog {dialog_id}") from exc
         if not isinstance(response, Sequence):
             raise MessageHistoryUnavailableError("Telegram history probe response is not a sequence")
+        response = cast(Sequence[object], response)
         return HistoryAccessProbeResult(
             _optional_nonnegative_int(getattr(response, "total", None)), extract_received_messages(response)
         )
