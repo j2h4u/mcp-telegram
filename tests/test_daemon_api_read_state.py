@@ -627,7 +627,9 @@ async def test_list_unread_messages_response_includes_per_group_read_state() -> 
 
         result = await server._list_unread_messages({"limit": 100})
         assert result["ok"] is True
-        groups = result["data"]["groups"]
+        data = result["data"]
+        assert isinstance(data, dict)
+        groups = data["groups"]
         assert len(groups) >= 2
         for g in groups:
             assert "dialog_type" in g

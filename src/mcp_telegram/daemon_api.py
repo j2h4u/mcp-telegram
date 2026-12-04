@@ -561,6 +561,7 @@ _NATIVE_WRITE_HANDLERS: dict[str, Callable[[DaemonAPIServer], _DispatchHandler]]
 if TYPE_CHECKING:
     from .daemon_account_trace import _AccountTraceClientLike
     from .daemon_account_trace import _LoggerLike as AccountTraceLoggerLike
+    from .inbox_projection import InboxProjectionOptions
     from .pagination import HistoryDirection
 else:
     _AccountTraceClientLike = object
@@ -744,7 +745,7 @@ def _resolve_sync_db_path(conn: sqlite3.Connection, explicit_path: Path | None) 
 # ---------------------------------------------------------------------------
 
 
-def _parse_inbox_projection_options(req: dict[str, object]) -> object:
+def _parse_inbox_projection_options(req: dict[str, object]) -> InboxProjectionOptions | dict[str, object]:
     """Validate the requested wire budgets and presentation before inbox acquisition."""
     from types import SimpleNamespace
 
@@ -2626,21 +2627,21 @@ class DaemonAPIServer:
     # list_unread_messages
     # ------------------------------------------------------------------
 
-    async def _list_unread_messages(self, req: dict[str, object]) -> dict:
+    async def _list_unread_messages(self, req: dict[str, object]) -> dict[str, object]:
         """Acquire unread facts and apply the MCP projection before Unix IPC."""
-        from .inbox_projection import InboxProjectionOptions, project_inbox_payload
+        from .inbox_projection import project_inbox_payload
 
         if req.get("preview_chars") is None:
-            return await self._get_reading_service().list_unread_messages(req)
+            return dict(await self._get_reading_service().list_unread_messages(req))
         options = _parse_inbox_projection_options(req)
         if isinstance(options, dict):
             return options
         response = await self._get_reading_service().list_unread_messages(req)
-        if not response.get("ok"):
-            return response
+        if response["ok"] is False:
+            return dict(response)
         with timing_phase("response_shape"):
             payload = project_inbox_payload(
-                cast(InboxProjectionOptions, options),
+                options,
                 response["data"],
                 applied_since_utc=cast(str | None, req.get("since_utc")),
             )

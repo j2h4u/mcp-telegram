@@ -9,6 +9,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import TextIO, cast
 
@@ -145,12 +146,11 @@ def _run_once(command: list[str], work_dir: Path, attempt: int) -> tuple[int, st
 def run_with_diagnostics(command: list[str]) -> int:
     """Run a pytest command and retry once only for a diagnosed runner failure."""
     runner_temp = _runner_temp()
-    job_name = os.environ.get("GITHUB_JOB", "local")
-    job_key = "u" if job_name == "unit" else "c" if job_name == "crap" else "l"
-    work_dir = runner_temp / "pt" / job_key
-    if work_dir.exists():
-        shutil.rmtree(work_dir)
-    work_dir.mkdir(parents=True)
+    with tempfile.TemporaryDirectory(prefix="p", dir=runner_temp) as directory:
+        return _run_attempts(command, runner_temp, Path(directory))
+
+
+def _run_attempts(command: list[str], runner_temp: Path, work_dir: Path) -> int:
     for attempt in range(1, _MAX_ATTEMPTS + 1):
         return_code, log_text = _run_once(command, work_dir, attempt)
         if return_code == 0:
