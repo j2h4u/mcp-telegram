@@ -821,7 +821,7 @@ def _image_response(result: ImageReadResult) -> dict[str, object]:
 
 def _contact_note_error_action(error: object, action: object) -> str:
     if error == "contact_required":
-        if action == "create" or action == "update":
+        if action in ("create", "update"):
             return "If you intend to save this person as a contact, create it with manage_contact, then read the current note version and use a new operation key."
         if action == "clear":
             return "No note was cleared. Read the current note and contact state before proceeding."

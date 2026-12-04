@@ -1044,7 +1044,12 @@ depends_on = []
 [[modules]]
 path = "mcp_telegram.chat_export_cli"
 layer = "delivery"
-depends_on = ["mcp_telegram.chat_export_checkpoint", "mcp_telegram.chat_export_identity", "mcp_telegram.chat_export_projection", "mcp_telegram.chat_export_schema", "mcp_telegram.daemon_client"]
+depends_on = ["mcp_telegram.chat_export_checkpoint", "mcp_telegram.chat_export_identity", "mcp_telegram.chat_export_projection", "mcp_telegram.chat_export_schema", "mcp_telegram.daemon_client", "mcp_telegram.durable_files"]
+
+[[modules]]
+path = "mcp_telegram.durable_files"
+layer = "persistence"
+depends_on = []
 
 [[modules]]
 path = "mcp_telegram.chat_export_projection"
@@ -1281,7 +1286,7 @@ depends_on = ["mcp_telegram.auth_scope", "mcp_telegram.image_authorization"]
 [[modules]]
 path = "mcp_telegram.native_write_fence"
 layer = "foundation"
-depends_on = []
+depends_on = ["mcp_telegram.auth_scope"]
 
 [[modules]]
 path = "mcp_telegram.folders.arguments"

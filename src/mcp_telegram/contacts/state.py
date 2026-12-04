@@ -42,7 +42,7 @@ def project_contact_state(account_id: int, entity_id: int, row: tuple[str, str, 
         result["first_name"] = result["last_name"] = None
     result["observation_order"] = _coherent_order(fields, coverage, provenance)
     if result["membership"] is not None:
-        semantic = [
+        semantic: list[object] = [
             account_id,
             entity_id,
             result["membership"],
@@ -58,7 +58,9 @@ def project_contact_state(account_id: int, entity_id: int, row: tuple[str, str, 
 
 def _observed(fields: dict[str, object], coverage: dict[str, object], path: str) -> bool:
     evidence = coverage.get(path)
-    return isinstance(evidence, dict) and evidence.get("authoritative") is True and path in fields
+    return (
+        isinstance(evidence, dict) and cast(dict[str, object], evidence).get("authoritative") is True and path in fields
+    )
 
 
 def _project_values(result: ContactCommandState, fields: dict[str, object], coverage: dict[str, object]) -> None:
@@ -67,7 +69,8 @@ def _project_values(result: ContactCommandState, fields: dict[str, object], cove
         result["membership"] = member
     name = fields.get("owner.saved_contact_name")
     if _observed(fields, coverage, "owner.saved_contact_name") and isinstance(name, dict):
-        first, last = name.get("first_name"), name.get("last_name")
+        typed_name = cast(dict[str, object], name)
+        first, last = typed_name.get("first_name"), typed_name.get("last_name")
         result["first_name"] = first if isinstance(first, str) else None
         result["last_name"] = last if isinstance(last, str) else None
     _project_phone(result, fields, coverage)
@@ -86,8 +89,9 @@ def _project_phone(result: ContactCommandState, fields: dict[str, object], cover
 def _coherent_order(fields: dict[str, object], coverage: dict[str, object], provenance: object) -> int | None:
     if not isinstance(provenance, dict):
         return None
+    typed_provenance = cast(dict[str, dict[str, object]], provenance)
     paths = _CONTACT_PATHS + (("user.phone",) if fields.get("owner.saved_contact_phone_access") is True else ())
-    orders = [provenance.get(path, {}).get("order") for path in paths if _observed(fields, coverage, path)]
+    orders = [typed_provenance.get(path, {}).get("order") for path in paths if _observed(fields, coverage, path)]
     if len(orders) == len(paths) and type(orders[0]) is int and len(set(orders)) == 1:
-        return orders[0]
+        return cast(int, orders[0])
     return None

@@ -1422,7 +1422,6 @@ async def test_typed_next_method_survives_older_physical_method_until_a_new_send
 
     def eligibility(method: str | None) -> None:
         checked.append(method)
-        return
 
     coordinator = TelegramDemandCoordinator(
         adapters,

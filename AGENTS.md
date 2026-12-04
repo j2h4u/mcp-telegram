@@ -266,8 +266,11 @@ two disjoint file batches to bound memory; both batches use the same Python
 no aggregate coverage floor. Static checks include Radon CC <= 10 and the
 repository-specific import, module, transaction, message, Telegram RPC,
 configuration, policy, demand, and runtime boundary checks, plus SHA-pinned
-workflow and image references. The suppression budget is checked as part of
-`gate-static`.
+workflow and image references. Ruff also enforces the expanded production
+complexity and reviewed security rules across its configured source paths.
+`typecheck-pyright` applies strict diagnostics to the execution environments
+explicitly listed in `pyproject.toml`. The suppression budget is checked as
+part of `gate-static`.
 
 `gate-deps-vuln` exports the locked dependency set and runs `pip-audit`; it is
 included in `gate-full`. The dependency export and CRAP JSON are temporary;
@@ -276,13 +279,14 @@ included in `gate-full`. The dependency export and CRAP JSON are temporary;
 the extended clone report. `check-mutation` is an on-demand, bounded mutation
 check of navigation tokens in `src/mcp_telegram/pagination.py`, using
 `tests/test_pagination.py`; it does not measure mutation coverage across the
-repository and is not part of `gate-full`. Run `just gate-clones` explicitly:
-it is wired but stays outside `gate-static` and `gate-full` while 1,890 unique clone pairs (1,902
-total findings) are reviewed. The latest scan took about 79 seconds and PySCN
-used about 1 GiB peak memory; WorkGraph `TG-358` ("Разобрать накопленные клоны
-и расширить строгие правила Ruff и basedpyright") owns clone disposition and
-rule expansion. `just report-coverage` displays existing `.coverage` data and
-runs no tests. Do not infer that an on-demand clone report is a passing gate.
+repository and is not part of `gate-full`. `just gate-clones` is a separate
+explicit gate while the remaining findings receive individual review. The
+current review scopes are the declarative profile field manifest, migrations,
+and duplicate groups that contain executable code. WorkGraph `TG-358`
+("Разобрать накопленные клоны и расширить строгие правила Ruff и basedpyright")
+tracks those dispositions and rule expansion. `just report-coverage` displays
+existing `.coverage` data and runs no tests. A clone report alone does not pass
+the disposition gate.
 
 `gate-runtime-smoke` builds a temporary image and exercises the installed
 HTTP-only MCP worker, then removes the image. It does not start the sync daemon

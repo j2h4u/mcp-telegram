@@ -20,6 +20,7 @@ from mcp_telegram.chat_export_checkpoint import Checkpoint, base_records, finger
 from mcp_telegram.chat_export_identity import IdentityIndex
 from mcp_telegram.chat_export_projection import omit_empty_fields
 from mcp_telegram.chat_export_schema import IDENTITY_FORMAT_VERSION, SPARSE_FORMAT_VERSION, read_export_version
+from mcp_telegram.durable_files import sync_directory as _sync_directory
 
 # Each nested object has its own allowlist. Scalar slots reject containers;
 # Telegram adding a field never expands the public export implicitly.
@@ -764,14 +765,6 @@ def _write_public_export(  # noqa: PLR0912, PLR0915
     stream.write("}\n")
     removed_stream.write("]}\n")
     return counts
-
-
-def _sync_directory(path: Path) -> None:
-    directory = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        os.fsync(directory)
-    finally:
-        os.close(directory)
 
 
 def _create_pair_checkpoint(path: Path, options: dict[str, object]) -> int:

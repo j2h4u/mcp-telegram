@@ -57,7 +57,7 @@ class _Command:
     drop: bool
 
     def fingerprint(self, account_id: int) -> str:
-        data = [account_id, self.entity, self.action, self.version, self.text, self.drop]
+        data: list[object] = [account_id, self.entity, self.action, self.version, self.text, self.drop]
         return hashlib.sha256(json.dumps(data, ensure_ascii=True, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -312,7 +312,7 @@ class ContactNoteCommandOwner:
             return lambda: (
                 self._identity() == scope
                 and is_current(command.entity, marker)
-                and self._resolve(command.entity) == peer
+                and cast(object, self._resolve(command.entity)) == cast(object, peer)
             )
 
         check = NativeWriteCheck(binding, bytes(request), revalidate)
@@ -423,8 +423,8 @@ class ContactNoteCommandOwner:
             command.action != "clear"
             and isinstance(value, dict)
             and current["state"] == "retained"
-            and value.get("text") == note.text
-            and value.get("entities") == []
+            and cast(dict[str, object], value).get("text") == note.text
+            and cast(dict[str, object], value).get("entities") == []
         )
 
     @staticmethod

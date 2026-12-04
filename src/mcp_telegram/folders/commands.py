@@ -9,7 +9,7 @@ from telethon.tl.types import TypeInputPeer, TypeMessageEntity
 
 from ..auth_scope import TelegramAuthScope
 from ..image_authorization import ScopeToken
-from ..native_write_fence import NativeWriteReceiptBinding
+from ..native_write_fence import NativeWriteReceiptBinding, native_write_scope_matches
 from ..sqlite_writer import SQLiteWriter
 from ..telegram_demand import DemandStatus, RpcAttemptBudget
 from ..telegram_demand_progress import SliceOutcome, WorkRevision
@@ -328,12 +328,7 @@ class FolderReceiptOwner:
 
         if not isinstance(binding, NativeWriteReceiptBinding):
             return False
-        scope = self._client.retained_auth_scope()
-        return scope is not None and (scope.account_id, scope.dc_id, scope.auth_key_id) == (
-            binding.account_id,
-            binding.dc_id,
-            binding.key_id,
-        )
+        return native_write_scope_matches(self._client.retained_auth_scope(), binding)
 
     async def verify_request(self, binding: object, request: object) -> bool:
         from .command_receipts import read_intent

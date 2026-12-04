@@ -21,6 +21,7 @@ from ._base import (
     _check_daemon_response,
     _daemon_not_running_text,
     daemon_connection,
+    dialog_selector_request,
     error_result,
     mcp_tool,
     omit_none_mapping_values,
@@ -233,15 +234,11 @@ def _draft_error_response(response: Mapping[str, object]) -> ToolResult | None:
 
 
 def _draft_request(args: GetDraft, method: str) -> dict[str, object]:
-    selector = required_dialog_selector(exact_id=args.exact_dialog_id, dialog=args.dialog)
     request = args.model_dump(exclude_none=True, exclude={"dialog", "exact_dialog_id"})
     if "format" not in args.model_fields_set:
         request.pop("format", None)
     request["method"] = method
-    if selector.exact_id is not None:
-        request["dialog_id"] = selector.exact_id
-    else:
-        request["dialog"] = selector.query
+    request.update(dialog_selector_request(exact_id=args.exact_dialog_id, dialog=args.dialog))
     return request
 
 

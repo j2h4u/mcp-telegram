@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from typing import cast
 
 from telethon.tl import types
 from telethon.tl.functions.contacts import UpdateContactNoteRequest
@@ -17,6 +18,7 @@ from ..native_write_fence import (
     NativeWriteDomainOwner,
     NativeWriteReceiptBinding,
     NoteWriteRejected,
+    native_write_scope_matches,
     settle_native_write,
 )
 from ..sqlite_writer import SQLiteWriter
@@ -96,15 +98,10 @@ class NoteWriteAuthority:
         reference = self._resolve(binding.target)
         if reference is None or reference.is_self:
             return False
-        return request.id == types.InputUser(reference.user_id, reference.access_hash)
+        return cast(object, request.id) == types.InputUser(reference.user_id, reference.access_hash)
 
     def _scope_matches(self, binding: NativeWriteReceiptBinding) -> bool:
-        scope = self._identity()
-        return scope is not None and (scope.account_id, scope.dc_id, scope.auth_key_id) == (
-            binding.account_id,
-            binding.dc_id,
-            binding.key_id,
-        )
+        return native_write_scope_matches(self._identity(), binding)
 
     async def bind_attempt(self, binding: NativeWriteReceiptBinding, attempt: str) -> None:
         await settle_native_write(self._writer.run(lambda conn: receipts.bind_attempt(conn, binding, attempt)))

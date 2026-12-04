@@ -973,7 +973,6 @@ async def test_durable_channel_reference_miss_commits_unavailable_without_rpc_at
 
         def get_channel_reference(self, _channel_id: int) -> None:
             self.calls += 1
-            return
 
     channel_id = -1000000000047
     conn = sqlite3.connect(":memory:")

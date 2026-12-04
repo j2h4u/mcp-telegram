@@ -8,6 +8,7 @@ from ..errors import (
     usage_stats_query_error_text,
 )
 from ._base import (
+    DEFAULT_DIRECTORY_COVERAGE,
     TOOL_REGISTRY,
     DaemonNotRunningError,
     ToolAnnotations,
@@ -24,16 +25,6 @@ from .dialog_resolution import project_dialog_resolution_error
 logger = logging.getLogger(__name__)
 _DEEP_PAGE_DEPTH_THRESHOLD = 5
 _USAGE_SUMMARY_TOKEN_LIMIT = 100
-_DEFAULT_DIRECTORY_COVERAGE = {
-    "status": "never",
-    "publication_generation": 0,
-    "observation_started_at": 0,
-    "age_seconds": 0,
-    "refresh_status": "never",
-    "reason": None,
-    "lookup_complete": False,
-    "lookup_fresh": False,
-}
 
 GET_USAGE_STATS_OUTPUT_SCHEMA = {
     "type": "object",
@@ -392,7 +383,7 @@ async def get_dialog_stats(args: GetDialogStats) -> ToolResult:
     structured_content = {
         "dialog": args.dialog,
         "dialog_id": data.get("dialog_id", dialog_id),
-        "directory_coverage": data.get("directory_coverage") or dict(_DEFAULT_DIRECTORY_COVERAGE),
+        "directory_coverage": data.get("directory_coverage") or dict(DEFAULT_DIRECTORY_COVERAGE),
         "history_sync_state": data.get("history_sync_state", "not_synced"),
         "coverage": data.get("coverage", "unknown"),
         "observation_horizon_at": data.get("observation_horizon_at"),

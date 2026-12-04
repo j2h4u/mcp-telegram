@@ -33,6 +33,7 @@ from .chat_export_projection import (
 )
 from .chat_export_schema import INTERNAL_FORMAT_VERSION
 from .daemon_client import DaemonNotRunningError, daemon_connection
+from .durable_files import sync_directory as _sync_directory
 
 MIN_RETRY_SECONDS = 0.1
 ROLE_CACHE_SIZE = 512
@@ -401,14 +402,6 @@ class _Export:
                 return
             before = _advance(page, before, last)
             checkpoint.mark("admin", before)
-
-
-def _sync_directory(path: Path) -> None:
-    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        os.fsync(descriptor)
-    finally:
-        os.close(descriptor)
 
 
 def _publish(checkpoint: Checkpoint, peers: list[Payload], output: Path) -> Payload:

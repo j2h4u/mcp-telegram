@@ -64,7 +64,7 @@ class _Command:
     last: str | None
 
     def fingerprint(self, account_id: int) -> str:
-        value = [account_id, self.entity, self.action, self.version, self.first, self.last]
+        value: list[object] = [account_id, self.entity, self.action, self.version, self.first, self.last]
         return hashlib.sha256(json.dumps(value, ensure_ascii=True, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -229,7 +229,7 @@ class ContactCommandOwner:
         except RPCError as error:
             prior = await self._settled_failure(scope, command, binding, "rejected")
             if prior is not None:
-                prior["telegram_error"] = {"type": type(error).__name__, "code": error.code}
+                prior["telegram_error"] = {"type": type(error).__name__, "code": cast(object, error.code)}
                 prior["required_action"] = "Review Telegram's refusal and the current contact before a new operation."
                 return prior
             raise

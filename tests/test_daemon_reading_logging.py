@@ -31,11 +31,9 @@ class _TestLogger:
 
     def debug(self, msg: str, *args: object, **kwargs: object) -> None:
         _ = (msg, args, kwargs)
-        return
 
     def info(self, msg: str, *args: object, **kwargs: object) -> None:
         _ = (msg, args, kwargs)
-        return
 
     def warning(self, msg: str, *args: object, **kwargs: object) -> None:
         self.warning_calls.append((msg, args, kwargs))

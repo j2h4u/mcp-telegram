@@ -16,12 +16,19 @@ def read_note(conn: sqlite3.Connection, account_id: int, entity_id: int) -> dict
     ).fetchone()
     if row is None:
         return {"state": "unknown", "expected_version": None}
-    return _project_note(account_id, entity_id, json.loads(row[0]), json.loads(row[1]))
+    return _project_note(
+        account_id, entity_id, cast(dict[str, object], json.loads(row[0])), cast(dict[str, object], json.loads(row[1]))
+    )
 
 
-def _project_note(account_id: int, entity_id: int, fields: dict, coverage: dict) -> dict[str, object]:
+def _project_note(
+    account_id: int, entity_id: int, fields: dict[str, object], coverage: dict[str, object]
+) -> dict[str, object]:
     evidence = coverage.get("full_user.note", {})
-    if not isinstance(evidence, dict) or evidence.get("authoritative") is not True:
+    if not isinstance(evidence, dict):
+        return {"state": "unknown", "expected_version": None}
+    evidence = cast(dict[str, object], evidence)
+    if evidence.get("authoritative") is not True:
         return {"state": "unknown", "expected_version": None}
     if "full_user.note" not in fields:
         return {"state": "unknown", "expected_version": None}
@@ -42,7 +49,11 @@ def _known_state(value: object, state: object) -> str | None:
     if note.get("constructor") != "TextWithEntities" or not isinstance(note.get("text"), str):
         return None
     entities = note.get("entities")
-    return "retained" if isinstance(entities, list) and all(isinstance(item, dict) for item in entities) else None
+    return (
+        "retained"
+        if isinstance(entities, list) and all(isinstance(item, dict) for item in cast(list[object], entities))
+        else None
+    )
 
 
 def read_note_command_state(conn: sqlite3.Connection, account_id: int, entity_id: int) -> dict[str, object]:
@@ -61,16 +72,16 @@ def read_note_command_state(conn: sqlite3.Connection, account_id: int, entity_id
             "observation_order": None,
             "contact_observation_order": None,
         }
-    fields = json.loads(row[0])
-    coverage = json.loads(row[1])
+    fields = cast(dict[str, object], json.loads(row[0]))
+    coverage = cast(dict[str, object], json.loads(row[1]))
     state = _project_note(account_id, entity_id, fields, coverage)
     contact_evidence = coverage.get("user.contact", {})
     contact = (
         fields.get("user.contact")
-        if isinstance(contact_evidence, dict) and contact_evidence.get("authoritative") is True
+        if isinstance(contact_evidence, dict) and cast(dict[str, object], contact_evidence).get("authoritative") is True
         else None
     )
-    provenance = json.loads(row[2]).get("fields", {})
+    provenance = cast(dict[str, dict[str, dict[str, object]]], json.loads(row[2])).get("fields", {})
     note_provenance = provenance.get("full_user.note", {})
     contact_provenance = provenance.get("user.contact", {})
     order = note_provenance.get("order") if isinstance(note_provenance, dict) else None

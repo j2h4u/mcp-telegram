@@ -8,6 +8,7 @@ from typing import cast
 import pytest
 
 from mcp_telegram.reading.scheduled_projection import (
+    build_scheduled_global_list_query,
     build_scheduled_list_query,
     build_scheduled_search_query,
     scheduled_row_to_wire,
@@ -27,6 +28,19 @@ class _ListRequest:
     topic_id: int | None = None
     since_utc: int | None = None
     until_utc: int | None = None
+
+
+@pytest.mark.parametrize("sender_id,sender_name", [(None, "100%_\\"), (0, "ignored"), (None, None)])
+def test_scheduled_list_scopes_share_filters(sender_id: int | None, sender_name: str | None) -> None:
+    filters = {"sender_id": sender_id, "sender_name": sender_name, "topic_id": 0, "since_utc": 0, "until_utc": 10}
+    local_sql, local_params = build_scheduled_list_query(_ListRequest(**filters))
+    global_sql, global_params = build_scheduled_global_list_query(limit=10, direction="newest", dialog_id=17, **filters)
+
+    local_filters = local_sql.split("sm.message_state IN ('scheduled', 'unknown_missing')", 1)[1]
+    global_filters = global_sql.split("sm.dialog_id = :dialog_id", 1)[1]
+    assert local_filters.split(" ORDER BY ")[0] == global_filters.split(" ORDER BY ")[0]
+    assert local_params == global_params
+    assert list(local_params)[2:] == list(global_params)[2:]
 
 
 def test_scheduled_list_builder_has_explicit_clauses_and_bound_values() -> None:

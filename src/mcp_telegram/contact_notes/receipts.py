@@ -3,6 +3,7 @@
 # pyright: reportAny=false
 import sqlite3
 from collections.abc import Callable
+from typing import cast
 
 from ..contact_write_availability import has_unresolved_peer_operation
 from .schema import CONTACT_NOTE_RECEIPT_DDL as CONTACT_NOTE_RECEIPT_DDL
@@ -283,19 +284,26 @@ def refine_acknowledged_for_observation(
     if not _profile_is_fresh(profile, observation_order):
         return 0
     state = profile["state"]
-    rows = conn.execute(
-        "SELECT operation_key,action,semantic_fingerprint FROM contact_note_operation_receipts "
-        "WHERE account_id=? AND entity_id=? AND outcome='acknowledged' "
-        "AND verification IN ('pending','unavailable','inconclusive') AND terminal_observation_order<?",
-        (account_id, entity_id, observation_order),
-    ).fetchall()
+    rows = cast(
+        list[tuple[str, str, str]],
+        conn.execute(
+            "SELECT operation_key,action,semantic_fingerprint FROM contact_note_operation_receipts "
+            "WHERE account_id=? AND entity_id=? AND outcome='acknowledged' "
+            "AND verification IN ('pending','unavailable','inconclusive') AND terminal_observation_order<?",
+            (account_id, entity_id, observation_order),
+        ).fetchall(),
+    )
     if not rows or not guard():
         return 0
     value = profile["value"]
     if state == "absent":
         fingerprint = plain_note_fingerprint("")
-    elif isinstance(value, dict) and isinstance(value.get("text"), str) and value.get("entities") == []:
-        fingerprint = plain_note_fingerprint(value["text"])
+    elif (
+        isinstance(value, dict)
+        and isinstance(cast(dict[str, object], value).get("text"), str)
+        and cast(dict[str, object], value).get("entities") == []
+    ):
+        fingerprint = plain_note_fingerprint(cast(str, cast(dict[str, object], value)["text"]))
     else:
         fingerprint = None
     return _publish_acknowledged_refinements(conn, account_id, observation_order, state, fingerprint, rows=rows)
@@ -311,7 +319,13 @@ def _profile_is_fresh(profile: dict[str, object], order: int) -> bool:
 
 
 def _publish_acknowledged_refinements(  # noqa: PLR0913 - explicit recorded evidence
-    conn: sqlite3.Connection, account_id: int, order: int, state: object, fingerprint: str | None, *, rows: list
+    conn: sqlite3.Connection,
+    account_id: int,
+    order: int,
+    state: object,
+    fingerprint: str | None,
+    *,
+    rows: list[tuple[str, str, str]],
 ) -> int:
     changed = 0
     for key, action, expected in rows:

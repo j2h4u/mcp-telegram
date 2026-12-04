@@ -597,17 +597,22 @@ smoke. Static checks include Radon CC <= 10, SHA-pinned workflow and image
 references, the project boundary checks, and the suppression budget. The two
 test batches use Python 3.15.2 and each test runs once. Coverage informs
 per-function CRAP only; the project has no aggregate coverage floor. The
+Ruff gate includes expanded production complexity and reviewed security rules.
+`typecheck-pyright` applies strict diagnostics to the execution environments
+explicitly listed in `pyproject.toml`.
 vulnerability export and CRAP JSON are temporary; `gate-crap` leaves
 `.coverage` for local inspection. Optional `just report-fitness` writes reports
 to `reports/`; `just report-clones` is separate, and `just check-mutation` is an
 on-demand check of navigation-token pagination (`src/mcp_telegram/pagination.py`
 with `tests/test_pagination.py`), not repo-wide mutation coverage. Neither is
 part of `gate-full`. `just gate-clones` is also explicit and stays
-outside the default gates while 1,890 unique clone pairs (1,902 total findings)
-are reviewed. The latest scan took about 79 seconds and PySCN used about 1 GiB
-peak memory; WorkGraph TG-358, "Разобрать накопленные клоны и расширить строгие
-правила Ruff и basedpyright," tracks clone dispositions and rule expansion.
-`just report-coverage` prints the existing `.coverage` data and runs no tests.
+outside the default gates while remaining findings receive individual review.
+Current review scopes are the declarative profile field manifest, migrations,
+and duplicate groups that contain executable code. WorkGraph TG-358,
+"Разобрать накопленные клоны и расширить строгие правила Ruff и basedpyright,"
+tracks clone dispositions and rule expansion. `just report-coverage` prints the
+existing `.coverage` data and runs no tests. A clone report alone does not pass
+the disposition gate.
 
 Run focused tests during development and `gate-full` when local qualification is
 needed. Do not run a separate full pytest suite before or after `gate-crap` on
