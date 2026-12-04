@@ -1,6 +1,8 @@
 # mcp-telegram Deployment Notes
 
-This directory is the live deployment workspace, not the source checkout.
+This file is shipped as a template for the live deployment workspace.
+Runtime file names and `/srv/mcp-telegram/database` paths below use template
+defaults; the actual `state.dir` in `config.toml` may differ.
 
 ## Runtime Files
 
@@ -142,8 +144,8 @@ REPO=/absolute/path/to/mcp-telegram
 uv run --project "$REPO" --frozen python "$REPO/deploy/telegram_qr_login.py"
 ```
 
-It writes `/srv/mcp-telegram/database/mcp_telegram_session.session` according
-to `config.toml`, which is the same state directory the container uses. The
+It writes `mcp_telegram_session.session` in the `state.dir` configured in
+`config.toml`, which is the same state directory the container uses. The
 retired Telegram-message/SMS login-code path is intentionally not used because
 repeated setup attempts did not receive codes.
 
