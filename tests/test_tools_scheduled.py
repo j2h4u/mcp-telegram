@@ -220,6 +220,7 @@ async def test_success_is_structured_only_and_error_keeps_outcome_metadata(monke
     request.return_value = {
         "ok": False,
         "error": "scheduled_write_unknown",
+        "details": {"outcome": "stale", "retry_after_seconds": 20},
         "message": "The remote result is unknown.",
         "required_action": "Read the local queue and replay the same key for receipt lookup.",
         "outcome": "unknown",
@@ -240,6 +241,7 @@ async def test_success_is_structured_only_and_error_keeps_outcome_metadata(monke
     assert failure.is_error is True
     result = cast(dict[str, object], failure.structured_content)
     assert result["details"] == {
+        "retry_after_seconds": 20,
         "outcome": "unknown",
         "operation_key": "adjust-1",
         "mutation_dispatched": True,

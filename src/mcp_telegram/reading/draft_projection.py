@@ -80,13 +80,9 @@ def _optional_bool(value: object | None) -> bool | None:
     return bool(value)
 
 
-def _normalized_json(
-    value: object | None, *, array: bool = False
-) -> dict[str, object] | tuple[dict[str, object], ...] | None:
+def _json_object(value: object | None) -> dict[str, object] | None:
     decoded = _decode_json(value)
-    if array:
-        return _json_objects(decoded)
-    return decoded if isinstance(decoded, dict) else None
+    return cast(dict[str, object], decoded) if isinstance(decoded, dict) else None
 
 
 def _decode_json(value: object | None) -> object | None:
@@ -99,9 +95,13 @@ def _decode_json(value: object | None) -> object | None:
 
 
 def _json_objects(value: object | None) -> tuple[dict[str, object], ...]:
-    if not isinstance(value, list) or not all(isinstance(item, dict) for item in value):
+    decoded = _decode_json(value)
+    if not isinstance(decoded, list):
         return ()
-    return tuple(cast(dict[str, object], item) for item in value)
+    items = cast(list[object], decoded)
+    if not all(isinstance(item, dict) for item in items):
+        return ()
+    return cast(tuple[dict[str, object], ...], tuple(items))
 
 
 def _record_from_row(row: Mapping[str, object]) -> DraftReadRecord:
@@ -110,8 +110,6 @@ def _record_from_row(row: Mapping[str, object]) -> DraftReadRecord:
     state = str(row["state"])
     if state not in {"present", "empty", "cleared"}:
         raise ValueError("draft_current.state is invalid")
-    entities = _normalized_json(row["entities_json"], array=True)
-    assert isinstance(entities, tuple)
     return DraftReadRecord(
         account_id=int(cast(int | str, row["account_id"])),
         dialog_id=int(cast(int | str, row["dialog_id"])),
@@ -119,11 +117,11 @@ def _record_from_row(row: Mapping[str, object]) -> DraftReadRecord:
         subdialog_peer_id=None if subdialog_value == 0 else subdialog_value,
         state=cast(Literal["present", "empty", "cleared"], state),
         text=cast(str | None, row["text"]),
-        entities=entities,
-        reply_to=cast(dict[str, object] | None, _normalized_json(row["reply_to_json"])),
-        media=cast(dict[str, object] | None, _normalized_json(row["media_json"])),
-        suggested_post=cast(dict[str, object] | None, _normalized_json(row["suggested_post_json"])),
-        rich_message=cast(dict[str, object] | None, _normalized_json(row["rich_message_json"])),
+        entities=_json_objects(row["entities_json"]),
+        reply_to=_json_object(row["reply_to_json"]),
+        media=_json_object(row["media_json"]),
+        suggested_post=_json_object(row["suggested_post_json"]),
+        rich_message=_json_object(row["rich_message_json"]),
         effect_id=_optional_int(row["effect_id"]),
         no_webpage=_optional_bool(row["no_webpage"]),
         invert_media=_optional_bool(row["invert_media"]),

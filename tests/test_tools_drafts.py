@@ -150,7 +150,9 @@ async def test_mutation_verification_is_preserved_at_tool_boundary(
 
 def test_mutation_error_preserves_verification_details() -> None:
     verification = {"status": "unverified", "basis": "none", "reason": "interrupted"}
-    result = drafts._draft_error_response({"ok": False, "error": "draft_failed", "verification": verification})
+    result = drafts.mutation_error_response(
+        {"ok": False, "error": "draft_failed", "verification": verification}, drafts._DRAFT_ERROR_FIELDS
+    )
     assert result is not None and result.structured_content is not None
     assert result.structured_content["details"] == {"verification": verification}
 

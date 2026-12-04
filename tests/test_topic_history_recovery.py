@@ -2,7 +2,7 @@
 
 import asyncio
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import cast
 from unittest.mock import patch
@@ -43,7 +43,7 @@ class _History(HistoryScope):
         return ForwardGapPage((), complete=True)
 
 
-def _metadata(conn: sqlite3.Connection) -> dict:
+def _metadata(conn: sqlite3.Connection) -> Mapping[str, object]:
     row = cast(tuple[str] | None, conn.execute("SELECT status FROM synced_dialogs WHERE dialog_id=55").fetchone())
     assert row is not None
     return _build_access_metadata(conn, 55, row[0])

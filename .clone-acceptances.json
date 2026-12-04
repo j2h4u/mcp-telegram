@@ -94,6 +94,12 @@
     },
     {
       "detector": "jscpd",
+      "identity": "01a01521dc22705310976f34cf9c9e7c6da9ee781eaa96e570c9c91957f75746",
+      "count": 1,
+      "reason": "_retry_schedule requires non-empty positive integer entries; _retry_delays_float requires non-empty finite numeric entries >= 0 and casts to float. Count and delay arrays have intentionally different representations and zero rules."
+    },
+    {
+      "detector": "jscpd",
       "identity": "0275daa9be32dabb5d3f13fe991e7a2651952266bf0712717477a28707478735",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: PageTableCell fields text, colspan, rowspan, cells; StoryFwdHeader fields from_, from_name, story_id, id."
@@ -103,6 +109,12 @@
       "identity": "02d5e77c76090d54c5c538396888b3baf15c4a5ab27e3c32ec92947755bc6553",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: BusinessRecipients fields start_minute, end_minute, timezone_id, weekly_open; DocumentAttributeHasStickers fields w, h, alt, stickerset."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "0398e01316da9a77a90611cc63c561cb4ba8eec0e02d2d45478dc772e515b5ca",
+      "count": 1,
+      "reason": "_list_messages_selector_payload places dialog_id and dialog into list_messages; _list_messages_navigation_payload serializes direction, context_message_id and context_size. The spans overlap nearby optional kwargs reads, but these fields have separate selector versus contextual paging semantics."
     },
     {
       "detector": "jscpd",
@@ -136,6 +148,12 @@
     },
     {
       "detector": "jscpd",
+      "identity": "06a7a954d51d2314274ac681ec113cd1a62099107fccbca403b74af68631c847",
+      "count": 1,
+      "reason": "_parse_telemetry.runtime_observations fields describe SQLite writer bounds and summary cadence; _parse_scheduling fields describe own-profile and read-position reconciliation policy. Similar positive-number extraction does not duplicate either setting or default."
+    },
+    {
+      "detector": "jscpd",
       "identity": "06c3c4eee19253ef61d6c149b1314ec65e0c242a47a21e096f67d442364d5bb4",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: NotificationSoundLocal fields data, id, url; ChatPhoto fields stripped_thumb, emoticon, gift."
@@ -145,6 +163,12 @@
       "identity": "0770251a080c6c6064075b589f892d0264a7f3d8359355f36c7a9129ae36bcbf",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: BotVerifierSettings fields company, can_modify_custom_description, custom_description, shortcut_id, schedule; ChannelForbidden fields megagroup, monoforum, until_date, id, title."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "07fcf10021a8c29f0c32f65c69ce79c588d8c846ff741c616380d0837331fe30",
+      "count": 1,
+      "reason": "_RUNTIME_EVENTS_DDL creates the legacy runtime_events store; runtime_observations_v54 is the replacement table created by migration 54 with additional source_namespace/source_event_id provenance columns. The matching event fields support a one-time copy across a deliberate table cutover."
     },
     {
       "detector": "jscpd",
@@ -181,6 +205,12 @@
       "identity": "09cec94848eaf2eb36dfa9aa36df07acf54d9cc41669b0f8e4b0ca11e9164d53",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: MessageEntityBlockquote fields length, collapsed, offset, length, offset, length; BusinessRecipients fields exclude_selected, users, start_minute, end_minute, timezone_id, weekly_open."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "09d5b13c7ab57d6715c46b0dba369204255995a8ac0de677ff71c0fe6a4bff15",
+      "count": 1,
+      "reason": "_env_non_negative_int accepts integer 0 and rejects negatives; _env_positive_int rejects 0 and negatives. Both parse environment text as integers; their distinct inclusive/exclusive lower bounds are intentional."
     },
     {
       "detector": "jscpd",
@@ -418,6 +448,12 @@
     },
     {
       "detector": "jscpd",
+      "identity": "1a61db86c9ca28795d2d0ad2ac25ab357e1ca2eba72e9c26e10da3d7f604f479",
+      "count": 1,
+      "reason": "flood_wait cooldown_buffer_seconds uses _non_negative_float (zero is valid); activity hot sweep jitter_max_seconds also uses a non-negative float but belongs to a different section/default and is constrained against its sweep policy. No repeated field rule name."
+    },
+    {
+      "detector": "jscpd",
       "identity": "1aa8aeffeb9f1fbcbbca8fde5db3a0c2f1608bd72c0d4318d8ad346f62734b92",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: SavedStarGift fields name_hidden, unsaved, refunded, can_upgrade, pinned_to_top, upgrade_separate; Channel fields broadcast, verified, megagroup, restricted, signatures, min."
@@ -538,6 +574,12 @@
     },
     {
       "detector": "jscpd",
+      "identity": "1fc9cbb5ef728499d40e2573f66d62953fcef69a80fbd71c7c5df9e7e3aad2ff",
+      "count": 1,
+      "reason": "ActivityHotSweepConfig validates loop_interval/base_due/max_due/initial_spread as positive finite durations and separately constrains max_due >= base_due; EntityProfileConfig validates resolve/refresh/RPC budgets, ordering, and endpoint/daemon caps. The shared finite-positive check is a local rule applied to different fields with additional domain constraints."
+    },
+    {
+      "detector": "jscpd",
       "identity": "203d2654bce8dbcefeec47fbdbc736e7f269b89b7e6ffa686ddacc0fb2859ee2",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: PeerSettings fields geo_distance, request_chat_title, request_chat_date, business_bot_id; UserFull fields pinned_msg_id, folder_id, ttl_period, theme."
@@ -628,6 +670,12 @@
     },
     {
       "detector": "jscpd",
+      "identity": "24490c9e0650f6d623bc2230126fe1f05778c9061c0202a2b09429d9cc5b6bc2",
+      "count": 1,
+      "reason": "load_config builds one McpTelegramConfig by invoking each subsystem parser exactly once: state, freshness, telemetry, flood_wait, telegram_rpc, entity_profile, scheduling, response, http, logging. The overlapping source windows repeat the visible freshness call only because the clone spans overlap; the fields are distinct sections."
+    },
+    {
+      "detector": "jscpd",
       "identity": "24562e106b700421aa29a3ffa83f684af93ba0343c591ce7b929b7b3fa571590",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: MessageMediaToDo fields todo, completions, geo; BusinessAwayMessage fields recipients, offline_only, start_date."
@@ -649,6 +697,12 @@
       "identity": "24da8d55ce47713c043839d888101de56df96a8b0937909de8526e803ef19275",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: StarRefProgram fields daily_revenue_per_user, amount, nanos, level, current_level_stars; BusinessRecipients fields users, start_minute, end_minute, timezone_id, weekly_open."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "250266a795ea47f4dceb316dc891340f91498e625c0e4a061fd1ce0c3fdc5484",
+      "count": 1,
+      "reason": "_env_positive_float rejects non-finite values and values <= 0; _env_non_negative_float rejects non-finite values and values < 0. Both consume environment strings as floats, but zero is valid only for the latter."
     },
     {
       "detector": "jscpd",
@@ -676,6 +730,12 @@
     },
     {
       "detector": "jscpd",
+      "identity": "25b7a7a116a8833618d69297dab66801136f0f22afa59b05017754998dd63a47",
+      "count": 1,
+      "reason": "_parse_telegram_rpc maps max_calls_per_period, period_seconds, transient_retry_delays_seconds and scheduler; _parse_scheduling maps reconnect_catch_up_interval_seconds, access_probe_enabled and zero-allowed access/message refresh limits. Different sections, defaults and count-versus-duration policies."
+    },
+    {
+      "detector": "jscpd",
       "identity": "25cc0842f0eadd55bf3105fe5d38016e08ae03f6e7ba66a6490c2791e55f6846",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: MessageEntityUnknown fields offset, length, offset, length, media; MediaAreaWeather fields temperature_c, color, offset, length, offset."
@@ -691,6 +751,12 @@
       "identity": "26ce42966fef9f3865573ab2305d5ec2c1823d0235e33d92be50c3be97d7d491",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: Username fields username, editable, active, type; ChatAdminRights fields manage_ranks, manage_linked_peers, manage_welcome_messages, until_date."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "27135f12b2fabd941e22a349df8fcf69a77a524da43d397cd7c849a5a4a0b141",
+      "count": 1,
+      "reason": "_env_non_negative_int parses integers >= 0; _env_non_negative_float parses finite floats >= 0. Same non-negative policy, different environment representation and conversion."
     },
     {
       "detector": "jscpd",
@@ -724,6 +790,18 @@
     },
     {
       "detector": "jscpd",
+      "identity": "2834f56d636757ea91f1f2e0607bc7cec5e0112873c78eb4fbfb0b7b90529b4d",
+      "count": 1,
+      "reason": "_env_positive_float requires finite values > 0; _env_non_negative_int parses integer values and accepts 0. Environment text conversion and bound differ."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "2934fb7e55fa7398544ccbda0f546229d03f09ab2a4d722ef79d0c9c77e56157",
+      "count": 1,
+      "reason": "_parse_fact_hydration declares its own allowed TOML keys (interval, request/job limits, batch/pause/retry fields); _parse_folder_projection declares refresh/jitter/retry/warning/staleness keys. These are separate user-facing subtable schemas."
+    },
+    {
+      "detector": "jscpd",
       "identity": "29d1acecb4945811129000a696108ee1f430ac9f0eaa9591504ea0fd49096fa9",
       "count": 1,
       "reason": "These are separate immutable RPC consumer/demand contract entries; the source keys map to distinct acquisition origins and the explicit facts, owner, fanout, role, or demand bounds are runtime policy data."
@@ -751,6 +829,12 @@
       "identity": "2c82f27e2edb90fe31eb79252f1ef0e6565700f2261cc369a569db6b2b083195",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: StarsAmount fields level, current_level_stars, stars, next_level_stars; DocumentAttributeSticker fields duration, w, h, round_message."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "2cff2b2de3375a1d020d2fab9b71e5d6de98e1decd71cf8249a66e778b0f23a1",
+      "count": 1,
+      "reason": "check_external_import_boundaries.py ALLOWED_IMPORTER_PATHS maps imported modules to permitted file owners; rich_content.py _TEXT_NODES enumerates Telegram rich-text node kinds such as text, bold, italic, and code. Import policy paths and parser node types serve distinct contracts."
     },
     {
       "detector": "jscpd",
@@ -799,6 +883,12 @@
       "identity": "31947e5b83917f73c280858168da45fb6ba4be00956f46e15e997698f3de0aec",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: PhotoPathSize fields type, w, h, size, type; InputStickerSetTonGifts fields n, x, y, zoom, coordinates."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "31ed31c00db889cfa1c50a1c2082db6fa9e0c33ea4226756a052c34f2d00a676",
+      "count": 1,
+      "reason": "_list_messages_filter_payload adds sender_id, sender_name, topic_id, unread_after_id and unread to list_messages; trace_account_messages independently adds dialog and exact_topic_id among its account-scoped filters. The names and owning RPC contracts differ, so this shared optional-field serialization shape is not duplicate behavior."
     },
     {
       "detector": "jscpd",
@@ -1018,6 +1108,12 @@
     },
     {
       "detector": "jscpd",
+      "identity": "41c2ff594fd582dc1ef8f978551797d5eeddad034bf0fae127d03e5b80a3da25",
+      "count": 1,
+      "reason": "In DaemonConnection.list_messages, the helper windows overlap on the optional selectors that are assembled into one list_messages payload. _list_messages_selector_payload owns dialog_id and dialog; _list_messages_navigation_payload owns direction, context_message_id and context_size. Their shared lines are a window overlap across distinct request fields."
+    },
+    {
+      "detector": "jscpd",
       "identity": "41e7c1adfc0891e107a4eec38c4385e123b52d8f076294da97aa521a985cb5e4",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: PageBlockMap fields geo, zoom, w, h, caption, source; MediaAreaVenue fields title, address, provider, venue_id, venue_type, coordinates."
@@ -1033,6 +1129,12 @@
       "identity": "439adac2dd479070614966cbda19afcfaa9eb8c6f0359c82082c4301aae0bbac",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: PhotoSizeEmpty fields type, type, w, h, sizes; MediaAreaChannelPost fields msg_id, x, y, w, h."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "43c0ed01459dd12c5eed458b248d42b9066938dcda7c4cbb05eda546fd4efd30",
+      "count": 1,
+      "reason": "McpTelegramConfig declares one field/default per subsystem (freshness through http in the first span, then telemetry through logging in the second); the shifted windows overlap on fields once and do not declare the same field twice."
     },
     {
       "detector": "jscpd",
@@ -1102,6 +1204,12 @@
     },
     {
       "detector": "jscpd",
+      "identity": "47b9bc0148517df75461a27f9ee5f1f9c7b28106477c4eea39615d261618b984",
+      "count": 1,
+      "reason": "Within _list_messages_filter_payload, sender_id and sender_name are separate optional fields; the overlapping detector spans cover adjacent entries with the same None-omission shape, not repeated implementation of one field."
+    },
+    {
+      "detector": "jscpd",
       "identity": "47cb922131df99f4ae58997b61ccdeb76da60049325c69be4863b618406aeba8",
       "count": 1,
       "reason": "These are separate daemon RPC endpoints (list_topics and list_conversation_changes); each must serialize its own wire method and endpoint-specific parameter vocabulary/defaults. The matched syntax does not imply the payload keys or omission rules are interchangeable."
@@ -1111,6 +1219,12 @@
       "identity": "4858c5d4ac9cc1479a12b5e2d46e16f1e850415e896117fe86e7cd7bfa4e95ae",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: PhotoCachedSize fields bytes, id, type, bytes; ChatBannedRights fields manage_linked_peers, id, id, title."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "488ead415c2f7a1ffb1ce15d38a97c15375f3c64d86ec352f27786b5360aa5b2",
+      "count": 1,
+      "reason": "resolve_scheduling_config maps distinct environment names/defaults for read-position reconciliation and reaction/message-fact refresh: READ_POSITION_RECONCILIATION_* versus REACTION_DETAIL_* and MESSAGE_FACT_REFRESH_*. The repeated replace keyword pattern is one field-to-environment contract per setting."
     },
     {
       "detector": "jscpd",
@@ -1150,6 +1264,12 @@
     },
     {
       "detector": "jscpd",
+      "identity": "4b33378a09253aacda6afa05806a26ccff46cd44b19d18fc7ca572bf3f829571",
+      "count": 1,
+      "reason": "_apply_migration_59 creates scheduled_reconciliation_state and its repair/discovery indexes, then enrolls candidate dialogs; _apply_migration_68 creates reaction aggregate state, observation counters, reaction event/status tables, and lifecycle columns. These are distinct migration targets and behavior."
+    },
+    {
+      "detector": "jscpd",
       "identity": "4b83af0dccb89003f18444694c4505d79c8aed4249338de437750189b794ab7c",
       "count": 1,
       "reason": "These are separate immutable RPC consumer/demand contract entries; the source keys map to distinct acquisition origins and the explicit facts, owner, fanout, role, or demand bounds are runtime policy data."
@@ -1183,6 +1303,12 @@
       "identity": "4cab0f029cc8f0e8bd7a1d647136d27d1d46c557c534bd4e520ab87d1b2104a2",
       "count": 1,
       "reason": "_apply_migration_68: Split reaction aggregate observations from reactor-detail lifecycle. (targets message_reactions_freshness, reactor, schema_version); _apply_migration_74: Cut drafts over to their account-owned current projection. (targets dialog_directory_baseline, dialog_directory_pins, dialog_directory_staging, dialog_directory_state, dialogs, dialogs_v74, draft, draft_projection_runtime, schema_version, sqlite_master). These are distinct ordered schema steps with different persisted effects; merging would alter historical-to-current migration behavior."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "4d1e9c4f89ee368ca686b032372431537493968940cbe1628466568e0cd8cac8",
+      "count": 1,
+      "reason": "_parse_telegram_rpc.scheduler reads positive integer weights and queue capacities; _parse_entity_profile reads full_user_pair_enabled as bool and foreground/RPC budgets as positive floats. Different TOML fields, expected types, defaults, and sections."
     },
     {
       "detector": "jscpd",
@@ -1282,6 +1408,12 @@
     },
     {
       "detector": "jscpd",
+      "identity": "533e0dbb42c1d5c6bec5b0e0722484bbd666436ce524b8b2a961ce261e1db8d0",
+      "count": 1,
+      "reason": "_positive_float accepts finite numeric TOML values > 0 and normalizes to float; _non_negative_int accepts only integer values >= 0 and excludes bool. These validators enforce distinct numeric representations and bounds."
+    },
+    {
+      "detector": "jscpd",
       "identity": "535ea6be258ea38093bc57fe69755844554aab9eb92e6ab81ac342e4a16309cb",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: UserFull fields photo_id, dc_id, has_video; Channel fields linked_community_id, id, access_hash, title."
@@ -1339,6 +1471,12 @@
       "identity": "5727ee0d2214431c61befbaf7ad74e266b96d5d6474e4fb2adb9ef5ffc2090f7",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: User fields mutual_contact, deleted, bot, bot_chat_history, bot_nochats, verified, restricted, min; Channel fields signatures, min, scam, has_link, has_geo, slowmode_enabled, call_active, call_not_empty, fake."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "57fe7a365ea555035e981d5bbfcbc42edc071d165e7b7b67f92a6b1e7b10e54f",
+      "count": 1,
+      "reason": "Telegram RPC scheduler constructor maps interactive/live/background weights and queue capacities; automatic_group_history maps max_members, recent_days, max_messages and probe_retry_seconds. These are distinct typed integer fields and defaults."
     },
     {
       "detector": "jscpd",
@@ -1450,6 +1588,12 @@
     },
     {
       "detector": "jscpd",
+      "identity": "5e2cd91338cac8fa0085ec07b5c45c3fc248fcd7e7c8bf85ae30fc697014d62a",
+      "count": 1,
+      "reason": "check_external_import_boundaries.py ALLOWED_IMPORTER_PATHS defines allowed source files per import; telegram_rpc_consumers.py _READ_METHODS enumerates Telegram RPC methods classified as reads. File ownership and method semantics are separate registries."
+    },
+    {
+      "detector": "jscpd",
       "identity": "5e6fa671eda03b79ed9c78fa758bf078fce363ceb76507cda36bb84cbbaa06e7",
       "count": 1,
       "reason": "_apply_migrations_64_to_67: Apply the ordered canonical-directory and folder migrations. (targets versioned migration schema); _apply_migrations_77_to_83: Apply durable observation and lifecycle metadata migrations. (targets versioned migration schema). These are distinct ordered schema steps with different persisted effects; merging would alter historical-to-current migration behavior."
@@ -1465,6 +1609,18 @@
       "identity": "5f8a4208d14edee6c431efcabb53f3b07faa5619dbe216a8a1930160d152dac8",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: PageBlockParagraph fields photo_id, caption, spoiler, url; BotVerification fields icon, company, can_modify_custom_description, custom_description."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "5ffb07675df04a11f0c6bc1fcb3580652a824c8939dba45ddd260c158f100d01",
+      "count": 1,
+      "reason": "The later resolver entries map ACTIVITY_RPC_TIMEOUT_SECONDS, ACTIVITY_COLD_BACKFILL_SECONDS, ACTIVITY_COLD_BACKFILL_BATCH_PAUSE, ACTIVITY_COLD_ENROLL_SECONDS, and ACTIVITY_COLD_ACCESS_RETRY_SECONDS to five distinct SchedulingConfig fields; each keeps its own environment spelling and default."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "603fa4d47051479a05f87f2bfce4ed3044c33bfb88eb49045869c1e16a714e59",
+      "count": 1,
+      "reason": "Activity hot sweep allowed keys are loop_interval_seconds, max_peers_per_pass, base/max_due_seconds, jitter_max_seconds and initial_spread_seconds; automatic group history allowed keys are max_members, recent_days, max_messages and probe_retry_seconds. Distinct TOML schemas."
     },
     {
       "detector": "jscpd",
@@ -1636,6 +1792,18 @@
     },
     {
       "detector": "jscpd",
+      "identity": "6996b66b4dbf29d52ecf202fb570312071edbe53f5eb6503c6913e970c743335",
+      "count": 1,
+      "reason": "_parse_fact_hydration maps circuit_retry_seconds, max_attempts and transcription_recheck_delay_seconds as positive integers; _parse_entity_profile maps foreground_refresh_wait_seconds, rpc_timeout_seconds and refresh_timeout_seconds as positive floats. The semantic field contracts differ."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "6a20ec43a07df59586299d53f10de0d6c0b3f866e32b413c797767c776ea1c63",
+      "count": 1,
+      "reason": "Telemetry writer_busy_timeout_ms/queue_capacity and startup/shutdown durations are separate from Telegram RPC scheduler live/background deadlines, retry intervals and update-loop timing. Their numeric types and defaults are parsed from different TOML sections."
+    },
+    {
+      "detector": "jscpd",
       "identity": "6a688b9900d91213b59fc8a3376488c63bf5a24b29a5fe524eeb495d556738e4",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: UserFull fields photo_id, dc_id, has_video, personal, stripped_thumb; ChatForbidden fields photo_id, dc_id, has_video, stripped_thumb."
@@ -1657,6 +1825,12 @@
       "identity": "6beb6c4ca7b2965f8c0596355fc2ee3391a9302a4c51edc1694006ef41c866b1",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: StarGiftAttributePattern fields rarity, permille; InlineButtonTypeCallback fields requires_password, copy_text."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "6c0e39694bd38ae55154f353a7b8f12ae0de5d19f5c6577269fb0ace48b6866e",
+      "count": 1,
+      "reason": "_apply_migration_66 adds identity and eligibility columns to dialog_directory_staging; _add_reaction_lifecycle_columns adds generation, offset, retry, and failure fields to message_reaction_event_status. Similar ALTER TABLE mappings target different tables and separate migration contracts (66 versus 68)."
     },
     {
       "detector": "jscpd",
@@ -1738,6 +1912,18 @@
     },
     {
       "detector": "jscpd",
+      "identity": "714e3b98191e28359c83cbde9ade02516083180e83a02a740b3a68389039f7cc",
+      "count": 1,
+      "reason": "_parse_fact_hydration reads positive integer max_attempts, transcription_recheck_delay_seconds and backfill_debt_limit; _parse_entity_profile reads positive-float foreground/RPC timing budgets. Distinct sections, types and field defaults."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "72159809091ae4ea36b3614cabdff789720b9251b36d2586461024b98499f345",
+      "count": 1,
+      "reason": "_positive_int requires a non-bool integer >= 1; _non_negative_int requires a non-bool integer >= 0, while the second span then defines _bool. The shared extraction/error pattern encodes distinct zero policy and value type."
+    },
+    {
+      "detector": "jscpd",
       "identity": "7256545cab15080de297c74e6911901141bde02df1ec0c2582ef1d0edff0e401",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: InlineButtonTypeCallback fields copy_text; InputStickerSetAnimatedEmojiAnimations fields emoticon."
@@ -1801,6 +1987,12 @@
       "identity": "759b76b10e658e7e2a55d1b6ad845aa049d549fa968aebbec4e105e9dae8e0a2",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: SavedStarGift fields constructor metadata; BaseThemeArctic fields constructor metadata."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "75fbd7ec3c45a5414f97d0a3f1a49d524e8262164682919ef69a1afebde354d7",
+      "count": 1,
+      "reason": "_non_negative_float validates finite TOML numbers >= 0; _positive_int validates integer TOML values >= 1 and explicitly excludes bool. Different wire types and bounds require separate validators."
     },
     {
       "detector": "jscpd",
@@ -1903,6 +2095,12 @@
       "identity": "7d16c240a3bf566073dfe94ee9d624b0c70e7978e15d8674b8f2b52c55f3f7a5",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: PrivacyValueAllowUsers fields users, chats; GeoPointAddress fields street, data."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "7dc04e58c907434a2e5ab278303384ef8ad1e618b7d7267ed71d4f71492e1811",
+      "count": 1,
+      "reason": "Telegram RPC scheduler background_weight/queue capacities and fact-hydration max_attempts/transcription_recheck_delay/backfill_debt_limit are separate TOML subsections. Positive integer extraction is shared policy, but the fields and operational limits differ."
     },
     {
       "detector": "jscpd",
@@ -2224,6 +2422,12 @@
     },
     {
       "detector": "jscpd",
+      "identity": "8d9c63492e928c86246308b23ab833dc8e3c86f31af50e3ff2afd5b238f09143",
+      "count": 1,
+      "reason": "check_external_import_boundaries.py ALLOWED_IMPORTER_PATHS maps imported modules such as sqlite3 to permitted importer paths; check_message_boundaries.py CANONICAL_MESSAGE_VIEW_FIELDS lists message projection keys such as dialog_id, msg_id, content, and read_markers. These are separate architecture policy and message data registries."
+    },
+    {
+      "detector": "jscpd",
       "identity": "8e47dfcb8adeb51aa28c3de9689e6500bdb1c950ef1264a69bf55a15a704572c",
       "count": 1,
       "reason": "These are separate immutable RPC consumer/demand contract entries; the source keys map to distinct acquisition origins and the explicit facts, owner, fanout, role, or demand bounds are runtime policy data."
@@ -2338,6 +2542,12 @@
     },
     {
       "detector": "jscpd",
+      "identity": "943419106cf4dd16d2923f3ef7cd9015b91672399715b1e77a1b536b980158d5",
+      "count": 1,
+      "reason": "FreshnessConfig declares read_receipts, inbox, and entities defaults; RuntimeObservationConfig begins its separate persistence fields prune_every_writes, writer_busy_timeout_ms, queue_capacity, and writer_startup_wait_seconds. The overlap is adjacent dataclass field inventory, not duplicated defaults."
+    },
+    {
+      "detector": "jscpd",
       "identity": "943ce761e9b37a7168768b0ebc701c7b8db6efdf3f12a41d8f04f0e17cb9600d",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: PageBlockEmbedPost fields blocks, caption, text, text, text; PageBlockSlideshow fields items, caption, text, text, title."
@@ -2395,6 +2605,12 @@
       "identity": "97ced9a7492527b7cb283e5deb2337a5f7e49189b764598a29cce19679c1027b",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: MessageEntityDiffReplace fields length, old_text, offset, length, offset, length, date; MediaAreaWeather fields temperature_c, color, offset, length, offset, length, collapsed."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "97dea64b12ddbc206df1cd2bcfc5fdfe63aaae463c76990fac1a2987df4e979e",
+      "count": 1,
+      "reason": "check_external_import_boundaries.py ALLOWED_IMPORTER_PATHS lists permitted source paths for imported modules; entity_profile/profile_history.py _PROFILE_ROOTS lists profile section roots such as profile, bot_info, and personal_channel. They are unrelated allowlist and profile-history registries."
     },
     {
       "detector": "jscpd",
@@ -2464,9 +2680,21 @@
     },
     {
       "detector": "jscpd",
+      "identity": "9bcd56f8007160498c707cb2e3b3ee413ac85e2183f206e763fc71f76bf2e069",
+      "count": 1,
+      "reason": "Telemetry runtime_observations writer/retention fields (prune_every_writes, writer_busy_timeout_ms, queue_capacity, writer_startup_wait_seconds) are separate from scheduling activity_cold_backfill_batch_pause_seconds, activity_cold_enroll_seconds and activity_cold_access_retry_seconds. Each binds a different TOML key/default and operational owner."
+    },
+    {
+      "detector": "jscpd",
       "identity": "9c03e0765e529a1962eacb444fd310af5a75b053c5eb3650af8742655c9502bb",
       "count": 1,
       "reason": "These are separate immutable RPC consumer/demand contract entries; the source keys map to distinct acquisition origins and the explicit facts, owner, fanout, role, or demand bounds are runtime policy data."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "9c7a887c3ac27a4f55f27a4d89f8566b4bca4791a3058478d93d6a586c20e86b",
+      "count": 1,
+      "reason": "_parse_http binds host (non-empty string) and port (1\u201365535 integer); _parse_logging binds level (uppercased non-empty string) and daemon_api_slow_request_seconds (positive number). The windows cross adjacent constructors; keys/defaults and validation differ."
     },
     {
       "detector": "jscpd",
@@ -2518,6 +2746,12 @@
     },
     {
       "detector": "jscpd",
+      "identity": "9d2bbccac69cb65406547dc25e0100b4a2bbc88234198f2fcaf5413bcd30cfe8",
+      "count": 1,
+      "reason": "_list_messages_filter_payload ends with unread_after_id and unread, while _list_messages_navigation_payload starts with direction, context_message_id and context_size. Both feed one list_messages request, but each field has a distinct filtering or paging meaning."
+    },
+    {
+      "detector": "jscpd",
       "identity": "9dc77bb62f482d743c6dc71b02ce402120504570fc3ceea0c871ee12a24a26ad",
       "count": 1,
       "reason": "These are separate daemon RPC endpoints (list_dialogs and get_inbox); each must serialize its own wire method and endpoint-specific parameter vocabulary/defaults. The matched syntax does not imply the payload keys or omission rules are interchangeable."
@@ -2527,6 +2761,12 @@
       "identity": "9dda880959ed3ba3f89fc617a3cf3d11b95d8d1ea589e6a841b80cc50e351ed9",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: MessageMediaStory fields todo, completions; InlineButtonTypeBuy fields data, requires_password."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "9e34256d210188453d0e26c0c7d06ba8060273a7e9d61399e269a8e7ad879d21",
+      "count": 1,
+      "reason": "check_external_import_boundaries.py ALLOWED_IMPORTER_PATHS records module-to-file import permissions; entity_profile/contracts.py FULL_PROFILE_OWNED_FIELDS records Telegram profile fields owned by full-profile observations. The path allowlist and profile field contract have different keys, values, and consumers."
     },
     {
       "detector": "jscpd",
@@ -2575,6 +2815,12 @@
       "identity": "9f85cc243d649dc48d01da75bef79f48fd1706b8262c1b5c5ed4acc15e802006",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: PageBlockPhoto fields spoiler, url, webpage_id, text, language; PageListOrderedItemBlocks fields num, value, type, text, checkbox."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "9fb1cca4431fa86d20dd00eecaaa3f8094320548fe55abcb9ce085d45a135156",
+      "count": 1,
+      "reason": "Telemetry shutdown_drain_grace_seconds, row_cap and rpc_summary_interval_seconds are unrelated to RPC scheduler background_deadline_seconds, admission_retry_seconds and update_loop_retry_seconds. The section and key-specific defaults differ."
     },
     {
       "detector": "jscpd",
@@ -2632,6 +2878,12 @@
     },
     {
       "detector": "jscpd",
+      "identity": "a1423d615661de611065ab5862438a518e02f729eccbd412d4f6a79fc6d964dc",
+      "count": 1,
+      "reason": "The flood_wait span maps kill-switch and fallback/cooldown fields; the Telegram RPC scheduler span maps interactive/live/background weights and queue capacities. Both use positive-int accessors for distinct integer policy fields with distinct defaults."
+    },
+    {
+      "detector": "jscpd",
       "identity": "a1931e64e6da1d5f1a2632f23578ab1c433105c84b0633281f80a4a6e738d28e",
       "count": 1,
       "reason": "The consumer registry owns demand/source enums and immutable RPC-policy specs; telegram_demand imports and uses them in its task-local DemandToken and runtime context. The paired code is registry declaration versus runtime causal context, not a duplicated definition or mapping. Demand kind is logical root work; RPC source identifies a physical call site, so many sources per demand are expected."
@@ -2680,6 +2932,12 @@
     },
     {
       "detector": "jscpd",
+      "identity": "a565eaf7a02acf140dfb01dc9cb3f659ca687cefe702a67ada62bbc18649a690",
+      "count": 1,
+      "reason": "Runtime-observation queue/writer/row retention fields use telemetry.runtime_observations defaults; fact-hydration batch pause/retry/circuit/max-attempt settings use scheduling.fact_hydration defaults. Field names and operational owners differ."
+    },
+    {
+      "detector": "jscpd",
       "identity": "a6a7faf1469caed3a7c9558900582924b2dca93288acfbc95d5c653adaccc302",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: BusinessAwayMessageScheduleCustom fields start_date, end_date, shortcut_id, recipients; EmojiStatusCollectible fields text_color, until, id, access_hash."
@@ -2701,6 +2959,12 @@
       "identity": "a7a0de7e7d1fea3c7b3485f458fd6a87638d4a0cd5f16dd546f07f3c1431473a",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: BaseThemeDay fields day, month, year; BotMenuButton fields bot_id, icon, description."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "a81de4d6424cd3964d9b5144f751c0a3ae076b808b060415f75370b3f9aa041c",
+      "count": 1,
+      "reason": "_parse_telemetry uses positive integer writer_busy_timeout_ms/queue_capacity and positive float writer_startup_wait_seconds/shutdown_drain_grace_seconds; _parse_scheduling reads positive-float self_profile_refresh_seconds and reconciliation cadence plus positive-int dialog caps. Field owners and defaults differ."
     },
     {
       "detector": "jscpd",
@@ -2818,6 +3082,12 @@
     },
     {
       "detector": "jscpd",
+      "identity": "afa6728ecc8cb0ed55cd439c1d681076e4c1a7bfeb2229d83f35cc9aaee46e9d",
+      "count": 1,
+      "reason": "_parse_telemetry.runtime_observations assigns persistence limits and worker timing defaults; _parse_scheduling assigns refresh, reconciliation and activity cadence fields. The data is independently owned by telemetry and scheduling, despite repeated typed accessor calls."
+    },
+    {
+      "detector": "jscpd",
       "identity": "afb956d41dc387fc465c7b4008688069f0efcfe9b6dbd008d21a7b340ed1710a",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: DocumentAttributeImageSize fields w, h, alt, stickerset, mask; MediaAreaUrl fields coordinates, url, coordinates, geo, title."
@@ -2926,9 +3196,21 @@
     },
     {
       "detector": "jscpd",
+      "identity": "b796fd600d84b295862f6ebe882087b25c0028e6db2a502153968cafed11446b",
+      "count": 1,
+      "reason": "Telemetry runtime_observations writer and retention settings are separate from scheduling reconciliation intervals, batch size and pause settings. Even where both use positive ints/floats, each binds a distinct TOML key/default."
+    },
+    {
+      "detector": "jscpd",
       "identity": "b7c5de25ad9ef008eedd1e2346397b12aec83f55f6e503dacdd4cd90f77214db",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: InputShareThemeGift fields width, height, payload, is_copy; Game fields long, lat, access_hash, accuracy_radius."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "b86b2c0fb052e1cf1a39b5b6b59c1d2578b41705454f76cde23c3add5a8f572d",
+      "count": 1,
+      "reason": "Runtime-observation row_cap and rpc_summary_interval_seconds configure telemetry retention/reporting; reconciliation failure cooldown, batch size and batch pause configure scheduling. Same typed accessors, independent values and defaults."
     },
     {
       "detector": "jscpd",
@@ -2995,6 +3277,12 @@
       "identity": "bc842941c53c3064b0346e6b648e2784868100c0eddf3dc8b36ddc4720c0d6ca",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: UserStatusLastMonth fields by_me, by_me, was_online; UserStatusOnline fields expires, by_me, deletable."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "bc883b7d7145df1d9bf70089a0d14ad0214a022282fa6dec95c3333c5bf5500b",
+      "count": 1,
+      "reason": "The overlapping flood_wait constructor windows contain each key once: kill_switch_enabled, window/max-event/max-wait limits, fallback_wait_seconds and cooldown_buffer_seconds. Bool, positive-int, and non-negative-float validators intentionally encode different field types/bounds."
     },
     {
       "detector": "jscpd",
@@ -3214,6 +3502,12 @@
     },
     {
       "detector": "jscpd",
+      "identity": "ca0ca77f83b256a1627609b4f66d3197232191351b77b6511492273ed5921e6b",
+      "count": 1,
+      "reason": "Fact hydration parses circuit_retry_seconds, max_attempts, transcription_recheck_delay_seconds and backfill_debt_limit as positive counts/delays; folder projection parses retry_delays_seconds, retry_cap_seconds, warning_failure_threshold and stale_after_seconds. Different subsection contracts and defaults."
+    },
+    {
+      "detector": "jscpd",
       "identity": "ca468ae717b6505de847cfac4173f7690f10a43d88f500ae90a65c6153f18a46",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: MessageEntityHashtag fields offset, length, offset, length, offset, length; MediaAreaWeather fields temperature_c, color, offset, length, offset, length."
@@ -3322,9 +3616,21 @@
     },
     {
       "detector": "jscpd",
+      "identity": "d204616819cbfee8d48dbc6fc475effa52959eaaf9ecbc36ab265d7712559c83",
+      "count": 1,
+      "reason": "The Telegram RPC scheduler span maps queue capacities and positive-float interactive/live/background deadlines; scheduling maps access_probe_enabled, zero-permitting probe/message-refresh counts, and strictly positive reaction detail counts. Field semantics, types and zero bounds differ."
+    },
+    {
+      "detector": "jscpd",
       "identity": "d2d84e11522eeaa7aeb6afe4278a42dbb32bf9cc9db6c1751561027704ed1e74",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: MessageEntityBlockquote fields length, collapsed, offset; InlineButtonTypeCallback fields data, requires_password, copy_text."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "d2da2a96c4f92a5594e46b12ca9e3cf0f269a88665346263d2988d38cf417688",
+      "count": 1,
+      "reason": "list_messages filter fields sender_id, sender_name, topic_id, unread_after_id and unread are distinct from trace_account_messages fields exact_dialog_id, exact_topic_id and sent_after. They belong to different RPC payload contracts despite sharing optional kwargs-to-payload syntax."
     },
     {
       "detector": "jscpd",
@@ -3424,6 +3730,12 @@
     },
     {
       "detector": "jscpd",
+      "identity": "da2c60e06fb24599006b0c8b54cebf1c868067891df5c5bb73886302a0730a38",
+      "count": 1,
+      "reason": "devtools/public_chat_export.py MESSAGE_METADATA enumerates Telegram message metadata keys such as views, forwards, post_author, and ttl_period; entity_profile/contracts.py FULL_PROFILE_OWNED_FIELDS enumerates peer profile fields such as about, birthday, bot_info, phone, and membership. Same field spelling does not make message metadata and profile ownership the same schema."
+    },
+    {
+      "detector": "jscpd",
       "identity": "da5349ed955472346f62b6f190a84cce93fc319d2201827b559cae20531ad854",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: PeerColor fields background_emoji_id, collectible_id, gift_emoji_id, background_emoji_id, accent_color; DocumentAttributeSticker fields mask_coords, duration, w, h, round_message."
@@ -3481,6 +3793,12 @@
       "identity": "dfa933ff644ea1c335f8386da3ee1e16d11db0b86241a6aa4ed5d657077c2a95",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: PageBlockPreformatted fields language, text, caption, title, articles; TextDate fields day_of_week, text, old_text, text, email."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "dfe4c53d2288f60bd8db59ea2c23f3a3ce44ad1f34a7ea20a547274969b5d202",
+      "count": 1,
+      "reason": "_parse_telemetry.runtime_observations maps prune_every_writes, writer_busy_timeout_ms, queue_capacity, writer_startup_wait_seconds, shutdown_drain_grace_seconds and row_cap; _parse_telegram_rpc.scheduler maps queue capacities and per-class deadlines. These are independent TOML sub-sections with distinct names/defaults; integer counts and float durations use the corresponding validator."
     },
     {
       "detector": "jscpd",
@@ -3664,6 +3982,12 @@
     },
     {
       "detector": "jscpd",
+      "identity": "ec31d838c02c1bc29adfd5c83cc4c1c4c826ce7789ae595a5cd663c84ed33668",
+      "count": 1,
+      "reason": "list_messages navigation is a NavigationToken plus context direction and size; trace_account_messages navigation is an account-trace continuation token sent alongside its own RFC3339 sent_after/sent_before bounds. The shared field-copy pattern serves different request schemas and paging semantics."
+    },
+    {
+      "detector": "jscpd",
       "identity": "ede8032fe027be1cdbe5ba09da9af52ded99019e685c6496efa5bd1c35b41453",
       "count": 1,
       "reason": "These are separate immutable RPC consumer/demand contract entries; the source keys map to distinct acquisition origins and the explicit facts, owner, fanout, role, or demand bounds are runtime policy data."
@@ -3682,6 +4006,12 @@
     },
     {
       "detector": "jscpd",
+      "identity": "ee41ffc9602234f38d4b23e975f60ce6043183e3f11ec5bb031d7bdb946475c2",
+      "count": 1,
+      "reason": "check_external_import_boundaries.py ALLOWED_IMPORTER_PATHS defines module import ownership; runtime_observations.py ALLOWED_KINDS enumerates persisted runtime observation event kinds. Their different registries govern source architecture and the stored event vocabulary."
+    },
+    {
+      "detector": "jscpd",
       "identity": "ee572af9f2ca6d64ecd91e5594b7550ef4899b5cc809bd3802ef02ed642e8ea1",
       "count": 1,
       "reason": "_apply_migration_54: Name event stores by durability and make conversation history append-only. (targets conversation_history_events, conversation_history_events_v54, daemon_state, runtime_events, runtime_observations_v54, schema_version, schema_version_v54, sqlite_sequence, sync_alert_events); _apply_migration_55: Persist Telegram's explanation for future access-loss transitions. (targets conversation_history_events, schema_version). These are distinct ordered schema steps with different persisted effects; merging would alter historical-to-current migration behavior."
@@ -3697,6 +4027,12 @@
       "identity": "eefba6a8689d0e55f78d57ba27950fac85bf1c859e629edcf19669d95f12b57d",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: StarGift fields gifts_per_round, auction_start_date, upgrade_variants, background, name, backdrop_id, center_color; BotAppSettings fields background_color, background_dark_color, header_color, header_dark_color, command, description, ephemeral."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "ef98635b020e84c1e6f89818749fa55fc5c8aae6cfb7c4072de2473e4d725894",
+      "count": 1,
+      "reason": "In DaemonConnection.list_conversation_changes, since_utc, until_utc, kinds, dialog_id and navigation are distinct optional fields added to one list_conversation_changes payload. The detector pair overlaps those independent wire-field assignments; no field or behavior is duplicated."
     },
     {
       "detector": "jscpd",
@@ -3874,6 +4210,12 @@
     },
     {
       "detector": "jscpd",
+      "identity": "fa74afe33781f70f38d7609bf9a02c8e41010f77ac07d0ce6b4ecec6ce2b77d4",
+      "count": 1,
+      "reason": "check_external_import_boundaries.py ALLOWED_IMPORTER_PATHS maps import modules to their allowed owners; check_transaction_boundaries.py _SYNC_DB_BOOTSTRAP_TRANSACTIONS enumerates transaction-owning sync database functions. Import ownership and transaction ownership are independent static policy registries."
+    },
+    {
+      "detector": "jscpd",
       "identity": "fa9b718f58c452f62aae623f534c5278d8596bfe0b459d57b574d3bc0e62f645",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: VideoSizeStickerMarkup fields sticker_id, background_colors, id, access_hash; EmojiStatus fields document_id, until, collectible_id, document_id."
@@ -3925,6 +4267,12 @@
       "identity": "ff6db2d92b52dc03237261611fa8b92c4c0db7a3f336be9db997d3dddb6dc218",
       "count": 1,
       "reason": "These are distinct explicit TL inventory entries: PageBlockButtonRow fields buttons, align_left, align_center, align_right, channel; PageBlockTable fields rows, bordered, striped, compact, text."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "ffc3d4da2edc488bc7bb054da97adda541b7f169b84f574f75ebc6774f4a4af5",
+      "count": 1,
+      "reason": "list_messages filter payload fields sender_id, sender_name, topic_id, unread_after_id and unread are independently owned from trace_account_messages sent_after, sent_before and navigation. These are distinct RPC filters with separate consumers."
     },
     {
       "detector": "jscpd",
@@ -3988,6 +4336,12 @@
     },
     {
       "detector": "pyscn",
+      "identity": "255856ab954bbf37f3e64dcc4e56f7056f8797c70a93ff14ad2ae56b4e3ac9fd",
+      "count": 1,
+      "reason": "_finish_migration_51 records the runtime-event history cutover and drops the retired telemetry_events/daemon_events tables; _ensure_hydration_jobs creates the current hydration queue and transcription/media repair indexes. The endpoints own separate schema lifecycles and targets."
+    },
+    {
+      "detector": "pyscn",
       "identity": "2a74e10871fd4cb6704541609803e5220dc1a74437274b5446be34ca56fc726d",
       "count": 1,
       "reason": "_apply_migration_52: Allow honest legacy origins without guessing existing row provenance. (targets schema_version); _apply_migration_56: Separate exact tool names from stable capability and contract identity. (targets runtime_observations, schema_version). These are distinct ordered schema steps with different persisted effects; merging would alter historical-to-current migration behavior."
@@ -4045,6 +4399,12 @@
       "identity": "3edefd002490ba8d9987a4b5df5e78d609b8a5be43c094ec29b3b91450f1465e",
       "count": 1,
       "reason": "_apply_migration_65: Retain canonical read cursors on the published local dialog snapshot. (targets dialogs, schema_version); _apply_migration_82: Retain per-message reaction list capability; old observations stay unknown. (targets message_reaction_aggregate_state, schema_version). These are distinct ordered schema steps with different persisted effects; merging would alter historical-to-current migration behavior."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "45ff91f40684089cebc3018a33eb9b00f3550b099cc9b05248835754444f4a81",
+      "count": 1,
+      "reason": "_retry_schedule accepts only non-empty integer arrays with every item >= 1 and preserves integer values; _retry_delays_float accepts finite numeric arrays >= 0 and converts entries to float. Retry-count schedules and delay schedules have different types and lower bounds."
     },
     {
       "detector": "pyscn",
@@ -4240,6 +4600,12 @@
     },
     {
       "detector": "pyscn",
+      "identity": "a18047ec201e6bf3379b9f19a39de14ec56685541c5b68769541ba466bab9af9",
+      "count": 1,
+      "reason": "_apply_late_migrations dispatches migrations 61-83; _apply_migrations_72_to_76 dispatches only migrations 72-76, whose individual owners perform topic receipt cleanup and draft projection/recovery/source-order changes. These are distinct orchestration layers and migration owners."
+    },
+    {
+      "detector": "pyscn",
       "identity": "a6b27ce170753d238173aa4b5d288dedd86851d92b0496ed5d53b289666c08a7",
       "count": 1,
       "reason": "Both are MCP command adapters, but they preserve distinct operation contracts: folder updates omit timezone and retry the same operation key on uncertain completion; scheduled writes report receipt lookup details and explicitly forbid a new key. The parallel daemon call/error plumbing is tool-boundary boilerplate; behavior is not interchangeable."
@@ -4330,6 +4696,12 @@
     },
     {
       "detector": "pyscn",
+      "identity": "ca5b309bd650cd4918ef8477e68d5c5313ad6812de36e195d9a3b556ab39385d",
+      "count": 1,
+      "reason": "_apply_late_migrations dispatches the complete later migration tail; _apply_migrations_68_to_71 dispatches only reaction-detail lifecycle/pacing and read-date outcome/expiry migrations (68-71). The delegated migrations own different durable tables and state transitions."
+    },
+    {
+      "detector": "pyscn",
       "identity": "cb27b8ce7f792c2617b2dae56312338f935a481e2d1cb28ac8dccd1b28861f24",
       "count": 1,
       "reason": "These are separate daemon RPC endpoints (list_conversation_changes and get_dialog_stats); each must serialize its own wire method and endpoint-specific parameter vocabulary/defaults. The matched syntax does not imply the payload keys or omission rules are interchangeable."
@@ -4354,12 +4726,6 @@
     },
     {
       "detector": "pyscn",
-      "identity": "d014143ab6f3ebfa71138051450894e56c02252858d562e136709f1f9941f109",
-      "count": 1,
-      "reason": "Both are MCP command adapters, but they preserve distinct operation contracts: folder updates omit timezone and retry the same operation key on uncertain completion; scheduled writes report receipt lookup details and explicitly forbid a new key. The parallel daemon call/error plumbing is tool-boundary boilerplate; behavior is not interchangeable."
-    },
-    {
-      "detector": "pyscn",
       "identity": "d453da8d727a425b03a0992f016b7ad1fd69af5094d3a6cb1d127c698b9a75fe",
       "count": 1,
       "reason": "RPC recovery due decision checks whether a scheduled retry is eligible at the supplied time; success decision handles a completed successful attempt."
@@ -4369,6 +4735,12 @@
       "identity": "d76fc259467ba8dfa8837b1409cf12bb6a46ae7f5d2e93ba6ad5d59e8d210a55",
       "count": 1,
       "reason": "These are separate daemon RPC endpoints (get_entity_info and submit_feedback); each must serialize its own wire method and endpoint-specific parameter vocabulary/defaults. The matched syntax does not imply the payload keys or omission rules are interchangeable."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "d92807524d2d02d734ea4c3f666f719ff12c064182ac37033f7506cb029c9c29",
+      "count": 1,
+      "reason": "The root _table supports required versus optional sections and reports Missing/Invalid with the root key; _nested_table handles absent parent or nested section as None and reports the fully qualified section. Both validate TOML tables, but their distinct root/nested absence semantics and diagnostics are observable."
     },
     {
       "detector": "pyscn",
@@ -4387,6 +4759,12 @@
       "identity": "e38fef92932fd387448ff065ac272c2df02c1609673414e675414ac4d2cd6e24",
       "count": 1,
       "reason": "config env non-negative int vs non-negative float: distinct numeric representations and return types consumed by integer counts versus fractional timing."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "e4dcfaae7736553a2c044efa65b2a24c44790c13b913c39f159f254cb84b0e9a",
+      "count": 1,
+      "reason": "_apply_migrations_64_to_67 dispatches canonical dialog directory, published read cursors, canonical dialog facts, and local folder projection migrations (64-67); _apply_late_migrations dispatches the wider later migration groups (61-83). The distinct numbered owners change different persisted contracts."
     },
     {
       "detector": "pyscn",
@@ -4423,6 +4801,12 @@
       "identity": "f7de847c9bc5f9724fe11fc62ad828671737ad877913b84c01900c7797e9630a",
       "count": 1,
       "reason": "_apply_migration_71: Seed the durable Telegram read-date expiry cutoff from old witnesses. (targets read_date_expiry_state, schema_version); _apply_migration_78: Separate directory presence and dialog identity fences. (targets schema_version). These are distinct ordered schema steps with different persisted effects; merging would alter historical-to-current migration behavior."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "f90936f8fab639326d7dab7b621eac2dcebf0339a8cca38e4ae96aade38e376d",
+      "count": 1,
+      "reason": "_env_positive_float parses finite floats and requires > 0; _env_non_negative_int parses integers and permits 0. These are different environment value types and lower bounds."
     },
     {
       "detector": "pyscn",

@@ -3,6 +3,7 @@ from typing import cast
 
 import pytest
 
+from mcp_telegram.models import ReadReactionEvent
 from mcp_telegram.reading.query_records import read_message_from_row
 
 
@@ -45,3 +46,16 @@ def test_decoder_preserves_nullable_integer_values_from_mapping() -> None:
     message = read_message_from_row({"message_id": 1, "sent_at": 2, "dialog_id": 3, "sender_id": "4"})
     assert message.sender_id == 4
     assert message.reply_to_msg_id is None
+
+
+def test_decoder_preserves_reaction_facts_from_mappings_and_records() -> None:
+    event = ReadReactionEvent(reactor_id=7, emoji="👍", reacted_at=9)
+    message = read_message_from_row(
+        {
+            "message_id": 1,
+            "sent_at": 2,
+            "dialog_id": 3,
+            "reaction_events": ({"reactor_id": None, "emoji": "🔥", "reacted_at": None}, event),
+        }
+    )
+    assert message.reaction_events == (ReadReactionEvent(reactor_id=None, emoji="🔥", reacted_at=None), event)

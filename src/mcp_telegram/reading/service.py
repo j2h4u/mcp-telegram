@@ -281,9 +281,9 @@ class _AllLocalStateRequest:
 @dataclass(frozen=True)
 class _AllLocalState:
     request: _AllLocalStateRequest
-    sent_rows: list[dict]
-    scheduled_rows: list[dict]
-    draft_rows: list[dict]
+    sent_rows: list[dict[str, object]]
+    scheduled_rows: list[dict[str, object]]
+    draft_rows: list[dict[str, object]]
     draft_result: dict | None
     metadata: tuple[str, ReadState | None, dict[str, object]]
     scheduled_coverage: dict[str, object] | None = None
@@ -311,7 +311,7 @@ class _AllNavigationPosition:
             draft_key=navigation.draft_key,
         )
 
-    def advance(self, row: dict) -> None:
+    def advance(self, row: dict[str, object]) -> None:
         state = row.get("message_state")
         if state == "sent":
             self.sent_message_id = _message_id_from_item(row)
@@ -2448,7 +2448,7 @@ class ReadingService:
         )
         return self._all_local_response(state)
 
-    async def _all_sent_rows(self, db_request: _ListMessagesDbRequest) -> list[dict]:
+    async def _all_sent_rows(self, db_request: _ListMessagesDbRequest) -> list[dict[str, object]]:
         sent_result = await self._list_messages_from_db(db_request)
         return [{**row, "message_state": "sent"} for row in sent_result["data"]["messages"]]
 
@@ -2459,7 +2459,9 @@ class ReadingService:
             identity = read_dialog_identities(self._conn, [dialog_id])[dialog_id]
             dialog_type = identity.dialog_type.value
             read_state = _read_state_for_dialog(self._conn, dialog_id, dialog_type)
-            access_metadata = _build_access_metadata(self._conn, dialog_id, status or "not_synced")
+            access_metadata: dict[str, object] = dict(
+                _build_access_metadata(self._conn, dialog_id, status or "not_synced")
+            )
             access_metadata["dialog_name"] = identity.display_name
             access_metadata["dialog_name_source"] = identity.display_name_source
         return dialog_type, read_state, access_metadata
@@ -2476,7 +2478,9 @@ class ReadingService:
             and draft.get("freshness") == "current"
         )
 
-    def _all_selection_state(self, state: _AllLocalState, page: list[dict], coverage: LocalHistoryCoverage) -> str:
+    def _all_selection_state(
+        self, state: _AllLocalState, page: list[dict[str, object]], coverage: LocalHistoryCoverage
+    ) -> str:
         request = state.request.request
         selection = coverage.selection_state(
             present=bool(page),
@@ -2562,8 +2566,11 @@ class ReadingService:
 
     @staticmethod
     def _combined_local_rows(
-        sent_rows: list[dict], scheduled_rows: list[dict], draft_rows: list[dict], direction: str
-    ) -> list[dict]:
+        sent_rows: list[dict[str, object]],
+        scheduled_rows: list[dict[str, object]],
+        draft_rows: list[dict[str, object]],
+        direction: str,
+    ) -> list[dict[str, object]]:
         combined = [*sent_rows, *scheduled_rows, *draft_rows]
         combined.sort(
             key=ReadingService._all_row_sort_key,
@@ -2572,14 +2579,14 @@ class ReadingService:
         return combined
 
     @staticmethod
-    def _all_row_sort_key(row: dict) -> tuple[int, int, int, int | str, int]:
+    def _all_row_sort_key(row: dict[str, object]) -> tuple[int, int, int, int | str, int]:
         state = str(row.get("message_state"))
         state_order = {"sent": 0, "scheduled": 1, "unknown_missing": 1, "draft": 2}
         timestamp_value = row.get("sent_at")
         if state == "draft":
             timestamp_value = row.get("draft_updated_at")
         has_time = 0 if timestamp_value is None else 1
-        timestamp = int(timestamp_value or 0)
+        timestamp = _object_to_int(timestamp_value or 0)
         if state == "draft":
             return (has_time, timestamp, 1, str(row.get("message_key") or ""), state_order["draft"])
         return (
@@ -2592,7 +2599,7 @@ class ReadingService:
 
     @staticmethod
     def _all_next_navigation(
-        page: list[dict],
+        page: list[dict[str, object]],
         has_more: bool,
         all_request: _AllLocalStateRequest,
         draft_fingerprint: str | None,

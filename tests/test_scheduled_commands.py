@@ -41,7 +41,7 @@ from mcp_telegram.scheduled_write_fence import (
 from mcp_telegram.sync_db import ensure_sync_schema
 from mcp_telegram.sync_transactions import write_transaction
 from mcp_telegram.telegram_rpc_scheduler import current_rpc_scope
-from mcp_telegram.tools.scheduled import _scheduled_error_response
+from mcp_telegram.tools.scheduled import _SCHEDULED_ERROR_FIELDS, mutation_error_response
 from tests.sqlite_writer_helpers import inline_writer
 
 
@@ -1025,7 +1025,7 @@ async def test_missing_baseline_requests_repair_before_any_receipt_or_write(tmp_
             assert result["error"] == "scheduled_state_unknown"
             assert result["operation_key"] == "first-use"
             assert result["mutation_dispatched"] is False and result["receipt_persisted"] is False
-        projected = _scheduled_error_response(first)
+        projected = mutation_error_response(first, _SCHEDULED_ERROR_FIELDS)
         assert projected is not None and projected.is_error and projected.structured_content is not None
         assert projected.structured_content["details"] == {
             "operation_key": "first-use",

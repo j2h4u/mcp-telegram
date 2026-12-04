@@ -19,7 +19,6 @@ from ._base import (
     DaemonNotRunningError,
     ToolArgs,
     ToolResult,
-    _check_daemon_response,
     _daemon_not_running_text,
     daemon_connection,
     dialog_selector_request,
@@ -28,7 +27,7 @@ from ._base import (
     omit_none_mapping_values,
     structured_result,
 )
-from .dialog_resolution import project_dialog_resolution_error
+from ._mutation_error import mutation_error_response
 
 # Keep MCP validation aligned with the command owner's supported native intervals.
 _SCHEDULED_REPEAT_PERIODS = frozenset({86_400, 604_800, 1_209_600, 2_592_000, 7_862_400, 15_724_800, 31_536_000})
@@ -208,40 +207,22 @@ def _scheduled_request(args: ManageScheduledMessage) -> dict[str, object]:
     return request
 
 
-def _scheduled_error_response(response: Mapping[str, object]) -> ToolResult | None:
-    if response.get("ok") is True:
-        return None
-    projection = project_dialog_resolution_error(response, fallback_action="Retry with an exact_dialog_id.")
-    if projection is not None:
-        return ToolResult(
-            content=error_result(projection.text).content,
-            is_error=True,
-            structured_content=projection.structured_content,
-        )
-    details = (
-        dict(cast(Mapping[str, object], response.get("details", {})))
-        if isinstance(response.get("details"), Mapping)
-        else {}
-    )
-    for field in (
-        "action",
-        "operation_key",
-        "account_id",
-        "dialog_id",
-        "scheduled_message_id",
-        "outcome",
-        "mutation_dispatched",
-        "acknowledged",
-        "receipt_persisted",
-        "current_is_operation_confirmation",
-        "current",
-        "current_version",
-        "verification",
-        "schedule_at_utc",
-    ):
-        if field in response:
-            details[field] = response[field]
-    return _check_daemon_response({**response, "details": details})
+_SCHEDULED_ERROR_FIELDS = (
+    "action",
+    "operation_key",
+    "account_id",
+    "dialog_id",
+    "scheduled_message_id",
+    "outcome",
+    "mutation_dispatched",
+    "acknowledged",
+    "receipt_persisted",
+    "current_is_operation_confirmation",
+    "current",
+    "current_version",
+    "verification",
+    "schedule_at_utc",
+)
 
 
 @mcp_tool(
@@ -265,7 +246,7 @@ async def manage_scheduled_message(args: ManageScheduledMessage) -> ToolResult:
             error_code="scheduled_message_completion_unconfirmed",
             details={"outcome": "unknown", "operation_key": args.operation_key, "failure_kind": exc.kind},
         )
-    if err := _scheduled_error_response(response):
+    if err := mutation_error_response(response, _SCHEDULED_ERROR_FIELDS):
         return err
     response.pop("request_id", None)
     return structured_result(cast(Mapping[str, object], omit_none_mapping_values(response)))

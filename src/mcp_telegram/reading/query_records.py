@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import cast
+from typing import TypedDict, cast
 
 from ..media_fact import decode_media_fact, media_description
 from ..message_composition import decode_formatting_entities, decode_service_action
 from ..models import ContentKind, ReadMessage, ReadReactionEvent
 from ..rich_content import decode_rich_message
+
+
+class _ReactionEventRow(TypedDict):
+    reactor_id: int | None
+    emoji: str
+    reacted_at: int | None
 
 
 def _row_value(row: object, key: str, default: object | None = None) -> object | None:
@@ -73,7 +79,9 @@ def read_message_from_row(row: Mapping[str, object] | object, *, reactions_displ
         reactions_display=reactions_display,
         reaction_events=tuple(
             event if isinstance(event, ReadReactionEvent) else ReadReactionEvent(**event)
-            for event in cast(tuple[ReadReactionEvent | dict, ...], _row_value(row, "reaction_events") or ())
+            for event in cast(
+                tuple[ReadReactionEvent | _ReactionEventRow, ...], _row_value(row, "reaction_events") or ()
+            )
         ),
         reaction_events_status=cast(str, _row_value(row, "reaction_events_status") or "unavailable"),
         dialog_name=cast(str | None, _row_value(row, "dialog_name")),

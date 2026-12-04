@@ -1,83 +1,26 @@
 """Synchronous fences for contact note writes awaiting physical admission."""
 
-import threading
-from collections.abc import Iterator
-from contextlib import contextmanager
 from typing import cast
 
-_scope_generation = 0
-_peers: dict[int, tuple[int, int]] = {}
-_delivered: dict[int, int] = {}
-_lock = threading.Lock()
+from mcp_telegram.peer_intake_fence import PeerIntakeFence
 
-
-@contextmanager
-def track_contact_note(entity_id: int) -> Iterator[tuple[int, int]]:
-    with _lock:
-        count, generation = _peers.get(entity_id, (0, 0))
-        _peers[entity_id] = (count + 1, generation)
-        if count == 0:
-            _delivered[entity_id] = 0
-        marker = (_scope_generation, generation)
-    try:
-        yield marker
-    finally:
-        with _lock:
-            count, generation = _peers[entity_id]
-            if count == 1:
-                del _peers[entity_id]
-                del _delivered[entity_id]
-            else:
-                _peers[entity_id] = (count - 1, generation)
-
-
-def is_current(entity_id: int, marker: tuple[int, int]) -> bool:
-    with _lock:
-        current = _peers.get(entity_id)
-        return current is not None and marker == (_scope_generation, current[1])
-
-
-def invalidate_contact_note(entity_id: int) -> None:
-    """Invalidate a tracked peer after accepted canonical change or update intake."""
-    with _lock:
-        current = _peers.get(entity_id)
-        if current is not None:
-            _peers[entity_id] = (current[0], current[1] + 1)
-
-
-def intake_marker(entity_id: int) -> tuple[int, int] | None:
-    with _lock:
-        delivered = _delivered.get(entity_id)
-        return None if delivered is None else (_scope_generation, delivered)
-
-
-def current_note_marker(entity_id: int) -> tuple[int, int] | None:
-    with _lock:
-        current = _peers.get(entity_id)
-        return None if current is None else (_scope_generation, current[1])
+_fence = PeerIntakeFence()
+track_contact_note = _fence.track
+is_current = _fence.is_current
+invalidate_contact_note = _fence.invalidate
+intake_marker = _fence.intake_marker
+current_note_marker = _fence.current_marker
 
 
 def capture_contact_note_intake(updates: list[object]) -> None:
-    global _scope_generation
-    with _lock:
-        for update in updates:
-            kind = type(update).__name__
-            if kind == "UpdateContactsReset":
-                _scope_generation += 1
-                continue
-            if kind not in {"UpdateUser", "UpdateUserName", "UpdateUserPhone"}:
-                continue
-            entity_id = getattr(update, "user_id", None)
-            if type(entity_id) is int and entity_id in _peers:
-                count, generation = _peers[entity_id]
-                _peers[entity_id] = (count, generation + 1)
-                _delivered[entity_id] += 1
+    with _fence.lock:
+        _fence.scope_generation += sum(type(update).__name__ == "UpdateContactsReset" for update in updates)
+        _fence.capture_peers(updates)
 
 
 def invalidate_contact_note_scope() -> None:
-    global _scope_generation
-    with _lock:
-        _scope_generation += 1
+    with _fence.lock:
+        _fence.scope_generation += 1
 
 
 def note_semantic_fingerprint(note: object) -> str:

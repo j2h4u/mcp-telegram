@@ -499,3 +499,24 @@ def test_migration_normalizes_ambiguous_current_contact_names_without_touching_h
         '"new"',
     )
     conn.close()
+
+
+def test_contact_and_note_intake_keep_independent_overlapping_reservations() -> None:
+    from telethon.tl import types
+
+    from mcp_telegram.contact_notes import intake as notes
+    from mcp_telegram.contacts import intake as contacts
+
+    with contacts.track_contact(55) as first, notes.track_contact_note(55) as note:
+        with contacts.track_contact(55) as second:
+            contacts.capture_contact_intake([types.UpdateUser(55)])
+            assert not contacts.is_current(55, first)
+            assert not contacts.is_current(55, second)
+            assert notes.is_current(55, note)
+        current = contacts.current_contact_marker(55)
+        assert current is not None and contacts.is_current(55, current)
+        notes.capture_contact_note_intake([types.UpdateContactsReset()])
+        assert not notes.is_current(55, note)
+        assert contacts.is_current(55, current)
+    assert contacts.current_contact_marker(55) is None
+    assert notes.current_note_marker(55) is None

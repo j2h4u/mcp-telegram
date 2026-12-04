@@ -1321,7 +1321,7 @@ depends_on = []
 [[modules]]
 path = "mcp_telegram.contact_notes.intake"
 layer = "foundation"
-depends_on = ["mcp_telegram.native_write_fence"]
+depends_on = ["mcp_telegram.native_write_fence", "mcp_telegram.peer_intake_fence"]
 
 [[modules]]
 path = "mcp_telegram.contact_notes.composition"
@@ -1366,7 +1366,7 @@ depends_on = []
 [[modules]]
 path = "mcp_telegram.contacts.intake"
 layer = "foundation"
-depends_on = []
+depends_on = ["mcp_telegram.peer_intake_fence"]
 
 [[modules]]
 path = "mcp_telegram.contacts.guard"
@@ -1480,3 +1480,8 @@ expose = ["DraftWatch", "DraftWriteRejectedError", "draft_write_context", "inval
 path = "mcp_telegram.retained_peer_identity"
 layer = "persistence"
 depends_on = ["mcp_telegram.dialog_identity_contracts", "mcp_telegram.sync_transactions"]
+
+[[modules]]
+path = "mcp_telegram.peer_intake_fence"
+layer = "foundation"
+depends_on = []
