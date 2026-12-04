@@ -638,7 +638,7 @@ class DirectoryRequest:
     selection: _ListDialogsRequest
     context: DirectoryReadContext
     folder_id: int | float | str | None
-    limit: int | float | str | None
+    limit: int | None
     navigation: str | None
     dialog_type: str | None
     exclude_self: bool
@@ -901,9 +901,8 @@ class ReadingService:
             return DirectoryRejectedRequest(
                 context, paged, DirectoryInputError("invalid_input", "folder_id must be a scalar.")
             )
-        limit = req.get("limit")
-        if not isinstance(limit, (int, float, str)) and limit is not None:
-            limit = 100
+        raw_limit = req.get("limit")
+        limit = None if raw_limit is None else _coerce_int(raw_limit, 100)
         return DirectoryRequest(
             selection=ReadingService._parse_list_dialogs_request(req),
             context=context,
@@ -4400,8 +4399,7 @@ class ReadingService:
             for item in selected
             if self._directory_folder_matches(folder_id, _object_to_int(item[0]["dialog_id"]), folders, archived)
         ]
-        raw_limit = req.limit
-        return selected if raw_limit is None else selected[: _clamp(_coerce_int(raw_limit, 100), 1, 500)]
+        return selected if req.limit is None else selected[: _clamp(req.limit, 1, 500)]
 
     def _decorate_legacy_dialogs(self, conn: sqlite3.Connection, req: DirectoryRequest, data: _DialogPageData) -> None:
         verified = req.context.account_id
