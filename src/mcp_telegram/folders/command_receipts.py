@@ -51,32 +51,12 @@ def record_wire_outcome(conn: object, binding: object, attempt_id: str, outcome:
     """Record wire evidence without converting a historical unknown into ACK."""
     import sqlite3
 
-    from ..observation_order import allocate_observation_order
     from ..sync_transactions import write_transaction
 
     if not isinstance(conn, sqlite3.Connection) or outcome not in {"acknowledged", "rejected", "unknown"}:
         raise ValueError("invalid folder outcome")
     with write_transaction(conn):
-        row = cast(
-            tuple[object, ...] | None,
-            conn.execute(
-                f"SELECT outcome FROM folder_command_receipts WHERE {_BINDING_WHERE} AND attempt_id=?",
-                (*_binding_values(binding), attempt_id),
-            ).fetchone(),
-        )
-        if row is None:
-            raise ValueError("folder receipt outcome mismatch")
-        order = allocate_observation_order(conn) if row[0] == "pending" else None
-        result = conn.execute(
-            f"UPDATE folder_command_receipts SET outcome=CASE WHEN outcome='pending' THEN ? ELSE outcome END, "
-            f"terminal_revision=terminal_revision + CASE WHEN outcome='pending' THEN 1 ELSE 0 END, "
-            f"dispatch_order=COALESCE(dispatch_order, ?), "
-            f"verification_deadline=COALESCE(verification_deadline,unixepoch()+900), "
-            f"next_verification_at=CASE WHEN outcome='pending' THEN unixepoch()+5 ELSE next_verification_at END "
-            f"WHERE {_BINDING_WHERE} AND attempt_id=? AND outcome IN ('pending', 'acknowledged', 'rejected', 'unknown')",
-            (outcome, order, *_binding_values(binding), attempt_id),
-        )
-        if result.rowcount != 1:
+        if not _record_terminal(conn, binding, attempt_id, outcome, verification_delay=5):
             raise ValueError("folder receipt outcome mismatch")
 
 
@@ -208,27 +188,38 @@ def recover_binding(conn: object, binding: object, attempt_id: str) -> bool:
     """Resolve one linked interrupted receipt without granting retry or ACK."""
     import sqlite3
 
-    from ..observation_order import allocate_observation_order
     from ..sync_transactions import write_transaction
 
     if not isinstance(conn, sqlite3.Connection) or not attempt_id:
         raise ValueError("invalid folder receipt recovery")
     with write_transaction(conn):
-        row = cast(
-            tuple[object, ...] | None,
-            conn.execute(
-                f"SELECT outcome FROM folder_command_receipts WHERE {_BINDING_WHERE} AND attempt_id=?",
-                (*_binding_values(binding), attempt_id),
-            ).fetchone(),
-        )
-        if row is None:
-            return False
-        order = allocate_observation_order(conn) if row[0] == "pending" else None
-        result = conn.execute(
-            f"UPDATE folder_command_receipts SET outcome=CASE WHEN outcome='pending' THEN 'unknown' ELSE outcome END, terminal_revision=terminal_revision+CASE WHEN outcome='pending' THEN 1 ELSE 0 END, dispatch_order=COALESCE(dispatch_order,?), verification_deadline=COALESCE(verification_deadline,unixepoch()+900), next_verification_at=CASE WHEN outcome='pending' THEN unixepoch() ELSE next_verification_at END WHERE {_BINDING_WHERE} AND attempt_id=? AND outcome IN ('pending','unknown','acknowledged','rejected')",
-            (order, *_binding_values(binding), attempt_id),
-        )
-        return result.rowcount == 1
+        return _record_terminal(conn, binding, attempt_id, "unknown", verification_delay=0)
+
+
+def _record_terminal(
+    conn: sqlite3.Connection, binding: object, attempt_id: str, outcome: str, *, verification_delay: int
+) -> bool:
+    from ..observation_order import allocate_observation_order
+
+    row = conn.execute(
+        f"SELECT outcome FROM folder_command_receipts WHERE {_BINDING_WHERE} AND attempt_id=?",
+        (*_binding_values(binding), attempt_id),
+    ).fetchone()
+    if row is None:
+        return False
+    order = allocate_observation_order(conn) if row[0] == "pending" else None
+    return (
+        conn.execute(
+            f"UPDATE folder_command_receipts SET outcome=CASE WHEN outcome='pending' THEN ? ELSE outcome END, "
+            f"terminal_revision=terminal_revision+CASE WHEN outcome='pending' THEN 1 ELSE 0 END, "
+            f"dispatch_order=COALESCE(dispatch_order,?), "
+            f"verification_deadline=COALESCE(verification_deadline,unixepoch()+900), "
+            f"next_verification_at=CASE WHEN outcome='pending' THEN unixepoch()+? ELSE next_verification_at END "
+            f"WHERE {_BINDING_WHERE} AND attempt_id=? AND outcome IN ('pending','unknown','acknowledged','rejected')",
+            (outcome, order, verification_delay, *_binding_values(binding), attempt_id),
+        ).rowcount
+        == 1
+    )
 
 
 def refine_from_observation(  # noqa: PLR0913 - accepted observation evidence is explicit

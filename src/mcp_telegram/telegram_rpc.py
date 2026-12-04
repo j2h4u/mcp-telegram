@@ -3873,7 +3873,7 @@ class _GuardedPhotoSession:
             self._require_owner()
             self.closed = True
             self._close_task = asyncio.create_task(self._close_owned(), context=Context())
-        cancelled = await self.gate._join_vendor_disconnect(self._close_task)
+        cancelled = await self.gate._drain_owned_task(self._close_task)
         if cancelled:
             raise asyncio.CancelledError
 
@@ -4658,17 +4658,6 @@ class TelegramRpcGate(TelegramClient):
         if self.session is not None:
             self.session.close()
 
-    @staticmethod
-    async def _join_vendor_disconnect(teardown: asyncio.Future[None]) -> bool:
-        cancelled = False
-        while not teardown.done():
-            try:
-                await asyncio.wait({teardown})
-            except asyncio.CancelledError:
-                cancelled = True
-        teardown.result()
-        return cancelled
-
     async def close_rpc_scheduler(self) -> None:
         """Join all physical and persistence owners before releasing storage."""
         self._reconnect_quiescing = True
@@ -4734,7 +4723,7 @@ class TelegramRpcGate(TelegramClient):
         session.closed = True
         if session._close_task is None:
             session._close_task = asyncio.create_task(session._close_owned(), context=Context())
-        await self._join_vendor_disconnect(session._close_task)
+        await self._drain_owned_task(session._close_task)
 
     async def _drain_cooldown_saves(self) -> None:
         """Keep durable FloodWait receipts owned until shutdown can close storage."""
@@ -5255,7 +5244,7 @@ class TelegramRpcGate(TelegramClient):
             raise UnclassifiedTelegramRpcError("photo auxiliary lease is revoked")
 
     @staticmethod
-    def _draft_budget_valid(scope: TelegramRpcScope) -> bool:
+    def _single_write_budget_valid(scope: TelegramRpcScope) -> bool:
         budget = scope.attempt_budget
         return (
             budget is not None
@@ -5318,7 +5307,7 @@ class TelegramRpcGate(TelegramClient):
     def _require_draft_mutation_root(self, scope: TelegramRpcScope) -> None:
         if scope.demand_kind is not DemandKind.DRAFT_MUTATION or scope.source is not TelegramRpcSource.DRAFT_MUTATION:
             raise UnclassifiedTelegramRpcError("SaveDraft requires its explicit draft mutation root")
-        if not self._draft_budget_valid(scope):
+        if not self._single_write_budget_valid(scope):
             raise ValueError("draft operations require an explicit single-attempt budget without retry credit")
 
     @staticmethod
@@ -5330,19 +5319,8 @@ class TelegramRpcGate(TelegramClient):
             functions.messages.SendScheduledMessagesRequest,
         }
 
-    @staticmethod
-    def _scheduled_budget_valid(scope: TelegramRpcScope) -> bool:
-        budget = scope.attempt_budget
-        return (
-            budget is not None
-            and budget.limit == 1
-            and budget.selected is None
-            and budget._retry_candidate is None
-            and scope.attempt_evidence is not None
-        )
-
     def _require_scheduled_mutation_budget(self, scope: TelegramRpcScope) -> None:
-        if not self._scheduled_budget_valid(scope):
+        if not self._single_write_budget_valid(scope):
             raise ValueError("scheduled mutations require an explicit single-attempt budget without retry credit")
 
     @staticmethod
@@ -6270,7 +6248,7 @@ class TelegramRpcGate(TelegramClient):
         return not budget.exhausted
 
     def _draft_budget_can_claim(self, owner: _WireAttempt) -> bool:
-        if not self._draft_budget_valid(owner.scope):
+        if not self._single_write_budget_valid(owner.scope):
             return False
         budget = owner.scope.attempt_budget
         evidence = owner.scope.attempt_evidence
@@ -6290,7 +6268,7 @@ class TelegramRpcGate(TelegramClient):
         )
 
     def _scheduled_budget_can_claim(self, owner: _WireAttempt) -> bool:
-        if not self._scheduled_budget_valid(owner.scope):
+        if not self._single_write_budget_valid(owner.scope):
             return False
         evidence = owner.scope.attempt_evidence
         budget = owner.scope.attempt_budget
@@ -7508,7 +7486,7 @@ class TelegramRpcGate(TelegramClient):
             await self._authorize_aux_photo_sender(session, lease)
         except BaseException:
             cleanup = asyncio.create_task(self._close_photo_aux_lease(), context=Context())
-            await self._join_vendor_disconnect(cleanup)
+            await self._drain_owned_task(cleanup)
             raise
 
     async def _connect_aux_photo_sender(self, lease: _AuxPhotoLease, option: types.DcOption) -> None:
@@ -7615,7 +7593,7 @@ class TelegramRpcGate(TelegramClient):
                 and not isinstance(error.__cause__, RPCError)
             ):
                 cleanup = asyncio.create_task(self._retire_uncertain_photo_bootstrap(capability, lease))
-                await self._join_vendor_disconnect(cleanup)
+                await self._drain_owned_task(cleanup)
             raise
         finally:
             capability.revoked = True
@@ -7836,7 +7814,7 @@ class TelegramRpcGate(TelegramClient):
             return
         primary: BaseException | None = None
         try:
-            cancelled = await self._join_vendor_disconnect(teardown) or cancelled
+            cancelled = await self._drain_owned_task(teardown) or cancelled
         except BaseException as error:  # noqa: BLE001 - Session close and receipt drain must still run.
             primary = error
         primary = await self._drain_disconnect_safety(primary)

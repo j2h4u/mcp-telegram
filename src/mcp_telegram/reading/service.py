@@ -10,7 +10,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, Protocol, cast
+from typing import Literal, NotRequired, Protocol, TypedDict, cast
 
 from rapidfuzz import fuzz as _fuzz
 
@@ -109,6 +109,79 @@ _TRACE_FUZZY_SCORE_MIN = 75
 
 class _LocalSearchIndexUnavailableError(Exception):
     """A local sent-message FTS query could not be executed."""
+
+
+class _UnreadEntry(TypedDict):
+    chat_id: int
+    display_name: str
+    username: str | None
+    display_name_source: str
+    name_unavailable_reason: str | None
+    dialog_type: str
+    unread_count: int
+    unread_mentions_count: int
+    category: DialogType
+    date: int | None
+    read_inbox_max_id: int | None
+    tier: int
+
+
+class _UnreadPage(TypedDict):
+    entries: list[_UnreadEntry]
+    counts: dict[int, int]
+    page_size: int
+    total_dialog_count: int
+    remaining_dialog_count: int
+    next_page: int | None
+
+
+class _UnreadGroup(TypedDict):
+    dialog_id: int
+    display_name: str
+    username: str | None
+    display_name_source: str
+    name_unavailable_reason: str | None
+    tier: int
+    category: DialogType
+    unread_count: int
+    unread_mentions_count: int
+    dialog_type: str
+    read_state: ReadState | None
+    messages: list[dict[str, object]]
+    reaction_freshness: NotRequired[dict[str, object]]
+
+
+class _InboxData(TypedDict):
+    groups: list[_UnreadGroup]
+    page: int
+    page_size: int
+    total_dialog_count: int
+    remaining_dialog_count: int
+    next_page: int | None
+    total_message_count: int
+    page_message_count: int
+    read_position_pending_count: int
+    read_position_pending_entities: list[dict[str, object]]
+
+
+class _InboxSuccess(TypedDict):
+    ok: Literal[True]
+    data: _InboxData
+
+
+class _InboxError(TypedDict):
+    ok: Literal[False]
+    error: str
+    message: str
+
+
+class _SearchNavigationError(TypedDict):
+    ok: Literal[False]
+    error: Literal["invalid_navigation"]
+    message: str
+
+
+type _InboxResult = _InboxSuccess | _InboxError
 
 
 class LoggerLike(Protocol):
@@ -2870,7 +2943,7 @@ class ReadingService:
         request = dataclasses.replace(request, dialog_id=resolved)
         navigation_result = self._bind_search_navigation(request, resolved)
         if isinstance(navigation_result, dict):
-            return navigation_result
+            return dict(navigation_result)
         request = navigation_result
         if request.message_state == "scheduled":
             return self._attach_directory_coverage(self._search_scheduled_messages(request), directory_coverage)
@@ -2924,7 +2997,7 @@ class ReadingService:
         if global_mode:
             navigation_result = self._bind_search_navigation(request, 0)
             if isinstance(navigation_result, dict):
-                return navigation_result
+                return dict(navigation_result)
             request = navigation_result
         if global_mode and request.message_state == "scheduled":
             return self._search_scheduled_messages(request)
@@ -2948,7 +3021,7 @@ class ReadingService:
     def _bind_search_navigation(
         request: _SearchMessagesRequest,
         dialog_id: int,
-    ) -> _SearchMessagesRequest | dict:
+    ) -> _SearchMessagesRequest | _SearchNavigationError:
         """Validate a search cursor after its dialog scope has been resolved."""
         if request.navigation is None:
             return request
@@ -3024,7 +3097,7 @@ class ReadingService:
             result = self._attach_directory_coverage(result, read_dialog_directory_coverage(self._conn))
         return result
 
-    async def list_unread_messages(self, req: dict[str, object]) -> dict:
+    async def list_unread_messages(self, req: dict[str, object]) -> _InboxResult:
         """Return prioritized unread messages across dialogs from sync.db."""
         timing = current_timing()
         if timing is not None:
@@ -3035,7 +3108,9 @@ class ReadingService:
                 return await asyncio.to_thread(self._list_unread_messages_from_reader, db_path, req, time.monotonic())
             return self._list_unread_messages_sync(self._conn, req)
 
-    def _list_unread_messages_from_reader(self, db_path: Path, req: dict[str, object], submitted_at: float) -> dict:
+    def _list_unread_messages_from_reader(
+        self, db_path: Path, req: dict[str, object], submitted_at: float
+    ) -> _InboxResult:
         timing = current_timing()
         if timing is not None:
             timing.add_nested_phase("local_projection", "executor_queue", (time.monotonic() - submitted_at) * 1000)
@@ -3048,7 +3123,7 @@ class ReadingService:
         finally:
             conn.close()
 
-    def _list_unread_messages_sync(self, conn: sqlite3.Connection, req: dict[str, object]) -> dict:
+    def _list_unread_messages_sync(self, conn: sqlite3.Connection, req: dict[str, object]) -> _InboxResult:
         if "scope" in req:
             return {
                 "ok": False,
@@ -3077,11 +3152,11 @@ class ReadingService:
         with timing_phase("message_projection", parent="local_projection"):
             groups = self._fetch_unread_groups(
                 conn,
-                cast(list[dict], page_data["entries"]),
+                page_data["entries"],
                 allocate_message_budget_round_robin(
-                    cast(dict[int, int], page_data["counts"]),
+                    page_data["counts"],
                     limit,
-                    tiers={entry["chat_id"]: entry["tier"] for entry in cast(list[dict], page_data["entries"])},
+                    tiers={entry["chat_id"]: entry["tier"] for entry in page_data["entries"]},
                     max_per_chat=_clamp(_coerce_int(req.get("messages_per_dialog", 5), 5), 1, 20),
                 ),
                 since_utc,
@@ -3094,7 +3169,7 @@ class ReadingService:
                 for row in cast(list[tuple[object]], conn.execute(_READ_POSITION_PENDING_IDENTITIES_SQL).fetchall())
             ]
             pending_identities = read_dialog_identities(conn, pending_ids)
-            pending_entities = [
+            pending_entities: list[dict[str, object]] = [
                 {
                     "dialog_id": dialog_id,
                     "display_name": pending_identities[dialog_id].display_name,
@@ -3114,7 +3189,7 @@ class ReadingService:
                 "remaining_dialog_count": page_data["remaining_dialog_count"],
                 "next_page": page_data["next_page"],
                 "total_message_count": sum(counts.values()),
-                "page_message_count": sum(cast(dict[int, int], page_data["counts"]).values()),
+                "page_message_count": sum(page_data["counts"].values()),
                 "read_position_pending_count": pending_count,
                 "read_position_pending_entities": pending_entities,
             },
@@ -3122,8 +3197,8 @@ class ReadingService:
 
     @staticmethod
     def _paginate_unread_entries(
-        entries: list[dict], counts: dict[int, int], page: int, page_size: int
-    ) -> dict[str, object]:
+        entries: list[_UnreadEntry], counts: dict[int, int], page: int, page_size: int
+    ) -> _UnreadPage:
         total_dialog_count = len(entries)
         page_start = (page - 1) * page_size
         page_entries = entries[page_start : page_start + page_size]
@@ -3209,14 +3284,14 @@ class ReadingService:
         include_dialog_types: tuple[DialogType, ...] | None = None,
         *,
         conn: sqlite3.Connection | None = None,
-    ) -> tuple[list[dict], dict[int, int]]:
+    ) -> tuple[list[_UnreadEntry], dict[int, int]]:
         if conn is None:
             conn = self._conn
         identities = ReadingService._eligible_unread_dialogs(conn, group_size_threshold, include_dialog_types)
         if not identities:
             return [], {}
         rows = cast(
-            list[tuple[object, object, object, object, object]],
+            list[tuple[int, int | None, int | None, object, int]],
             conn.execute(
                 _COLLECT_UNREAD_DIALOGS_WITH_COUNTS_SQL,
                 {
@@ -3227,15 +3302,16 @@ class ReadingService:
             ).fetchall(),
         )
         mention_counts = ReadingService._unread_mention_counts(conn, rows)
-        entries: list[dict] = []
+        entries: list[_UnreadEntry] = []
         counts: dict[int, int] = {}
         for row in rows:
-            dialog_id_i = int(cast(int | str, row[0]))
+            dialog_id_i = int(row[0])
             identity = identities[dialog_id_i]
-            unread_count_i = int(cast(int | str, row[4]))
+            unread_count_i = int(row[4])
             if unread_count_i == 0:
                 continue
             category = identity.dialog_type
+            mention_count = mention_counts.get(dialog_id_i, 0)
             entries.append(
                 {
                     "chat_id": dialog_id_i,
@@ -3245,10 +3321,11 @@ class ReadingService:
                     "name_unavailable_reason": identity.name_unavailable_reason,
                     "dialog_type": category.value,
                     "unread_count": unread_count_i,
-                    "unread_mentions_count": mention_counts.get(dialog_id_i, 0),
+                    "unread_mentions_count": mention_count,
                     "category": category,
                     "date": row[2],
                     "read_inbox_max_id": row[1],
+                    "tier": unread_chat_tier({"unread_mentions_count": mention_count, "category": category}),
                 }
             )
             counts[dialog_id_i] = unread_count_i
@@ -3270,26 +3347,22 @@ class ReadingService:
         return {int(cast(int | str, dialog_id)): int(cast(int | str, count or 0)) for dialog_id, count in mention_rows}
 
     @staticmethod
-    def _rank_unread_entries(entries: list[dict]) -> None:
-        for entry in entries:
-            entry["tier"] = unread_chat_tier(
-                {"unread_mentions_count": entry["unread_mentions_count"], "category": entry["category"]}
-            )
+    def _rank_unread_entries(entries: list[_UnreadEntry]) -> None:
         entries.sort(key=lambda entry: (entry["tier"], -(entry["date"] or 0), entry["chat_id"]))
 
     def _fetch_unread_groups(
         self,
         conn: sqlite3.Connection,
-        entries: list[dict],
+        entries: list[_UnreadEntry],
         allocation: dict[int, int],
         since_utc: int | None = None,
-    ) -> list[dict]:
-        groups: list[dict] = []
+    ) -> list[_UnreadGroup]:
+        groups: list[_UnreadGroup] = []
         for entry in entries:
-            chat_id = int(cast(int | str, entry["chat_id"]))
+            chat_id = int(entry["chat_id"])
             budget = allocation.get(chat_id, 0)
-            dialog_type = cast(str, entry["dialog_type"])
-            group: dict = {
+            dialog_type = entry["dialog_type"]
+            group: _UnreadGroup = {
                 "dialog_id": chat_id,
                 "display_name": entry["display_name"],
                 "username": entry["username"],

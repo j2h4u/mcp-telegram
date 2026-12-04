@@ -1361,7 +1361,7 @@ class ListMessages(ToolArgs):
                 )
         _validate_topic_selectors(self)
         _validate_message_state_selector(self)
-        _validate_utc_range(self)
+        _validate_utc_range(self.since_utc, self.until_utc)
         return self
 
 
@@ -1396,9 +1396,9 @@ def _validate_message_state_selector(args: ListMessages) -> None:
         )
 
 
-def _validate_utc_range(args: ListMessages) -> None:
-    since = parse_utc_boundary(args.since_utc, field="since_utc")
-    until = parse_utc_boundary(args.until_utc, field="until_utc")
+def _validate_utc_range(since_utc: str | None, until_utc: str | None) -> None:
+    since = parse_utc_boundary(since_utc, field="since_utc")
+    until = parse_utc_boundary(until_utc, field="until_utc")
     if since is not None and until is not None and since >= until:
         raise ValueError("since_utc must be earlier than until_utc.")
 
@@ -1896,10 +1896,7 @@ class SearchMessages(ToolArgs):
 
     @model_validator(mode="after")
     def validate_time_range(self) -> SearchMessages:
-        since = parse_utc_boundary(self.since_utc, field="since_utc")
-        until = parse_utc_boundary(self.until_utc, field="until_utc")
-        if since is not None and until is not None and since >= until:
-            raise ValueError("since_utc must be earlier than until_utc.")
+        _validate_utc_range(self.since_utc, self.until_utc)
         return self
 
 

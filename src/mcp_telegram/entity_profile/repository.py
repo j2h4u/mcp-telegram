@@ -1835,18 +1835,7 @@ class EntityProfileRepository:
         if row is None:
             return None
         values = dict(zip(selected, row, strict=False))
-        cursor = EntityRefreshCursor(
-            entity_id=int(cast(int, values["entity_id"])),
-            next_section=str(values["next_section"]),
-            acquisition_cursor=int(cast(int, values["acquisition_cursor"])),
-            retry_at=cast(int | None, values["retry_at"]),
-            generation=int(cast(int, values.get("generation") or 0)),
-            started_at=cast(int | None, values.get("started_at")),
-            pair_eligible=bool(values.get("pair_eligible", 0)),
-            profile_revision=int(cast(int, values.get("profile_revision") or 0)),
-            pair_mode=(str(values["pair_mode"]) if values.get("pair_mode") in {"enabled", "disabled"} else None),
-            page_cursor_json=cast(str | None, values.get("page_cursor_json")),
-        )
+        cursor = self._refresh_cursor_from_row(row, selected)
         status = str(values["status"])
         terminal_status = status if status in {"complete", "rejected"} else None
         return self.refresh_work_revision(cursor, account_id, terminal_status=terminal_status), status
@@ -2561,22 +2550,8 @@ class EntityProfileRepository:
         identity = commit.dialog_identity_observation
         if identity is None:
             return commit
-        name = identity.name
-        username = identity.username
-        if name is not IDENTITY_OMITTED and not claim_dialog_fact(
-            self._conn, identity.dialog_id, "name", observation.order
-        ):
-            name = IDENTITY_OMITTED
-        if username is not IDENTITY_OMITTED and not claim_dialog_fact(
-            self._conn, identity.dialog_id, "username", observation.order
-        ):
-            username = IDENTITY_OMITTED
-        identity = replace(
-            identity,
-            name=name,
-            username=username,
-            complete=name is not IDENTITY_OMITTED and username is not IDENTITY_OMITTED,
-        )
+        identity = self._fence_identity(identity, observation)
+        name, username = identity.name, identity.username
         patch = dict(commit.identity_patch or {})
         if name is IDENTITY_OMITTED:
             patch.pop("name", None)
@@ -2584,12 +2559,9 @@ class EntityProfileRepository:
             patch.pop("username", None)
         return replace(commit, identity_patch=patch, dialog_identity_observation=identity)
 
-    def publish_supplied_identity(
+    def _fence_identity(
         self, identity: DialogIdentityObservation, observation: ProfileFieldObservation
-    ) -> None:
-        if not self._read_entity_stub(identity.dialog_id):
-            return
-        self.observe_user_deletion(identity, observation)
+    ) -> DialogIdentityObservation:
         name = identity.name
         username = identity.username
         if name is not IDENTITY_OMITTED and not claim_dialog_fact(
@@ -2600,12 +2572,20 @@ class EntityProfileRepository:
             self._conn, identity.dialog_id, "username", observation.order
         ):
             username = IDENTITY_OMITTED
-        identity = replace(
+        return replace(
             identity,
             name=name,
             username=username,
             complete=name is not IDENTITY_OMITTED and username is not IDENTITY_OMITTED,
         )
+
+    def publish_supplied_identity(
+        self, identity: DialogIdentityObservation, observation: ProfileFieldObservation
+    ) -> None:
+        if not self._read_entity_stub(identity.dialog_id):
+            return
+        self.observe_user_deletion(identity, observation)
+        identity = self._fence_identity(identity, observation)
         if observation.source != "min":
             retain_observed_identity(self._conn, observation.owner_account_id, identity, observation.order)
         baseline = capture_identity_baseline(self._conn, identity.dialog_id)

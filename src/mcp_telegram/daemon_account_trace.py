@@ -2101,7 +2101,7 @@ def _row_dict(row: object) -> dict[str, object]:
     return dict(_row_mapping(row))
 
 
-def _trace_coverage_fragments(request: _TraceCoverageBuildRequest) -> list[dict[str, object]]:
+def _trace_coverage_fragments(request: _TraceCoverageBuildRequest | _TraceGapBuildRequest) -> list[dict[str, object]]:
     if request.coverage_goal != "best_effort_visible":
         return []
     fragments = coverage_fragments(
@@ -2277,7 +2277,7 @@ def _build_trace_gaps(
     request: _TraceGapBuildRequest,
 ) -> list[dict[str, object]]:
     """Build controlled Account Trace coverage gaps and actions."""
-    fragment_rows = _trace_gap_fragments(request)
+    fragment_rows = _trace_coverage_fragments(request)
     considered_dialogs = _collect_trace_gap_dialogs(request, fragment_rows=fragment_rows)
     status_by_dialog = dialog_statuses(request.conn, considered_dialogs)
     gaps = _collect_trace_gaps_for_dialog_statuses(
@@ -2290,26 +2290,6 @@ def _build_trace_gaps(
     if not request.evidence and not gaps:
         gaps.append(_build_observed_zero_trace_gap())
     return gaps
-
-
-def _trace_gap_fragments(request: _TraceGapBuildRequest) -> list[dict[str, object]]:
-    fragment_rows = (
-        coverage_fragments(
-            request.conn,
-            target_user_id=request.target_user_id,
-            exact_dialog_id=None if request.scope_dialog_ids else request.exact_dialog_id,
-            exact_topic_id=request.exact_topic_id,
-        )
-        if request.coverage_goal == "best_effort_visible"
-        else []
-    )
-    if request.scope_dialog_ids:
-        fragment_rows = [row for row in fragment_rows if _row_int(row, "dialog_id") in request.scope_dialog_ids]
-    if request.direct_chat_excluded:
-        fragment_rows = [
-            fragment for fragment in fragment_rows if _row_int(fragment, "dialog_id") != request.target_user_id
-        ]
-    return fragment_rows
 
 
 def _collect_trace_gap_dialogs(

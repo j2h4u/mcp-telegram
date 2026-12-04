@@ -23,7 +23,7 @@ class DialogResolutionErrorProjection:
     structured_content: dict[str, object]
 
 
-def _dialog_candidate_payload(match: Mapping[str, object]) -> dict[str, object]:
+def dialog_candidate_payload(match: Mapping[str, object]) -> dict[str, object]:
     """Project Telegram-controlled candidate text with explicit trust metadata."""
     candidate: dict[str, object] = {
         "entity_id": match.get("entity_id"),
@@ -62,10 +62,10 @@ def _dialog_resolution_candidate_fields(
     fields: dict[str, object] = {}
     if isinstance(raw_candidates, list):
         fields["candidates"] = [
-            _dialog_candidate_payload(candidate) for candidate in raw_candidates if isinstance(candidate, Mapping)
+            dialog_candidate_payload(candidate) for candidate in raw_candidates if isinstance(candidate, Mapping)
         ]
     if isinstance(raw_suggestion, Mapping):
-        fields["suggestion"] = _dialog_candidate_payload(raw_suggestion)
+        fields["suggestion"] = dialog_candidate_payload(raw_suggestion)
     return fields
 
 
@@ -104,4 +104,4 @@ def project_dialog_resolution_error(
     )
 
 
-__all__ = ["DialogResolutionErrorProjection", "project_dialog_resolution_error"]
+__all__ = ["DialogResolutionErrorProjection", "dialog_candidate_payload", "project_dialog_resolution_error"]

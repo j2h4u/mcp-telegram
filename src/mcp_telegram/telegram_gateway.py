@@ -172,7 +172,7 @@ class TelethonChannelProfileGateway(ChannelProfilePort):
             pinned_msg_id=_nonnegative_int(getattr(full_chat, "pinned_msg_id", None)),
             slow_mode_seconds=_nonnegative_int(getattr(full_chat, "slowmode_seconds", None)),
             available_reactions=_normalize_reactions(getattr(full_chat, "available_reactions", None)),
-            current_photo=_normalize_channel_photo(getattr(full_chat, "chat_photo", None)),
+            current_photo=_normalize_current_photo(getattr(full_chat, "chat_photo", None), owner="channel"),
             observation_started_at=started_at,
             observation_completed_at=completed_at,
             created=created,
@@ -262,7 +262,7 @@ class TelethonGroupProfileGateway(GroupProfilePort):
         participant_ids, participants_reason = _normalize_participants(
             getattr(full_chat, "participants", None), raw_group_id
         )
-        current_photo = _normalize_current_photo(getattr(full_chat, "chat_photo", None))
+        current_photo = _normalize_current_photo(getattr(full_chat, "chat_photo", None), owner="legacy group")
         return GroupProfileObservation(
             group_id=group_id,
             about=_optional_string(getattr(full_chat, "about", None)),
@@ -1188,21 +1188,6 @@ def _normalize_linked_channel_id(value: object) -> int | None:
     return int(get_peer_id(types.PeerChannel(raw_id)))
 
 
-def _normalize_channel_photo(photo: object) -> ChatCurrentPhoto | None:
-    if photo is None:
-        return None
-    if not isinstance(photo, (types.Photo, types.PhotoEmpty)):
-        return None
-    photo_id = _positive_id(getattr(photo, "id", None))
-    if isinstance(photo, types.PhotoEmpty) and getattr(photo, "id", None) == 0:
-        return None
-    if photo_id is None:
-        raise ValueError("channel current photo id is invalid")
-    raw_date = getattr(photo, "date", None)
-    date = raw_date.isoformat() if isinstance(raw_date, datetime) else None
-    return ChatCurrentPhoto(photo_id=photo_id, date=date)
-
-
 def _normalize_user_current_photo(result: object, user_id: int) -> ChatCurrentPhoto | None:
     users = getattr(result, "users", None)
     if not isinstance(users, Sequence) or isinstance(users, str | bytes | bytearray):
@@ -1509,7 +1494,7 @@ def _normalize_participants(  # noqa: PLR0911
     return tuple(ids), None
 
 
-def _normalize_current_photo(photo: object) -> ChatCurrentPhoto | None:
+def _normalize_current_photo(photo: object, *, owner: str) -> ChatCurrentPhoto | None:
     if photo is None:
         return None
     if not isinstance(photo, (types.Photo, types.PhotoEmpty)):
@@ -1518,7 +1503,7 @@ def _normalize_current_photo(photo: object) -> ChatCurrentPhoto | None:
         return None
     photo_id = _positive_id(getattr(photo, "id", None))
     if photo_id is None:
-        raise ValueError("legacy group current photo id is invalid")
+        raise ValueError(f"{owner} current photo id is invalid")
     raw_date = getattr(photo, "date", None)
     date = raw_date.isoformat() if isinstance(raw_date, datetime) else None
     return ChatCurrentPhoto(photo_id=photo_id, date=date)

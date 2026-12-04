@@ -35,6 +35,7 @@ from ._base import (
     structured_result,
 )
 from .contacts import CONTACT_STATE_SCHEMA
+from .dialog_resolution import dialog_candidate_payload
 from .structured import (
     DIALOG_AVAILABILITY_OUTPUT_SCHEMA,
     TELEGRAM_CONTENT_OUTPUT_SCHEMA,
@@ -206,26 +207,6 @@ def _content_field(path: str, text: str | None, kind: TelegramContentKind) -> di
             "is_untrusted": True,
         },
     }
-
-
-def _entity_candidate_payload(match: dict) -> dict[str, object]:
-    candidate: dict[str, object] = {
-        "entity_id": match.get("entity_id"),
-        "score": match.get("score"),
-        "entity_type": match.get("entity_type"),
-        "untrusted_content": True,
-        "trust": {
-            "source": "telegram",
-            "is_untrusted": True,
-        },
-    }
-    if display_name := match.get("display_name"):
-        candidate["display_name_content"] = telegram_content(str(display_name), "message_text")
-    if username := match.get("username"):
-        candidate["username_content"] = telegram_content(str(username), "message_text")
-    if hint := match.get("disambiguation_hint"):
-        candidate["disambiguation_hint_content"] = telegram_content(str(hint), "message_text")
-    return candidate
 
 
 def _restriction_payloads(restrictions: list[dict] | None, *, base_path: str) -> list[dict[str, object]]:
@@ -855,7 +836,7 @@ async def _resolve_entity_lookup(entity: str) -> ToolResult | _EntityLookup:
             is_error=True,
             structured_content={
                 "error": "ambiguous_entity",
-                "candidates": [_entity_candidate_payload(match) for match in matches if isinstance(match, dict)],
+                "candidates": [dialog_candidate_payload(match) for match in matches if isinstance(match, dict)],
             },
             error_code=err.error_code,
         )

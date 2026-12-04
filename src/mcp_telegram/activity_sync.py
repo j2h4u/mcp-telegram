@@ -792,7 +792,6 @@ def _prepare_backfill_slice(
         if stopped or state.get("backfill_complete") == "1":
             return None
         checkpoint = int(state.get("backfill_offset_id") or 0)
-        state = _load_state(conn)
         return checkpoint, state.get("backfill_started_at") or str(int(time.time())), allocate_observation_order(conn)
 
 

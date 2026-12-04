@@ -58,16 +58,36 @@ def test_assertion_capacity_text_does_not_retry(monkeypatch: pytest.MonkeyPatch,
     assert calls == [1]
 
 
-def test_real_child_failure_keeps_exit_and_log(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_real_child_failure_keeps_exit_and_cleans_workspace(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     _healthy_capacity(monkeypatch)
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
     monkeypatch.setenv("GITHUB_JOB", "local")
     monkeypatch.setattr(ci_pytest_runner, "report_filesystem_state", lambda: None)
+    existing = set(tmp_path.iterdir())
     message = "FAILED test_x.py::test_x - AssertionError: No space left on device"
     command = [sys.executable, "-c", f"import sys; print({message!r}); sys.exit(7)"]
     assert ci_pytest_runner.run_with_diagnostics(command) == 7
-    assert (tmp_path / "pt/l/a1/pytest.log").read_text().strip() == message
-    assert not (tmp_path / "pt/l/a2").exists()
+    assert set(tmp_path.iterdir()) == existing
+
+
+def test_runner_preserves_existing_workspace(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    existing = tmp_path / "pt/l"
+    existing.mkdir(parents=True)
+    marker = existing / "keep"
+    marker.write_text("unrelated")
+    monkeypatch.setattr(ci_pytest_runner, "_run_once", lambda *_args: (0, ""))
+    assert ci_pytest_runner.run_with_diagnostics(["pytest"]) == 0
+    assert marker.read_text() == "unrelated"
+
+
+def test_runner_cleans_workspace_after_exception(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    existing = set(tmp_path.iterdir())
+    monkeypatch.setattr(ci_pytest_runner, "_run_once", lambda *_args: (_ for _ in ()).throw(RuntimeError("broken")))
+    with pytest.raises(RuntimeError, match="broken"):
+        ci_pytest_runner.run_with_diagnostics(["pytest"])
+    assert set(tmp_path.iterdir()) == existing
 
 
 def test_confirmed_capacity_error_retries_once(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
