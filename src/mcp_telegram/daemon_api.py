@@ -747,8 +747,6 @@ def _resolve_sync_db_path(conn: sqlite3.Connection, explicit_path: Path | None) 
 
 def _parse_inbox_projection_options(req: dict[str, object]) -> InboxProjectionOptions | dict[str, object]:
     """Validate the requested wire budgets and presentation before inbox acquisition."""
-    from types import SimpleNamespace
-
     from .inbox_projection import InboxProjectionOptions
     from .models import DialogType
     from .temporal import validate_timezone
@@ -769,21 +767,20 @@ def _parse_inbox_projection_options(req: dict[str, object]) -> InboxProjectionOp
         timezone = validate_timezone(timezone_raw)
     except ValueError, TypeError:
         return {"ok": False, "error": "invalid_params", "message": "Invalid inbox timezone"}
-    options = SimpleNamespace(
-        limit=req.get("limit", 40),
-        group_size_threshold=req.get("group_size_threshold", 100),
-        dialogs_per_page=req.get("dialogs_per_page", 20),
-        messages_per_dialog=req.get("messages_per_dialog", 5),
-        preview_chars=preview_chars,
-        response_chars=response_chars,
+    return InboxProjectionOptions(
+        limit=cast(int, req.get("limit", 40)),
+        group_size_threshold=cast(int, req.get("group_size_threshold", 100)),
+        dialogs_per_page=cast(int, req.get("dialogs_per_page", 20)),
+        messages_per_dialog=cast(int, req.get("messages_per_dialog", 5)),
+        preview_chars=cast(int, preview_chars),
+        response_chars=cast(int, response_chars),
         timezone=timezone,
         include_dialog_types=(
-            [DialogType(value) for value in cast(list[str], req["include_dialog_types"])]
+            tuple(DialogType(value) for value in cast(list[str], req["include_dialog_types"]))
             if req.get("include_dialog_types") is not None
             else None
         ),
     )
-    return cast(InboxProjectionOptions, options)
 
 
 class MessageImageServicePort(Protocol):

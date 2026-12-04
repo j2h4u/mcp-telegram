@@ -330,3 +330,25 @@ def test_dialog_name_reason_survives_hidden_and_pending_reference_projection(rea
         _dict(payload["coverage"])["read_position_pending_entities"],
     ):
         assert _dict(_list(pending)[0])["name_unavailable_reason"] == reason
+
+
+def test_daemon_and_fallback_share_immutable_projection_options() -> None:
+    from dataclasses import FrozenInstanceError
+
+    from mcp_telegram.daemon_api import _parse_inbox_projection_options
+    from mcp_telegram.inbox_projection import InboxProjectionOptions, project_inbox_payload
+    from mcp_telegram.models import DialogType
+
+    types = ["user", "bot", "user"]
+    options = _parse_inbox_projection_options({"preview_chars": 32, "include_dialog_types": types})
+    assert isinstance(options, InboxProjectionOptions)
+    assert options.include_dialog_types == (DialogType.USER, DialogType.BOT, DialogType.USER)
+    types.clear()
+    assert len(options.include_dialog_types) == 3
+    with pytest.raises(FrozenInstanceError):
+        options.limit = 1  # type: ignore[misc]
+
+    response = _response([_group()])
+    expected = project_inbox_payload(options, response["data"], applied_since_utc=None)
+    result = _project(response, preview_chars=32, include_dialog_types=["user", "bot", "user"])
+    assert result.structured_content == expected

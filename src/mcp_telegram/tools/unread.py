@@ -8,6 +8,7 @@ from pydantic import ConfigDict, Field, StrictInt, model_validator
 from ..entity_identity import ENTITY_IDENTITY_SCHEMA, project_entity_identity
 from ..inbox_projection import (  # noqa: F401 -- retain existing pure-helper imports for callers
     INBOX_MESSAGE_FIELDS,
+    InboxProjectionOptions,
     _display_name_source,
     _drop_largest_inbox_preview,
     _finalize_inbox_payload,
@@ -474,7 +475,20 @@ def _project_inbox_response(
     payload = (
         data
         if response.get("inbox_projected")
-        else project_inbox_payload(args, data, applied_since_utc=applied_since_utc)
+        else project_inbox_payload(
+            InboxProjectionOptions(
+                limit=args.limit,
+                group_size_threshold=args.group_size_threshold,
+                dialogs_per_page=args.dialogs_per_page,
+                messages_per_dialog=args.messages_per_dialog,
+                preview_chars=args.preview_chars,
+                response_chars=args.response_chars,
+                include_dialog_types=tuple(args.include_dialog_types) if args.include_dialog_types is not None else None,
+                timezone=args.timezone,
+            ),
+            data,
+            applied_since_utc=applied_since_utc,
+        )
     )
     if payload is None:
         return error_result(
