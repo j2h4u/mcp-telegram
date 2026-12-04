@@ -42,6 +42,7 @@ from mcp_telegram.feedback_service import FeedbackApplicationService
 from mcp_telegram.flood import FloodWaitKillSwitchStatus, TelegramRpcThrottled
 from mcp_telegram.fts import MESSAGES_FTS_DDL, stem_text
 from mcp_telegram.models import DialogType
+from mcp_telegram.reading.service import DirectoryRejectedRequest, DirectoryRequest
 from mcp_telegram.reading.sqlite_projection import (
     _build_list_messages_query,
     _ListMessagesDbRequest,
@@ -1882,7 +1883,10 @@ async def test_list_dialogs_limits_expensive_projection_after_folder_and_name_fi
     queries: list[str] = []
     conn.set_trace_callback(queries.append)
     result = server._get_reading_service()._list_dialogs_sync(
-        conn, {"folder_id": 3, "filter": "Example", "limit": 1, "verified_account_id": 42}
+        conn,
+        server._get_reading_service().directory_request(
+            {"folder_id": 3, "filter": "Example", "limit": 1}, account_id=42, folder_snapshot_stale_after_seconds=900
+        ),
     )
     conn.set_trace_callback(None)
     dialogs = cast(list[dict[str, object]], _response_data(result)["dialogs"])
@@ -1890,6 +1894,17 @@ async def test_list_dialogs_limits_expensive_projection_after_folder_and_name_fi
     aggregate = [query for query in queries if "FROM messages" in query and "AS local_message_count" in query]
     assert len(aggregate) == 1 and "json_each('[19]')" in aggregate[0]
     assert sum("FROM scheduled_reconciliation_state WHERE dialog_id=" in query for query in queries) == 0
+
+    service = server._get_reading_service()
+    for folder_id, limit in (("3", "1"), (3, True), (3.0, 1.8), (3, [])):
+        request = service.directory_request(
+            {"folder_id": folder_id, "filter": "Example", "limit": limit},
+            account_id=42,
+            folder_snapshot_stale_after_seconds=900,
+        )
+        result = service._list_dialogs_sync(conn, request)
+        dialogs = cast(list[dict[str, object]], _response_data(result)["dialogs"])
+        assert [item["id"] for item in dialogs] == ([19, 20] if limit == [] else [19])
 
 
 @pytest.mark.asyncio
@@ -1907,7 +1922,7 @@ async def test_list_dialogs_keeps_reader_folder_snapshot_after_concurrent_change
     service = server._get_reading_service()
     original = service.list_dialogs
 
-    async def list_then_change(req: dict[str, object]) -> dict:
+    async def list_then_change(req: DirectoryRequest | DirectoryRejectedRequest) -> dict:
         result = await original(req)
         seed_folder_snapshot(conn, [(3, "Work")], [(3, 2)])
         conn.commit()
@@ -7894,17 +7909,6 @@ async def test_list_messages_logs_zero_counters_when_empty(caplog: pytest.LogCap
     assert rec.unresolved_entity_rows == 0
 
 
-def test_list_messages_has_exactly_two_log_sites_in_method() -> None:
-    """Source invariant: exactly two list_messages rendered emissions in daemon_api.py —
-    one in _list_messages_from_db (main sync.db path) and one in
-    _list_messages_context_window (anchor path). Non-sync.db paths must not emit."""
-    import pathlib
-
-    src = pathlib.Path("src/mcp_telegram/daemon_api.py").read_text()
-    count = src.count('"list_messages rendered"')
-    assert count == 2, f"Expected exactly two `list_messages rendered` log calls in daemon_api.py, found {count}"
-
-
 @pytest.mark.asyncio
 async def test_unenrolled_local_history_emits_counter(caplog: pytest.LogCaptureFixture) -> None:
     """Unenrolled reads use the same local projection observability."""
@@ -9820,9 +9824,9 @@ async def test_directory_audit_fences_scope_change_and_overwrites_private_owner(
     await server._publish_auth_scope(scope)
     entered = asyncio.Event()
     release = asyncio.Event()
-    seen: list[dict[str, object]] = []
+    seen: list[DirectoryRequest | DirectoryRejectedRequest] = []
 
-    async def read(req: dict[str, object]) -> dict[str, object]:
+    async def read(req: DirectoryRequest | DirectoryRejectedRequest) -> dict[str, object]:
         seen.append(req)
         entered.set()
         await release.wait()
@@ -9835,7 +9839,7 @@ async def test_directory_audit_fences_scope_change_and_overwrites_private_owner(
     await server._publish_auth_scope(TelegramAuthScope(AUTH_SCOPE_VERSION, 42, 2, 100))
     release.set()
     result = await task
-    assert seen[0]["verified_account_id"] == 42
+    assert seen[0].context.account_id == 42
     assert result["error"] == "account_unverified"
     assert "data" not in result
 

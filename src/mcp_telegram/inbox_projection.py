@@ -5,7 +5,8 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Mapping
-from typing import Protocol, cast
+from dataclasses import dataclass
+from typing import cast
 
 from .budget import unread_chat_tier
 from .entity_identity import project_entity_identity
@@ -17,14 +18,15 @@ from .temporal import project_temporal_response
 from .topic_identity import project_topic
 
 
-class InboxProjectionOptions(Protocol):
+@dataclass(frozen=True)
+class InboxProjectionOptions:
     limit: int
     group_size_threshold: int
     dialogs_per_page: int
     messages_per_dialog: int
     preview_chars: int
     response_chars: int
-    include_dialog_types: list[DialogType] | None
+    include_dialog_types: tuple[DialogType, ...] | None
     timezone: str
 
 

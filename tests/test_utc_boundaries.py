@@ -88,7 +88,7 @@ def test_daemon_request_parsers_normalize_utc_bounds_to_epoch_seconds() -> None:
             "until_utc": "2026-01-01T00:00:01.999999+00:00",
         }
     )
-    search_request = ReadingService._parse_search_messages_request(
+    search_decoded = ReadingService.decode_search_messages(
         {
             "query": "needle",
             "since_utc": "2026-01-01T00:00:00.000001Z",
@@ -97,4 +97,6 @@ def test_daemon_request_parsers_normalize_utc_bounds_to_epoch_seconds() -> None:
     )
 
     assert (list_request.since_utc, list_request.until_utc) == (1767225600, 1767225601)
+    assert not isinstance(search_decoded, dict)
+    search_request, _ = search_decoded
     assert (search_request.since_utc, search_request.until_utc) == (1767225600, 1767225601)

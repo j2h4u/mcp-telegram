@@ -1,6 +1,7 @@
 """The directory cursor stays opaque across the real daemon socket boundary."""
 
 import asyncio
+import json
 import threading
 from pathlib import Path
 from typing import cast
@@ -11,6 +12,7 @@ from mcp.types import TextContent
 
 from mcp_telegram import server as mcp_server
 from mcp_telegram.auth_scope import AUTH_SCOPE_VERSION, TelegramAuthScope
+from mcp_telegram.reading.service import DirectoryRejectedRequest, DirectoryRequest
 from tests.test_mcp_account_protection import _install_daemon_socket, _local_daemon
 
 
@@ -24,6 +26,19 @@ async def _assert_fractional_directory_bounds() -> None:
         assert result.is_error is False
         rows = cast(list[dict[str, object]], cast(dict[str, object], result.structured_content)["dialogs"])
         assert [row["id"] for row in rows] == expected
+
+
+async def _assert_invalid_folder_ipc(socket: Path) -> None:
+    reader, writer = await asyncio.open_unix_connection(socket)
+    try:
+        writer.write(json.dumps({"method": "list_dialogs", "folder_id": []}).encode() + b"\n")
+        await writer.drain()
+        rejected = cast(dict[str, object], json.loads(await reader.readline()))
+        assert rejected["error"] == "invalid_input"
+        assert rejected["message"] == "folder_id must be a scalar."
+    finally:
+        writer.close()
+        await writer.wait_closed()
 
 
 @pytest.mark.asyncio
@@ -63,6 +78,7 @@ async def test_directory_audit_registered_mcp_real_ipc(tmp_path: Path, monkeypat
             assert "restart" in changed.content[0].text.lower()
             malformed = await daemon._list_dialogs({"exclude_self": "false"})
             assert malformed["ok"] is False
+            await _assert_invalid_folder_ipc(socket)
             await _assert_fractional_directory_bounds()
     finally:
         conn.close()
@@ -83,7 +99,7 @@ async def test_directory_discards_threaded_read_when_account_scope_changes(
     entered = threading.Event()
     release = threading.Event()
 
-    def blocked_read(path: Path, req: dict[str, object]) -> dict:
+    def blocked_read(path: Path, req: DirectoryRequest | DirectoryRejectedRequest) -> dict:
         entered.set()
         if not release.wait(timeout=5):
             raise TimeoutError("test reader not released")
@@ -100,5 +116,26 @@ async def test_directory_discards_threaded_read_when_account_scope_changes(
         assert "data" not in result
     finally:
         release.set()
+        conn.close()
+        feedback.close()
+
+
+@pytest.mark.asyncio
+async def test_directory_account_verification_precedes_invalid_arguments(tmp_path: Path) -> None:
+    daemon, conn, feedback, _ = _local_daemon(tmp_path, object())
+    try:
+        result = await daemon._list_dialogs({"navigation": "start", "limit": "invalid", "verified_account_id": 42})
+        assert result["error"] == "account_unverified"
+        daemon.self_id = 42
+        await daemon._publish_auth_scope(TelegramAuthScope(AUTH_SCOPE_VERSION, 42, 2, 99))
+        conn.execute("UPDATE dialog_directory_state SET account_id=7 WHERE singleton=1")
+        conn.commit()
+        result = await daemon._list_dialogs({"navigation": "start", "limit": "invalid"})
+        assert result["error"] == "account_unverified"
+        conn.execute("UPDATE dialog_directory_state SET account_id=42 WHERE singleton=1")
+        conn.commit()
+        result = await daemon._list_dialogs({"navigation": "start", "limit": "invalid"})
+        assert result["error"] == "invalid_input"
+    finally:
         conn.close()
         feedback.close()

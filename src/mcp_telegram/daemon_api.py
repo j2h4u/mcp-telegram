@@ -745,22 +745,31 @@ def _resolve_sync_db_path(conn: sqlite3.Connection, explicit_path: Path | None) 
 # ---------------------------------------------------------------------------
 
 
+def _valid_inbox_projection_budgets(preview: object, response: object) -> bool:
+    return preview is None or (
+        type(preview) is int
+        and 32 <= preview <= 4000  # noqa: PLR2004
+        and type(response) is int
+        and 4000 <= response <= 64000  # noqa: PLR2004
+    )
+
+
+def _parse_inbox_projection_types(raw: object) -> tuple[DialogType, ...] | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, list) or not raw or any(not isinstance(value, str) for value in raw):
+        raise ValueError("dialog types must be a non-empty list of strings")
+    return tuple(DialogType(value) for value in raw)
+
+
 def _parse_inbox_projection_options(req: dict[str, object]) -> InboxProjectionOptions | dict[str, object]:
     """Validate the requested wire budgets and presentation before inbox acquisition."""
-    from types import SimpleNamespace
-
     from .inbox_projection import InboxProjectionOptions
-    from .models import DialogType
     from .temporal import validate_timezone
 
     preview_chars = req.get("preview_chars")
     response_chars = req.get("response_chars", 24000)
-    if preview_chars is not None and (
-        type(preview_chars) is not int
-        or not 32 <= preview_chars <= 4000  # noqa: PLR2004
-        or type(response_chars) is not int
-        or not 4000 <= response_chars <= 64000  # noqa: PLR2004
-    ):
+    if not _valid_inbox_projection_budgets(preview_chars, response_chars):
         return {"ok": False, "error": "invalid_params", "message": "Invalid inbox projection budgets"}
     try:
         timezone_raw = req.get("timezone", "UTC")
@@ -769,21 +778,27 @@ def _parse_inbox_projection_options(req: dict[str, object]) -> InboxProjectionOp
         timezone = validate_timezone(timezone_raw)
     except ValueError, TypeError:
         return {"ok": False, "error": "invalid_params", "message": "Invalid inbox timezone"}
-    options = SimpleNamespace(
-        limit=req.get("limit", 40),
-        group_size_threshold=req.get("group_size_threshold", 100),
-        dialogs_per_page=req.get("dialogs_per_page", 20),
-        messages_per_dialog=req.get("messages_per_dialog", 5),
-        preview_chars=preview_chars,
-        response_chars=response_chars,
+    limit = req.get("limit", 40)
+    group_size_threshold = req.get("group_size_threshold", 100)
+    dialogs_per_page = req.get("dialogs_per_page", 20)
+    messages_per_dialog = req.get("messages_per_dialog", 5)
+    raw_types = req.get("include_dialog_types")
+    if any(type(value) is not int for value in (limit, group_size_threshold, dialogs_per_page, messages_per_dialog)):
+        return {"ok": False, "error": "invalid_params", "message": "Invalid inbox projection options"}
+    try:
+        dialog_types = _parse_inbox_projection_types(raw_types)
+    except ValueError:
+        return {"ok": False, "error": "invalid_params", "message": "Invalid inbox projection options"}
+    return InboxProjectionOptions(
+        limit=cast(int, limit),
+        group_size_threshold=cast(int, group_size_threshold),
+        dialogs_per_page=cast(int, dialogs_per_page),
+        messages_per_dialog=cast(int, messages_per_dialog),
+        preview_chars=cast(int, preview_chars),
+        response_chars=cast(int, response_chars),
         timezone=timezone,
-        include_dialog_types=(
-            [DialogType(value) for value in cast(list[str], req["include_dialog_types"])]
-            if req.get("include_dialog_types") is not None
-            else None
-        ),
+        include_dialog_types=dialog_types,
     )
-    return cast(InboxProjectionOptions, options)
 
 
 class MessageImageServicePort(Protocol):
@@ -1927,7 +1942,6 @@ class DaemonAPIServer:
         context_size: int,
     ) -> dict:
         """Delegate context-window reads to the reading service."""
-        # "list_messages rendered"
         return await self._get_reading_service().list_messages_context_window(
             dialog_id=dialog_id,
             anchor_message_id=anchor_message_id,
@@ -1965,11 +1979,6 @@ class DaemonAPIServer:
         """Delegate unread-position resolution to the reading service."""
         return await self._get_reading_service().resolve_unread_position(dialog_id, unread_after_id)
 
-    async def _list_messages_from_db(self, req: dict[str, object]) -> dict:
-        """Delegate sync.db reads to the reading service."""
-        # "list_messages rendered"
-        return await self._get_reading_service().list_messages_from_db(req)
-
     # ------------------------------------------------------------------
     # list_messages — navigation decoding
     # ------------------------------------------------------------------
@@ -1997,7 +2006,10 @@ class DaemonAPIServer:
 
     async def _list_messages(self, req: dict[str, object]) -> dict:
         """Delegate list_messages orchestration to the reading service."""
-        result = await self._get_reading_service().list_messages(cast(dict[str, object], req))
+        decoded = ReadingService.decode_list_messages(req)
+        if isinstance(decoded, dict):
+            return decoded
+        result = await self._get_reading_service().list_messages(*decoded)
         if result.get("ok"):
             data = result.get("data")
             if isinstance(data, dict):
@@ -2012,7 +2024,10 @@ class DaemonAPIServer:
 
     async def _search_messages(self, req: dict[str, object]) -> dict:
         """Delegate full-text search to the reading service."""
-        return await self._get_reading_service().search_messages(cast(dict[str, object], req))
+        decoded = ReadingService.decode_search_messages(req)
+        if isinstance(decoded, dict):
+            return decoded
+        return await self._get_reading_service().search_messages(*decoded)
 
     # ------------------------------------------------------------------
     # list_dialogs
@@ -2021,15 +2036,20 @@ class DaemonAPIServer:
     async def _list_dialogs(self, req: dict[str, object]) -> dict:
         """Delegate list_dialogs reads to the reading service."""
         await self._reproject_due_folder_memberships()
-        if self._directory_audit_requested(req):
-            return await self._list_dialogs_audit(req)
         scope = self._auth_scope
+        account_id: int | None
+        if self._directory_audit_requested(req):
+            if scope is None or self.self_id != scope.account_id:
+                return self._directory_account_unverified("The current account is not verified.")
+            account_id = scope.account_id
+        else:
+            account_id = self._verified_folder_account()
         result = await self._get_reading_service().list_dialogs(
-            {
-                **req,
-                "verified_account_id": self._verified_folder_account(),
-                "folder_snapshot_stale_after_seconds": self._policy.folder_snapshot_stale_after_seconds,
-            }
+            ReadingService.directory_request(
+                req,
+                account_id=account_id,
+                folder_snapshot_stale_after_seconds=self._policy.folder_snapshot_stale_after_seconds,
+            )
         )
         if scope != self._auth_scope or (scope is not None and self.self_id != scope.account_id):
             return self._directory_account_unverified("The verified account changed during the read.")
@@ -2045,20 +2065,6 @@ class DaemonAPIServer:
             or req.get("last_message_since_utc") is not None
             or req.get("last_message_until_utc") is not None
         )
-
-    async def _list_dialogs_audit(self, req: dict[str, object]) -> dict:
-        scope = self._auth_scope
-        if scope is None or self.self_id != scope.account_id:
-            return self._directory_account_unverified("The current account is not verified.")
-        trusted_req = {
-            **req,
-            "verified_account_id": scope.account_id,
-            "folder_snapshot_stale_after_seconds": self._policy.folder_snapshot_stale_after_seconds,
-        }
-        result = await self._get_reading_service().list_dialogs(trusted_req)
-        if self._auth_scope != scope or self.self_id != scope.account_id:
-            return self._directory_account_unverified("The verified account changed during the read.")
-        return result
 
     @staticmethod
     def _directory_account_unverified(message: str) -> dict[str, object]:

@@ -75,6 +75,13 @@ operation. Build real abstraction barriers and minimal interfaces from the
 problem; do not require a fixed layer count, a wrapper for each helper, or an
 unrelated rewrite.
 
+Represent internal DTOs as `@dataclass(frozen=True)` and pass them directly
+between layers, not as heterogeneous dict parameters. Decode wire payloads and
+rows crossing layers at the adapters that own those representations, and
+serialize outbound values at the protocol boundary. Reserve maps for actual
+mappings and driver bindings, and keep mutable state with its owner. Internal
+DTOs must not expose caller-owned mutable containers.
+
 Distinguish data, pure calculations, and actions. A database or clock callback
 does not make a calculation pure: pass observed time values to pure timing
 calculations. A higher-level operation may accept a semantic fact such as

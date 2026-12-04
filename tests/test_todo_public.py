@@ -121,10 +121,12 @@ async def test_native_producer_sqlite_fts_and_registered_mcp(
     )
 
     async def search_messages(**kwargs: object) -> dict:
-        return await service.search_messages(kwargs)
+        decoded = service.decode_search_messages(kwargs)
+        return decoded if isinstance(decoded, dict) else await service.search_messages(*decoded)
 
     async def list_messages(**kwargs: object) -> dict:
-        return await service.list_messages(kwargs)
+        decoded = service.decode_list_messages(kwargs)
+        return decoded if isinstance(decoded, dict) else await service.list_messages(*decoded)
 
     @asynccontextmanager
     async def connection() -> AsyncIterator[SimpleNamespace]:

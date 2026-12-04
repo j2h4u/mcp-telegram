@@ -7276,12 +7276,6 @@
     },
     {
       "detector": "jscpd",
-      "identity": "47bb92adb5a645503b463950324b6f8637d56ada06405142963927184a0808d7",
-      "count": 1,
-      "reason": "Search and unread-summary IPC methods intentionally delegate distinct contracts to the reading service."
-    },
-    {
-      "detector": "jscpd",
       "identity": "7a95c192714292d3c098604499dbe00a0dfa896f94a45e98fe6268fdde2dbdd3",
       "count": 1,
       "reason": "Overlapping index casts in the same history sync-status row projection."
@@ -9460,12 +9454,6 @@
     },
     {
       "detector": "pyscn",
-      "identity": "7120e751281b2ce32841c6d37025204081dad559aa4c7d31d80cffa4559502a3",
-      "count": 1,
-      "reason": "Concrete request carries direction enum and unread behavior; SQLite protocol declares only query fields. Keeping the port structural prevents storage depending on application service."
-    },
-    {
-      "detector": "pyscn",
       "identity": "d164c49e99889882de16bcbdfde32e108bd31b374a885b043bdd5d24a6cc029f",
       "count": 1,
       "reason": "Archived membership query returns nullable archival facts; read-state query aggregates inbox/outbox positions and unread counts. Both batch IDs via json_each, but their SQL, null semantics and consumers differ."
@@ -9475,12 +9463,6 @@
       "identity": "a1e3199720b9b1770dde4e2908e347ba1b465e9aed8f5367820bf05f2d1c376e",
       "count": 1,
       "reason": "Folder refresh generation receipt and scoped search request carry unrelated parameters; refresh publishes observations while search reads local indexed facts."
-    },
-    {
-      "detector": "pyscn",
-      "identity": "0343ab18f4164a6b03290b0ddfd279c46c4abb6a838a34f1dfb5d8ad01159164",
-      "count": 1,
-      "reason": "Unread ranked identity/count entry and SQLite list-query request have unrelated fields and ownership; the latter is a structural read port."
     },
     {
       "detector": "jscpd",
@@ -10609,6 +10591,42 @@
       "identity": "404b24ab95e6efde9fca61ef65678936202319b8407e5726c35859266fa6d102",
       "count": 1,
       "reason": "Navigation-token parsing and read-request parsing both validate optional integers and preserve Python bool-as-int behavior, but their contracts differ: navigation fields are token data with token-specific ValueError messages, while read fields are request arguments with request-specific errors and are defaulted by _read_int_argument. Sharing would need to preserve the distinct absence/default handling and exception wording."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "3297eedf3a6bbc20f9216f3736c37643aac0f675718cb13a4b2a98982949920f",
+      "count": 1,
+      "reason": "Scheduled listing and sent-history listing use different SQL tables, state filters, anchors, and pagination semantics. Their overlapping request fields are a shared minimal selector/filter interface, not duplicated query behavior."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "61a7505293be2e2df8f49b7fa97bb89ab4644c283df8375c76465e00f20040e6",
+      "count": 1,
+      "reason": "Inbox projection options validate MCP-facing values before projection; hydration queue snapshots decode persisted queue counters. The matching constructor assignments build unrelated domain records with different validation and owners."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "a8bc84aaa849dd3c61b9eddfd23a421ad20f897c8746ceb9cac12f6f95155537",
+      "count": 1,
+      "reason": "Profile-pair observation mapping sends repository evidence to its typed observer; directory request mapping normalizes caller selectors into a read request. Similar casts and field assignments do not share schema or behavior."
+    },
+    {
+      "detector": "jscpd",
+      "identity": "c38147bca307abee796b01d93cb4e2a7f9937e9ab04ff6bb52619d58d2cad4c1",
+      "count": 1,
+      "reason": "Scheduled-message query and sent-message query have distinct storage, state, and cursor rules. Their Protocol overlap is the minimal fields each projection consumes; adding a common query implementation would blur those boundaries."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "0b457d92159a971672a6323f36f0c192ae8bb1df3a41e726994c0c245b27f541",
+      "count": 1,
+      "reason": "Staged dialog projection stores observed dialog and unread facts; list-message request carries selectors and query filters. Similar scalar fields have different meanings, lifetimes, and persistence/query owners."
+    },
+    {
+      "detector": "pyscn",
+      "identity": "365861b5ad72d853ed3b527d099731a383dd9b5cddfe0c57239c03d7780a034a",
+      "count": 1,
+      "reason": "Scheduled and sent-message projectors declare consumer-specific request Protocols. Scheduled listing needs only its subset of fields; sent listing additionally needs account, unread, and self filters. The overlap is a minimal structural interface, not repeated behavior."
     }
   ]
 }

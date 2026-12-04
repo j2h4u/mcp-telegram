@@ -11,9 +11,84 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "src" / "mcp_telegram"
 
+# File, owner, method, parameter, and the DTO required at that boundary.
+DTO_BOUNDARIES = (
+    ("reading/service.py", "ReadingService", "list_messages", "request", "_ListMessagesRequest"),
+    ("reading/service.py", "ReadingService", "search_messages", "request", "_SearchMessagesRequest"),
+    ("reading/service.py", "ReadingService", "_list_messages_from_db", "req", "_ListMessagesDbRequest"),
+    ("reading/service.py", "ReadingService", "list_dialogs", "req", "DirectoryRequest | DirectoryRejectedRequest"),
+    (
+        "reading/service.py",
+        "ReadingService",
+        "_list_dialogs_from_reader",
+        "req",
+        "DirectoryRequest | DirectoryRejectedRequest",
+    ),
+    (
+        "reading/service.py",
+        "ReadingService",
+        "_list_dialogs_sync",
+        "req",
+        "DirectoryRequest | DirectoryRejectedRequest",
+    ),
+    ("reading/service.py", "", "", "", "DirectoryReadContext"),
+    ("reading/service.py", "", "", "", "DirectoryInputError"),
+    ("inbox_projection.py", "", "", "", "InboxProjectionOptions"),
+)
+
 
 def _tree(path: Path) -> ast.Module:
     return ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+
+
+def _check_dto_boundaries(tree: ast.Module, boundaries: tuple[tuple[str, str, str, str], ...]) -> list[str]:
+    errors: list[str] = []
+    classes = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
+    for dto in sorted({name for *_, annotation in boundaries for name in annotation.split(" | ")}):
+        record = classes.get(dto)
+        frozen = record and any(
+            isinstance(decorator, ast.Call)
+            and isinstance(decorator.func, ast.Name)
+            and decorator.func.id == "dataclass"
+            and any(
+                keyword.arg == "frozen" and isinstance(keyword.value, ast.Constant) and keyword.value.value is True
+                for keyword in decorator.keywords
+            )
+            for decorator in record.decorator_list
+        )
+        if not frozen:
+            errors.append(f"{dto} must be declared with @dataclass(frozen=True)")
+    for owner, method, parameter, dto in boundaries:
+        if not owner:
+            continue
+        owner_class = classes.get(owner)
+        methods = (
+            []
+            if owner_class is None
+            else [
+                node
+                for node in owner_class.body
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == method
+            ]
+        )
+        args = (
+            []
+            if len(methods) != 1
+            else [*methods[0].args.posonlyargs, *methods[0].args.args, *methods[0].args.kwonlyargs]
+        )
+        if not any(
+            arg.arg == parameter and arg.annotation is not None and ast.unparse(arg.annotation) == dto for arg in args
+        ):
+            errors.append(f"{owner}.{method} must annotate {parameter} as {dto}")
+    return errors
+
+
+def _check_reading_dtos() -> list[str]:
+    errors: list[str] = []
+    for path in sorted({entry[0] for entry in DTO_BOUNDARIES}):
+        boundaries = tuple(entry[1:] for entry in DTO_BOUNDARIES if entry[0] == path)
+        errors.extend(f"{path}: {error}" for error in _check_dto_boundaries(_tree(PACKAGE / path), boundaries))
+    return errors
 
 
 def _imported_roots(tree: ast.Module) -> set[str]:
@@ -97,6 +172,7 @@ def main() -> int:
         *_check_correlation_import_closure(),
         *_check_server_import_closure(),
         *_check_public_consumption(),
+        *_check_reading_dtos(),
     ]
     if errors:
         print("Runtime seam checks failed:")

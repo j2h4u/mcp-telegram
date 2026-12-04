@@ -32,18 +32,41 @@ class _AccessMetadata(TypedDict):
 
 
 class _ListMessagesDbRequest(Protocol):
-    dialog_id: int
-    limit: int
-    self_id: int | None
-    direction: str
-    anchor_msg_id: int | None
-    anchor_sent_at: int | None
-    sender_id: int | None
-    sender_name: str | None
-    topic_id: int | None
-    unread_after_id: int | None
-    since_utc: int | None
-    until_utc: int | None
+    @property
+    def dialog_id(self) -> int: ...
+
+    @property
+    def limit(self) -> int: ...
+
+    @property
+    def self_id(self) -> int | None: ...
+
+    @property
+    def direction(self) -> str: ...
+
+    @property
+    def anchor_msg_id(self) -> int | None: ...
+
+    @property
+    def anchor_sent_at(self) -> int | None: ...
+
+    @property
+    def sender_id(self) -> int | None: ...
+
+    @property
+    def sender_name(self) -> str | None: ...
+
+    @property
+    def topic_id(self) -> int | None: ...
+
+    @property
+    def unread_after_id(self) -> int | None: ...
+
+    @property
+    def since_utc(self) -> int | None: ...
+
+    @property
+    def until_utc(self) -> int | None: ...
 
 
 class _QueryLogger(Protocol):
