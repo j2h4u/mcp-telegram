@@ -634,6 +634,9 @@ class _DialogPageData(TypedDict):
     scope: str
     directory_coverage: dict[str, object]
     scheduled_coverage: dict[str, object]
+    folder_snapshot: NotRequired[dict[str, object]]
+    folder_membership_unknown_count: NotRequired[int]
+    navigation: NotRequired[dict[str, object]]
 
 
 class _DialogPageSuccess(TypedDict):
@@ -1586,11 +1589,11 @@ class ReadingService:
     @staticmethod
     def _empty_list_dialogs_response(
         scope: str,
-        directory_coverage: dict,
+        directory_coverage: dict[str, object],
         scheduled_coverage: dict[str, object],
         *,
         bootstrap_pending: bool,
-    ) -> dict:
+    ) -> _DialogPageSuccess:
         return {
             "ok": True,
             "data": {
@@ -3704,9 +3707,9 @@ class ReadingService:
 
     def _list_dialogs_page_transaction(self, conn: sqlite3.Connection, req: dict) -> dict:
         with read_snapshot(conn):
-            return self._list_dialogs_page(conn, req)
+            return dict(self._list_dialogs_page(conn, req))
 
-    def _list_dialogs_page(self, conn: sqlite3.Connection, req: dict) -> dict:
+    def _list_dialogs_page(self, conn: sqlite3.Connection, req: dict) -> _DialogPageSuccess | dict:
         account = req.get("verified_account_id")
         if type(account) is not int or account <= 0:
             return {
@@ -3816,7 +3819,7 @@ class ReadingService:
 
     def _build_dialogs_page(
         self, conn: sqlite3.Connection, req: dict, request: _ListDialogsRequest, account: int
-    ) -> dict:
+    ) -> _DialogPageSuccess:
         dialog_filter = self._prepare_list_dialogs_filter(request.filter_raw)
         fingerprint = self._directory_fingerprint(req, request, dialog_filter)
         rows, upper = self._directory_candidate_rows(conn, req, request, account, fingerprint)
@@ -4060,7 +4063,7 @@ class ReadingService:
         selected: list[_SelectedDialog],
         scheduled_coverage: dict[str, object],
         directory_coverage: dict[str, object],
-    ) -> dict[str, object]:
+    ) -> _DialogPageSuccess:
         ids = [_object_to_int(item[0]["dialog_id"]) for item in selected]
         summaries = (
             scheduled_summary_by_dialog(conn, scheduled_now=int(time.time()), dialog_ids=ids)
@@ -4080,10 +4083,8 @@ class ReadingService:
         ]
         result = self._project_list_dialog_rows(conn, selected, request, directory_coverage, scheduled_coverage)
         data = result["data"]
-        self._directory_add_page_metadata(
-            conn, req, account, fingerprint, upper, examined, has_more, ids, cast(dict[str, object], data)
-        )
-        return cast(dict[str, object], result)
+        self._directory_add_page_metadata(conn, req, account, fingerprint, upper, examined, has_more, ids, data)
+        return result
 
     def _directory_add_page_metadata(  # noqa: PLR0913, PLR0917
         self,
@@ -4095,7 +4096,7 @@ class ReadingService:
         examined: tuple[int, int | None] | None,
         has_more: bool,
         ids: list[int],
-        data: dict[str, object],
+        data: _DialogPageData,
     ) -> None:
         self._decorate_dialog_facts(conn, req, account, account, data)
         data["navigation"] = {
@@ -4206,9 +4207,9 @@ class ReadingService:
             result = self._list_legacy_dialogs(conn, req)
             if result.get("ok"):
                 self._decorate_legacy_dialogs(conn, req, result["data"])
-            return result
+            return dict(result)
 
-    def _list_legacy_dialogs(self, conn: sqlite3.Connection, req: dict) -> dict:
+    def _list_legacy_dialogs(self, conn: sqlite3.Connection, req: dict) -> _DialogPageSuccess | dict:
         timing = current_timing()
         if timing is not None:
             timing.add_nested_phase("local_projection", "dialog_selection", 0)
@@ -4283,7 +4284,7 @@ class ReadingService:
         selected_rows: list[_SelectedDialog],
         directory_coverage: dict[str, object],
         scheduled_coverage: dict[str, object],
-    ) -> dict[str, object]:
+    ) -> _DialogPageSuccess:
         snapshot_times = [
             value
             for row, _, _ in selected_rows
@@ -4302,7 +4303,7 @@ class ReadingService:
         result["data"]["snapshot_age_h"] = _compute_snapshot_age_h(
             max(snapshot_times) if snapshot_times else None, int(time.time())
         )
-        return cast(dict[str, object], result)
+        return result
 
     def _select_legacy_folder_page(
         self, conn: sqlite3.Connection, req: Mapping[str, object], selected: list[_SelectedDialog]
@@ -4324,23 +4325,22 @@ class ReadingService:
         raw_limit = req.get("limit")
         return selected if raw_limit is None else selected[: _clamp(_coerce_int(raw_limit, 100), 1, 500)]
 
-    def _decorate_legacy_dialogs(self, conn: sqlite3.Connection, req: dict, data: dict) -> None:
+    def _decorate_legacy_dialogs(self, conn: sqlite3.Connection, req: dict, data: _DialogPageData) -> None:
         verified = req.get("verified_account_id")
         account = verified if type(verified) is int and verified > 0 else None
         self._decorate_dialog_facts(conn, req, account, self._deps.self_id, data)
 
     def _decorate_dialog_facts(
-        self, conn: sqlite3.Connection, req: dict, account: int | None, self_id: int | None, data: dict
+        self, conn: sqlite3.Connection, req: dict, account: int | None, self_id: int | None, data: _DialogPageData
     ) -> None:
         from ..dialog_availability import read_dialog_availabilities
 
         folder = req.get("folder_id")
         folder_id = None if folder is None else int(folder)
-        ids = [dialog["id"] for dialog in data["dialogs"]]
+        ids = [_object_to_int(dialog["id"]) for dialog in data["dialogs"]]
         folders = folders_by_dialog(conn, ids, account_id=account) if folder_id != 1 else {}
         availability = read_dialog_availabilities(conn, account, ids) if account is not None else {}
-        for dialog in data["dialogs"]:
-            dialog_id = dialog["id"]
+        for dialog, dialog_id in zip(data["dialogs"], ids, strict=True):
             placements = [{"id": 1, "title": "Archived"}] if folder_id == 1 else folders.get(dialog_id, [])
             dialog.update(
                 folder_ids=[item["id"] for item in placements], folders=placements, is_self=dialog_id == self_id
