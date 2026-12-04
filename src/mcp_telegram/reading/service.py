@@ -3707,7 +3707,7 @@ class ReadingService:
 
     def _list_dialogs_page_transaction(self, conn: sqlite3.Connection, req: dict) -> dict:
         with read_snapshot(conn):
-            return dict(self._list_dialogs_page(conn, req))
+            return cast(dict[str, object], self._list_dialogs_page(conn, req))
 
     def _list_dialogs_page(self, conn: sqlite3.Connection, req: dict) -> _DialogPageSuccess | dict:
         account = req.get("verified_account_id")
@@ -4207,7 +4207,7 @@ class ReadingService:
             result = self._list_legacy_dialogs(conn, req)
             if result.get("ok"):
                 self._decorate_legacy_dialogs(conn, req, result["data"])
-            return dict(result)
+            return cast(dict[str, object], result)
 
     def _list_legacy_dialogs(self, conn: sqlite3.Connection, req: dict) -> _DialogPageSuccess | dict:
         timing = current_timing()
