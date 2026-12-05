@@ -736,3 +736,17 @@ def test_summary_attributes_slow_inbox_to_worker_boundary(tmp_path: Path, domina
     assert f"contributor=local_projection.{dominant}=2.2s" in report.text
     assert "attribution=complete, completeness=2/2, unattributed=26ms" in report.text
     assert "attempted=local_inbox, served=local, request_id=dbab88a7" in report.text
+
+
+def test_summary_shows_cancelled_selector_stage() -> None:
+    from mcp_telegram.operator_summary import _slow_call_detail
+
+    payload = {"selector": {"active_stage": "reader_open", "cancelled": True, "stages_ms": {"reader_open": 2300}}}
+    row = {
+        "tool_name": "list_messages",
+        "duration_ms": 3000,
+        "_timing": {"duration_ms": 2900, "payload_json": json.dumps(payload)},
+    }
+    assert "selector_blocked=reader_open=2.3s" in _slow_call_detail(row)
+    payload["selector"]["active_stage"] = "private-value"
+    assert "private-value" not in _slow_call_detail({**row, "_timing": {"payload_json": json.dumps(payload)}})

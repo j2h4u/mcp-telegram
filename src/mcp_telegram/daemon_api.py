@@ -105,6 +105,8 @@ from .reading import ReadingDeps, ReadingService
 from .request_timing import (
     TIMING_KIND,
     DaemonRequestTiming,
+    SelectorTiming,
+    current_timing,
     is_valid_operation_id,
     is_valid_request_id,
     standalone_operation_id,
@@ -677,6 +679,9 @@ class _LocalDialogDirectory:
 _current_request_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "_current_request_id",
     default=None,
+)
+_selector_timing: contextvars.ContextVar[SelectorTiming | None] = contextvars.ContextVar(
+    "selector_timing", default=None
 )
 
 
@@ -1820,9 +1825,15 @@ class DaemonAPIServer:
         }
 
     async def _resolve_dialog_id(self, selector: DialogSelector) -> int | dict:
-        return await self._run_selector_read(
-            lambda conn, account_id: self._resolve_dialog_id_from_conn(selector, conn, account_id),
-        )
+        timing = current_timing()
+        selector_timing = timing.begin_selector() if timing is not None and self._sync_db_path is not None else None
+        token = _selector_timing.set(selector_timing)
+        try:
+            return await self._run_selector_read(
+                lambda conn, account_id: self._resolve_dialog_id_from_conn(selector, conn, account_id),
+            )
+        finally:
+            _selector_timing.reset(token)
 
     async def _run_selector_read(
         self,
@@ -1831,11 +1842,35 @@ class DaemonAPIServer:
         scope, account_id = self._auth_scope, self.self_id
         if self._sync_db_path is None:
             return read(self._conn, account_id)
-        await self._selector_read_slots.acquire()
+        result = await self._run_local_read(lambda: self._read_selector_snapshot(read, account_id, scope is not None))
+        if self._auth_scope != scope or self.self_id != account_id:
+            return self._directory_account_unverified("The verified account changed during the read.")
+        return result
+
+    async def _run_local_read(self, read: Callable[[], int | dict]) -> int | dict:
+        timing = _selector_timing.get()
+        try:
+            await self._selector_read_slots.acquire()
+        except asyncio.CancelledError:
+            if timing is not None:
+                timing.cancel()
+            raise
         if self._closing_clients:
             self._selector_read_slots.release()
+            if timing is not None:
+                timing.finish()
             raise RuntimeError("daemon is shutting down")
-        task = asyncio.create_task(asyncio.to_thread(self._read_selector_snapshot, read, account_id, scope is not None))
+        if timing is not None:
+            timing.mark("executor_queue")
+
+        def run() -> int | dict:
+            try:
+                return read()
+            finally:
+                if timing is not None:
+                    timing.finish()
+
+        task = asyncio.create_task(asyncio.to_thread(run))
         self._selector_read_tasks.add(task)
 
         def finish(completed: asyncio.Task[int | dict]) -> None:
@@ -1845,10 +1880,12 @@ class DaemonAPIServer:
                 completed.exception()
 
         task.add_done_callback(finish)
-        result = await asyncio.shield(task)
-        if self._auth_scope != scope or self.self_id != account_id:
-            return self._directory_account_unverified("The verified account changed during the read.")
-        return result
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            if timing is not None:
+                timing.cancel()
+            raise
 
     def _read_selector_snapshot(
         self,
@@ -1858,15 +1895,30 @@ class DaemonAPIServer:
     ) -> int | dict:
         from .entity_profile.repository import bound_profile_account
 
-        assert self._sync_db_path is not None
-        conn = open_sync_db_reader(self._sync_db_path)
-        try:
-            with read_snapshot(conn):
-                if verify_account and bound_profile_account(conn) != account_id:
+        def selector_read(conn: sqlite3.Connection) -> int | dict:
+            timing = _selector_timing.get()
+            if verify_account:
+                if timing is not None:
+                    timing.mark("account_check")
+                if bound_profile_account(conn) != account_id:
                     return self._directory_account_unverified(
                         "The retained dialog directory belongs to a different account."
                     )
-                return read(conn, account_id)
+            if timing is not None:
+                timing.mark("dialog_selection")
+            return read(conn, account_id)
+
+        return self._read_local_snapshot(selector_read)
+
+    def _read_local_snapshot(self, read: Callable[[sqlite3.Connection], int | dict]) -> int | dict:
+        assert self._sync_db_path is not None
+        timing = _selector_timing.get()
+        if timing is not None:
+            timing.mark("reader_open")
+        conn = open_sync_db_reader(self._sync_db_path)
+        try:
+            with read_snapshot(conn):
+                return read(conn)
         finally:
             conn.close()
 
@@ -2798,7 +2850,14 @@ class DaemonAPIServer:
             return self._directory_account_unverified("The connected account is not verified.")
         if type(folder_id) is not int:
             return {"ok": False, "error": "invalid_arguments", "required_action": "Supply an exact folder ID."}
-        data = read_folder(self._conn, scope.account_id, folder_id)
+
+        def read(conn: sqlite3.Connection) -> dict[str, object]:
+            return read_folder(conn, scope.account_id, folder_id)
+
+        if self._sync_db_path is None:
+            data = read(self._conn)
+        else:
+            data = cast(dict[str, object], await self._run_local_read(lambda: self._read_local_snapshot(read)))
         if not self._directory_scope_current(scope):
             return self._directory_account_unverified("The connected account changed during the read.")
         return {"ok": True, **data}

@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextvars
 import math
 import re
+import threading
 import time
 import uuid
 from collections.abc import Iterator
@@ -61,6 +62,7 @@ TIMING_ROUTES = frozenset(
         "telegram_context_fallback",
     }
 )
+SELECTOR_STAGES = ("slot_wait", "executor_queue", "reader_open", "account_check", "dialog_selection")
 TIMING_SERVED_SOURCES = frozenset({"local", "telegram", "error", "unknown"})
 
 _current: contextvars.ContextVar[DaemonRequestTiming | None] = contextvars.ContextVar(
@@ -123,6 +125,59 @@ def _writer_payload(phases: dict[str, float]) -> dict[str, float]:
 
 
 @dataclass(slots=True)
+class SelectorTiming:
+    """One selector's bounded evidence, shared safely with its worker."""
+
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    _stage: str | None = None
+    _started_at: float = 0.0
+    _durations: dict[str, float] = field(default_factory=dict, repr=False)
+    _cancelled: bool = False
+
+    def mark(self, stage: str) -> None:
+        if stage not in SELECTOR_STAGES:
+            return
+        with self._lock:
+            if self._cancelled:
+                return
+            now = time.monotonic()
+            self._close_stage(now)
+            self._stage = stage
+            self._started_at = now
+
+    def _close_stage(self, now: float) -> None:
+        if self._stage is not None:
+            stage = self._stage
+            self._durations[stage] = self._durations.get(stage, 0.0) + _duration_ms(self._started_at, now)
+            self._stage = None
+
+    def finish(self) -> None:
+        with self._lock:
+            if not self._cancelled:
+                self._close_stage(time.monotonic())
+
+    def cancel(self) -> None:
+        """Freeze the active stage even if the worker completes later."""
+        with self._lock:
+            if not self._cancelled:
+                stage = self._stage
+                self._close_stage(time.monotonic())
+                self._stage = stage
+                self._cancelled = True
+
+    def payload(self) -> dict[str, object]:
+        with self._lock:
+            durations = self._durations.copy()
+            if self._stage is not None and not self._cancelled:
+                durations[self._stage] = durations.get(self._stage, 0.0) + _duration_ms(self._started_at)
+            return {
+                "stages_ms": {stage: round(value, 3) for stage, value in durations.items()},
+                "active_stage": self._stage,
+                "cancelled": self._cancelled,
+            }
+
+
+@dataclass(slots=True)
 class DaemonRequestTiming:
     """Bounded evidence accumulated by one daemon request task."""
 
@@ -138,6 +193,13 @@ class DaemonRequestTiming:
     writer_phases: dict[str, float] = field(default_factory=dict)
     rpc_attempts: int = 0
     attempts_capped: bool = False
+    _selector: SelectorTiming | None = field(default=None, repr=False)
+
+    def begin_selector(self) -> SelectorTiming:
+        selector = SelectorTiming()
+        selector.mark("slot_wait")
+        self._selector = selector
+        return selector
 
     def set_route(self, route: str) -> None:
         if route in TIMING_ROUTES:
@@ -254,7 +316,11 @@ class DaemonRequestTiming:
             "nested_phases": _nested_payload(self.nested_phases),
             "writer_phases": _writer_payload(self.writer_phases),
             "unattributed_ms": unattributed_ms,
+            **self._selector_payload(),
         }
+
+    def _selector_payload(self) -> dict[str, object]:
+        return {} if self._selector is None else {"selector": self._selector.payload()}
 
     def duration_ms(self) -> float:
         return _duration_ms(self.started_at)

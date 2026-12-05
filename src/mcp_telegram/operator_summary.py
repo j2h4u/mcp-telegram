@@ -17,6 +17,7 @@ from typing import cast
 from .daemon import read_operator_summary_snapshot
 from .hydration_progress import KINDS, clearance_estimate, progress_line
 from .request_timing import (
+    SELECTOR_STAGES,
     TIMING_NESTED_LEAF_PHASES,
     TIMING_NESTED_PARENTS,
     TIMING_ROUTES,
@@ -379,7 +380,19 @@ def _slow_call_detail(row: Observation) -> str:
         f"attribution={_timing_attribution(payload)}, "
         f"completeness={_timing_completeness(payload)}"
     )
-    return detail + _timing_detail_metadata(payload, row)
+    return detail + _selector_blocked_detail(payload) + _timing_detail_metadata(payload, row)
+
+
+def _selector_blocked_detail(payload: Mapping[str, object]) -> str:
+    selector = payload.get("selector")
+    if not isinstance(selector, Mapping) or selector.get("cancelled") is not True:
+        return ""
+    stage = selector.get("active_stage")
+    durations = selector.get("stages_ms")
+    if stage not in SELECTOR_STAGES or not isinstance(durations, Mapping):
+        return ""
+    elapsed = _finite_nonnegative(durations.get(stage))
+    return "" if elapsed is None else f", selector_blocked={stage}={_ms(elapsed)}"
 
 
 def _timing_detail_metadata(payload: Mapping[str, object] | None, row: Observation) -> str:

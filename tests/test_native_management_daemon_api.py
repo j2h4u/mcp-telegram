@@ -1,7 +1,9 @@
 """Local read and strict daemon command boundaries for native management."""
 
+import asyncio
 import json
 import sqlite3
+import threading
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -15,6 +17,118 @@ from mcp_telegram.sync_db import ensure_sync_schema
 from mcp_telegram.sync_transactions import write_savepoint
 from mcp_telegram.tools.folders import FOLDER_OUTPUT_SCHEMA, ManageFolder
 from tests.test_daemon_api import make_server
+
+
+@pytest.mark.asyncio
+async def test_folder_snapshot_does_not_block_other_route_and_rejects_rotation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mcp_telegram.folders import commands
+
+    path = tmp_path / "sync.db"
+    ensure_sync_schema(path)
+    conn = sqlite3.connect(path, isolation_level=None)
+    conn.execute("UPDATE dialog_directory_publication SET account_id=42 WHERE singleton=1")
+    conn.execute("UPDATE dialog_directory_state SET account_id=42 WHERE singleton=1")
+    SQLiteFolderSnapshotRepository(conn).project_observation(
+        FolderRuleObservation((FolderRule(4, "Retained"),), "token", 100), completed_at=100, owner_account_id=42
+    )
+    server = make_server(conn)
+    server.self_id = 42
+    await server._publish_auth_scope(TelegramAuthScope(AUTH_SCOPE_VERSION, 42, 2, 99))
+    original = commands.read_folder
+    started, release = threading.Event(), threading.Event()
+
+    def blocked(reader: sqlite3.Connection, account_id: int, folder_id: int) -> dict:
+        started.set()
+        assert release.wait(10)
+        return original(reader, account_id, folder_id)
+
+    monkeypatch.setattr(commands, "read_folder", blocked)
+    request = asyncio.create_task(server._get_folder({"folder_id": 4}))
+    try:
+        assert await asyncio.to_thread(started.wait, 5)
+        other = await asyncio.wait_for(server._dispatch({"method": "resolve_entity", "query": "Nobody"}), 5)
+        assert other["ok"] is True
+        await server._publish_auth_scope(TelegramAuthScope(AUTH_SCOPE_VERSION, 99, 2, 99))
+        server.self_id = 99
+        release.set()
+        assert (await request)["error"] == "account_unverified"
+        await server.shutdown()
+    finally:
+        release.set()
+        conn.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("directory_account", [None, 99])
+async def test_folder_owner_is_independent_of_dialog_directory(tmp_path: Path, directory_account: int | None) -> None:
+    path = tmp_path / "sync.db"
+    ensure_sync_schema(path)
+    conn = sqlite3.connect(path, isolation_level=None)
+    conn.execute("UPDATE dialog_directory_publication SET account_id=42 WHERE singleton=1")
+    SQLiteFolderSnapshotRepository(conn).project_observation(
+        FolderRuleObservation((FolderRule(4, "Retained"),), "token", 100), completed_at=100, owner_account_id=42
+    )
+    conn.execute("UPDATE dialog_directory_publication SET account_id=? WHERE singleton=1", (directory_account,))
+    conn.execute("UPDATE dialog_directory_state SET account_id=? WHERE singleton=1", (directory_account,))
+    server = make_server(conn)
+    server.self_id = 42
+    await server._publish_auth_scope(TelegramAuthScope(AUTH_SCOPE_VERSION, 42, 2, 99))
+    try:
+        assert (await server._get_folder({"folder_id": 4}))["presence"] == "present"
+        conn.execute("UPDATE telegram_folder_projection_state SET account_id=99")
+        assert (await server._get_folder({"folder_id": 4}))["presence"] == "unknown"
+        assert (await server._get_folder({"folder_id": False}))["error"] == "invalid_arguments"
+        server.self_id = 99
+        assert (await server._get_folder({"folder_id": False}))["error"] == "account_unverified"
+    finally:
+        await server.shutdown()
+        conn.close()
+
+
+@pytest.mark.asyncio
+async def test_folder_cancelled_read_holds_slot_until_worker_finishes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mcp_telegram.folders import commands
+
+    path = tmp_path / "sync.db"
+    ensure_sync_schema(path)
+    conn = sqlite3.connect(path, isolation_level=None)
+    server = make_server(conn)
+    server.self_id = 42
+    await server._publish_auth_scope(TelegramAuthScope(AUTH_SCOPE_VERSION, 42, 2, 99))
+    original = commands.read_folder
+    started = [threading.Event() for _ in range(5)]
+    release = threading.Event()
+
+    def blocked(reader: sqlite3.Connection, account_id: int, folder_id: int) -> dict:
+        started[folder_id].set()
+        assert release.wait(10)
+        return original(reader, account_id, folder_id)
+
+    monkeypatch.setattr(commands, "read_folder", blocked)
+    running = [asyncio.create_task(server._get_folder({"folder_id": i})) for i in range(4)]
+    try:
+        assert all(await asyncio.gather(*(asyncio.to_thread(event.wait, 5) for event in started[:4])))
+        running[0].cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running[0]
+        queued = asyncio.create_task(server._get_folder({"folder_id": 4}))
+        await asyncio.sleep(0)
+        assert server._selector_read_slots.locked()
+        assert not started[4].is_set()
+        queued.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await queued
+        release.set()
+        await asyncio.gather(*running[1:])
+        await server.shutdown()
+        assert not started[4].is_set()
+    finally:
+        release.set()
+        conn.close()
 
 
 @pytest.mark.asyncio

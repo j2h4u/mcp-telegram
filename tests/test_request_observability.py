@@ -741,3 +741,34 @@ def test_explicit_parent_timing_preserves_task_stack_and_is_optional() -> None:
         assert timing._active_phases == []
         assert timing.nested_phases["local_projection"]["dialog_selection"] >= 0
         assert "dialog_selection" not in timing.phases
+
+
+def test_selector_timing_freezes_cancelled_worker_evidence(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = [10.0]
+    monkeypatch.setattr(request_timing_module.time, "monotonic", lambda: clock[0])
+    timing = DaemonRequestTiming(operation_id="selector")
+    selector = timing.begin_selector()
+    clock[0] = 11.0
+    selector.mark("executor_queue")
+    clock[0] = 13.0
+    selector.mark("reader_open")
+    clock[0] = 16.0
+    selector.cancel()
+    saved = timing.payload()["selector"]
+    assert saved == {
+        "stages_ms": {"slot_wait": 1000.0, "executor_queue": 2000.0, "reader_open": 3000.0},
+        "active_stage": "reader_open",
+        "cancelled": True,
+    }
+    clock[0] = 20.0
+    selector.mark("dialog_selection")
+    selector.finish()
+    assert timing.payload()["selector"] == saved
+    next_selector = timing.begin_selector()
+    selector.mark("account_check")
+    assert timing.payload()["selector"] == {
+        "stages_ms": {"slot_wait": 0.0},
+        "active_stage": "slot_wait",
+        "cancelled": False,
+    }
+    next_selector.finish()
