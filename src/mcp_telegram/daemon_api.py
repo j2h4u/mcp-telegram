@@ -2706,16 +2706,21 @@ class DaemonAPIServer:
     # submit_feedback
     # ------------------------------------------------------------------
 
-    async def _draft_request(self, req: dict[str, object]) -> dict[str, object]:
+    def _draft_selector(self, req: dict[str, object]) -> DialogSelector | dict[str, object]:
         if type(self.self_id) is not int or self.self_id <= 0:
             return {"ok": False, "error": "daemon_not_ready", "message": "Account identity is not ready."}
         account_id = req.get("account_id", self.self_id)
         if type(account_id) is not int or account_id != self.self_id:
             return {"ok": False, "error": "account_mismatch", "message": "Use the connected Telegram account."}
         try:
-            selector = required_dialog_selector(exact_id=req.get("dialog_id"), dialog=req.get("dialog"))
+            return required_dialog_selector(exact_id=req.get("dialog_id"), dialog=req.get("dialog"))
         except DialogSelectorError as exc:
             return {"ok": False, "error": exc.code, "message": str(exc)}
+
+    async def _draft_request(self, req: dict[str, object]) -> dict[str, object]:
+        selector = self._draft_selector(req)
+        if isinstance(selector, dict):
+            return selector
         resolved = await self._resolve_dialog_id_local(selector)
         if isinstance(resolved, dict):
             return resolved
@@ -2744,10 +2749,32 @@ class DaemonAPIServer:
         return await self._image_request(req, prepare=True)
 
     async def _get_draft(self, req: dict[str, object]) -> dict[str, object]:
-        resolved = await self._draft_request(req)
-        if resolved.get("ok") is False:
-            return resolved
-        return read_draft_request(self._conn, resolved, account_id=self.self_id)
+        selector = self._draft_selector(req)
+        if isinstance(selector, dict):
+            return selector
+        topic_id = req.get("topic_id")
+        subdialog_peer_id = req.get("subdialog_peer_id")
+        history_id = req.get("history_id")
+
+        def read(conn: sqlite3.Connection, current_account: int | None) -> dict[str, object]:
+            resolved: int | dict[str, object] | None
+            if selector.exact_id is not None:
+                resolved = selector.exact_id
+            elif selector.query is not None and selector.query.strip().casefold() in SELF_DIALOG_ALIASES:
+                resolved = current_account
+            else:
+                resolved = self._resolve_dialog_id_from_conn(selector, conn, current_account)
+            if isinstance(resolved, dict):
+                return resolved
+            request = {
+                "dialog_id": None if resolved is None else int(resolved),
+                "topic_id": topic_id,
+                "subdialog_peer_id": subdialog_peer_id,
+                "history_id": history_id,
+            }
+            return read_draft_request(conn, request, account_id=current_account)
+
+        return cast(dict[str, object], await self._run_selector_read(read))
 
     def _verified_directory_scope(self) -> TelegramAuthScope | None:
         scope = self._auth_scope
