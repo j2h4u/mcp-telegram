@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import copy
+import json
 import sqlite3
 import threading
 import time
@@ -13,7 +15,7 @@ from typing import cast
 
 import pytest
 
-from mcp_telegram import daemon_activity_stats
+from mcp_telegram import daemon_activity_stats, daemon_api
 from mcp_telegram.daemon_api import DaemonAPIServer
 from mcp_telegram.reading import service as reading_service
 from mcp_telegram.runtime_observations import RuntimeObservationSink
@@ -429,3 +431,151 @@ async def test_inbox_executor_wait_uses_submission_time_and_propagates_context(
         queue_ms = timing.nested_phases["local_projection"]["executor_queue"]
         assert queue_ms >= 1000
         assert timing._active_phases == []
+
+
+@pytest.fixture
+def draft_archive(tmp_path: Path) -> Iterator[sqlite3.Connection]:
+    from mcp_telegram.config import DraftRecoveryConfig
+    from mcp_telegram.drafts.sqlite_projection import SQLiteDraftProjection
+    from mcp_telegram.sync_db import ensure_sync_schema
+
+    path = tmp_path / "sync.db"
+    ensure_sync_schema(path)
+    writer = sqlite3.connect(path)
+    SQLiteDraftProjection(writer, DraftRecoveryConfig()).bind_account(42)
+    try:
+        yield writer
+    finally:
+        writer.close()
+
+
+class _CoverageHolds:
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.entered = [threading.Event() for _ in range(4)]
+        self.releases = [threading.Event() for _ in range(4)]
+        self.calls = 0
+        self.lock = threading.Lock()
+        self.original = daemon_api.read_dialog_directory_coverage
+        monkeypatch.setattr(daemon_api, "read_dialog_directory_coverage", self.read)
+
+    def read(self, conn: sqlite3.Connection) -> object:
+        with self.lock:
+            index = self.calls
+            self.calls += 1
+        assert index < 4
+        self.entered[index].set()
+        assert self.releases[index].wait(10)
+        return self.original(conn)
+
+
+def _observe_waiting_reader(server: DaemonAPIServer, monkeypatch: pytest.MonkeyPatch) -> asyncio.Event:
+    waiting = asyncio.Event()
+    acquire = server._selector_read_slots.acquire
+
+    async def observed_acquire() -> bool:
+        if server._selector_read_slots.locked():
+            waiting.set()
+        return await acquire()
+
+    monkeypatch.setattr(server._selector_read_slots, "acquire", observed_acquire)
+    return waiting
+
+
+async def _exact_request(server: DaemonAPIServer, method: str) -> dict:
+    response, _, _ = await server._handle_client_line(
+        json.dumps({"method": method, "dialog_id": 101}).encode(), "", None
+    )
+    return response
+
+
+async def test_exact_selector_admission_and_cancellation(
+    draft_archive: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server = make_server(draft_archive)
+    server.self_id = 42
+    sink = _TimingSink()
+    server._runtime_observation_sink = cast(RuntimeObservationSink, sink)
+    holds = _CoverageHolds(monkeypatch)
+    waiting = _observe_waiting_reader(server, monkeypatch)
+
+    tasks: list[asyncio.Task[dict]] = []
+    try:
+        for index in range(3):
+            tasks.append(asyncio.create_task(_exact_request(server, "list_messages")))
+            assert await asyncio.to_thread(holds.entered[index].wait, 3)
+        draft = await asyncio.wait_for(_exact_request(server, "get_draft"), 3)
+        assert draft["ok"] is True, draft
+        tasks.append(asyncio.create_task(_exact_request(server, "list_messages")))
+        assert await asyncio.to_thread(holds.entered[3].wait, 3)
+
+        queued = asyncio.create_task(_exact_request(server, "list_messages"))
+        tasks.append(queued)
+        await asyncio.wait_for(waiting.wait(), 3)
+        assert not queued.done()
+        assert (await asyncio.wait_for(_exact_request(server, "get_account_protection"), 3))["ok"] is True
+        queued.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await queued
+        queued_timing = cast(dict[str, object], cast(dict[str, object], sink.events[-1]["payload"])["selector"])
+        assert queued_timing["active_stage"] == "slot_wait"
+        assert queued_timing["cancelled"] is True
+
+        tasks[0].cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await tasks[0]
+        waiting.clear()
+        next_draft = asyncio.create_task(_exact_request(server, "get_draft"))
+        tasks.append(next_draft)
+        await asyncio.wait_for(waiting.wait(), 3)
+        assert not next_draft.done()
+        holds.releases[0].set()
+        assert (await asyncio.wait_for(next_draft, 3))["ok"] is True
+        assert holds.calls == 4
+    finally:
+        for event in holds.releases:
+            event.set()
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await asyncio.gather(*server._selector_read_tasks, return_exceptions=True)
+
+
+async def test_cancelled_selector_observation_is_frozen_after_worker_finishes(
+    archive: tuple[sqlite3.Connection, sqlite3.Connection, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _source, writer, _path = archive
+    server = make_server(writer)
+    sink = _TimingSink()
+    server._runtime_observation_sink = cast(RuntimeObservationSink, sink)
+    entered, release, finished = threading.Event(), threading.Event(), threading.Event()
+    original = daemon_api.read_dialog_directory_coverage
+
+    def blocked_coverage(conn: sqlite3.Connection) -> object:
+        entered.set()
+        try:
+            assert release.wait(10)
+            return original(conn)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(daemon_api, "read_dialog_directory_coverage", blocked_coverage)
+    task = asyncio.create_task(server._handle_client_line(b'{"method":"list_messages","dialog_id":101}', "", None))
+    try:
+        assert await asyncio.to_thread(entered.wait, 3)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert len(sink.events) == 1
+        snapshot = copy.deepcopy(sink.events[0])
+        selector = cast(dict[str, object], cast(dict[str, object], snapshot["payload"])["selector"])
+        assert selector["active_stage"] == "dialog_selection"
+        assert selector["cancelled"] is True
+        release.set()
+        assert await asyncio.to_thread(finished.wait, 3)
+        await asyncio.gather(*server._selector_read_tasks)
+        assert sink.events[0] == snapshot
+    finally:
+        release.set()
+        if not task.done():
+            await task
