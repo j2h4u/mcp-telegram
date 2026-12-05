@@ -1,13 +1,18 @@
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+import asyncio
+import sqlite3
+import threading
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import cast
 
 import jsonschema
 import pytest
 from pydantic import ValidationError
 
+import mcp_telegram.daemon_api as daemon_api
 from mcp_telegram.dialog_selector import SELF_DIALOG_ALIASES, required_dialog_selector
 from mcp_telegram.resolver import Candidates, MatchInfo, Resolved
 from mcp_telegram.tools import TOOL_REGISTRY, drafts
@@ -180,6 +185,89 @@ async def test_get_draft_dispatch_reads_locally_resolved_self(harness: _Harness)
     assert current["presence"] == "absent"
     assert result["acquisition_status"] == "ready"
     assert harness.requests == []
+
+
+@pytest.mark.parametrize("selector", [{"dialog_id": 100}, {"dialog": "self"}])
+async def test_get_draft_exact_and_self_do_not_read_directory_coverage(
+    harness: _Harness, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, selector: dict[str, object]
+) -> None:
+    server = make_server(harness.conn)
+    server.self_id = 100
+    server._sync_db_path = tmp_path / "sync.db"
+
+    def unexpected_coverage(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("exact draft reads do not need directory coverage")
+
+    monkeypatch.setattr(daemon_api, "read_dialog_directory_coverage", unexpected_coverage)
+    result = await server._dispatch({"method": "get_draft", **selector})
+    assert result["ok"] is True
+    assert cast(dict[str, object], result["current"])["presence"] == "absent"
+
+
+async def test_get_draft_preserves_validation_order(harness: _Harness) -> None:
+    server = make_server(harness.conn)
+    assert (await server._dispatch({"method": "get_draft"}))["error"] == "daemon_not_ready"
+    server.self_id = 100
+    request = {"method": "get_draft", "account_id": 101, "dialog_id": 0, "history_id": -1}
+    assert (await server._dispatch(request))["error"] == "account_mismatch"
+    request["account_id"] = 100
+    assert (await server._dispatch(request))["error"] == "invalid_dialog_selector"
+    request["dialog_id"] = 200
+    assert (await server._dispatch(request))["error"] == "invalid_params"
+
+
+async def test_get_draft_resolves_name_in_file_snapshot(
+    harness: _Harness, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness.set_remote("named draft")
+    harness.publish()
+    server = make_server(harness.conn)
+    server.self_id = 100
+    server._sync_db_path = tmp_path / "sync.db"
+    monkeypatch.setattr(server, "_resolve_dialog_name", lambda _query, _conn=None: Resolved(200, "Alice"))
+
+    result = await server._dispatch({"method": "get_draft", "dialog": "Alice"})
+    assert result["ok"] is True
+    assert cast(dict[str, object], result["current"])["text"] == "named draft"
+
+
+async def test_slow_draft_read_does_not_block_daemon(
+    harness: _Harness, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness.set_remote("retained draft")
+    harness.publish()
+    server = make_server(harness.conn)
+    server.self_id = 100
+    server._sync_db_path = tmp_path / "sync.db"
+    entered = threading.Event()
+    release = threading.Event()
+    original = daemon_api.read_draft_request
+
+    def delayed_read(
+        conn: sqlite3.Connection, request: Mapping[str, object], *, account_id: int | None
+    ) -> dict[str, object]:
+        entered.set()
+        assert release.wait(10)
+        return original(conn, request, account_id=account_id)
+
+    monkeypatch.setattr(daemon_api, "read_draft_request", delayed_read)
+    timer = threading.Timer(5, release.set)
+    timer.start()
+    try:
+        draft = asyncio.create_task(server._dispatch({"method": "get_draft", "dialog_id": 200}))
+        assert await asyncio.to_thread(entered.wait, 10)
+        assert not release.is_set()
+        other = cast(dict[str, object], await server._dispatch({"method": "get_me"}))
+        assert other["error"] == "not_found"
+        assert not release.is_set()
+        release.set()
+        result = cast(dict[str, object], await draft)
+        current = cast(dict[str, object], result["current"])
+        assert current["text"] == "retained draft"
+        assert current["expected_version"] == harness.command("update", "check")["expected_version"]
+    finally:
+        release.set()
+        timer.cancel()
 
 
 async def test_operation_key_replay_uses_resolved_target_and_retargeting_conflicts(harness: _Harness) -> None:
