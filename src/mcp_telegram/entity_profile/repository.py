@@ -2,11 +2,10 @@
 
 ``entity_details`` stores canonical collected facts. Section rows record
 acquisition coverage and payloads; per-field observations order incremental
-updates. Older test fixtures retain a compatibility blob fallback.
+updates.
 """
 
-# SQLite's dynamic row shape is guarded at runtime by the compatibility
-# fallbacks below; static ``Any`` propagation from sqlite3 is not useful here.
+# Static ``Any`` propagation from sqlite3 is not useful here.
 # pyright: reportAny=false
 
 from __future__ import annotations
@@ -372,18 +371,7 @@ class EntityProfileRepository:
         del flood_retry_base_seconds, flood_retry_cap_seconds
         self._conn = conn
         self._section_ttl_seconds = max(1, int(section_ttl_seconds))
-        self._column_cache: dict[str, set[str]] = {}
         self._emitted_pair_summaries: set[tuple[int, int]] = set()
-
-    def _columns(self, table: str) -> set[str]:
-        columns = self._column_cache.get(table)
-        if columns is None:
-            try:
-                columns = {str(row[1]) for row in self._conn.execute(f"PRAGMA table_info({table})").fetchall()}
-            except sqlite3.OperationalError:
-                columns = set()
-            self._column_cache[table] = columns
-        return columns
 
     def observe_user_deletion(self, identity: DialogIdentityObservation, observation: ProfileFieldObservation) -> None:
         _DeletionObserver(self._conn).observe_user_deletion(identity, observation)
@@ -404,18 +392,6 @@ class EntityProfileRepository:
             return None
         index = sections.index(cursor.next_section) + 1
         return sections[index] if index < len(sections) else None
-
-    def _refresh_has(self, column: str) -> bool:
-        return column in self._columns("entity_profile_refresh_state")
-
-    def _refresh_columns_or_empty(self) -> set[str]:
-        return self._columns("entity_profile_refresh_state")
-
-    def _section_has(self, column: str) -> bool:
-        return column in self._columns("entity_detail_sections")
-
-    def _detail_has(self, column: str) -> bool:
-        return column in self._columns("entity_details")
 
     def read(self, entity_id: int, *, now: int) -> StoredProfile | None:
         detail, observed_at, owner_account_id, observation_scope = self._read_primary_detail(entity_id)
@@ -440,7 +416,7 @@ class EntityProfileRepository:
         """Persist supplied facts and their ordering without refreshing whole sections."""
         if set(fields) - (set(FULL_PROFILE_OWNED_FIELDS) | {"current_photo"}):
             raise ValueError("unsupported pushed profile field")
-        if not fields or not self._columns("entity_profile_field_observations"):
+        if not fields:
             return frozenset()
         with write_savepoint(self._conn):
             base, reset_owner = self._observation_profile_base(entity_id, observation)
@@ -657,7 +633,6 @@ class EntityProfileRepository:
                 "observation_completed_at",
                 "acquisition_identity_json",
             )
-            if self._section_has(column)
         )
         self._conn.execute(
             "UPDATE entity_detail_sections SET " + ",".join(assignments) + " WHERE entity_id=?", (entity_id,)
@@ -696,24 +671,18 @@ class EntityProfileRepository:
         """Advance the finite personal-peer admission checkpoint."""
         if isinstance(limit, bool) or limit < 1:
             raise ValueError("profile reconciliation limit must be positive")
-        if self_id is None or not self._history_profile_schema_available():
+        if self_id is None:
             return 0
-        if coverage_owner_account_id == self_id and self._columns("entity_profile_collection_facts"):
+        if coverage_owner_account_id == self_id:
             with write_savepoint(self._conn):
                 examined = _refine_story_coverage_pass(self._conn, self_id, limit)
             if examined:
                 return examined
         return _reconcile_profile_admission(self._conn, self_id, now=now, limit=limit, pair_mode=pair_mode)
 
-    def _history_profile_schema_available(self) -> bool:
-        return all(
-            self._columns(table)
-            for table in ("full_history_enrollment", "dialogs", "entity_details", "entity_detail_sections")
-        ) and self._refresh_has("generation")
-
     def membership_repair_revision(self, owner: int) -> str | None:
         """Return the finite retained-message repair cursor for this account."""
-        if bound_profile_account(self._conn) != owner or not self._history_profile_schema_available():
+        if bound_profile_account(self._conn) != owner:
             return None
         state = _read_profile_admission_state(self._conn, owner)
         repair = state.get("membership_repair_v1")
@@ -756,7 +725,7 @@ class EntityProfileRepository:
             raise ValueError("unknown profile section")
         if pair_mode not in {None, "enabled", "disabled"}:
             raise ValueError("invalid profile pair mode")
-        if not sections or not self._refresh_has("generation"):
+        if not sections:
             return False
         with write_savepoint(self._conn):
             self._capture_legacy_section_evidence(entity_id, sections)
@@ -777,8 +746,8 @@ class EntityProfileRepository:
             self._conn.execute(
                 "UPDATE entity_profile_refresh_state SET generation=generation+?, started_at=?, "
                 "next_section=?,acquisition_cursor=0,follow_up_required=0,pair_eligible=? "
-                + (",page_cursor_json=NULL " if self._refresh_has("page_cursor_json") else "")
-                + "WHERE entity_id=?",
+                ",page_cursor_json=NULL "
+                "WHERE entity_id=?",
                 (
                     int(_pending_refresh_is_active(active)),
                     now,
@@ -1166,7 +1135,7 @@ class EntityProfileRepository:
                 cursor.entity_id,
                 generation=cursor.generation,
             )
-            if follow_up_required and self._refresh_has("follow_up_required"):
+            if follow_up_required:
                 self._conn.execute(
                     "UPDATE entity_profile_refresh_state SET follow_up_required=1 WHERE entity_id=? AND generation=?",
                     (cursor.entity_id, cursor.generation),
@@ -1237,17 +1206,13 @@ class EntityProfileRepository:
         return _decode_profile_blob_row(row)
 
     def _profile_blob_query(self) -> str:
-        columns = ["detail_json", "fetched_at"]
-        columns.extend(
-            column
-            for column in ("profile_owner_account_id", "profile_observation_scope_json")
-            if self._detail_has(column)
+        return (
+            "SELECT detail_json, fetched_at, profile_owner_account_id, profile_observation_scope_json "
+            "FROM entity_details WHERE entity_id = ?"
         )
-        return f"SELECT {', '.join(columns)} FROM entity_details WHERE entity_id = ?"
 
     def _read_entity_stub(self, entity_id: int) -> dict[str, object]:
-        has_normalized_name = "name_normalized" in self._columns("entities")
-        selected = "type, name, username" + (", name_normalized" if has_normalized_name else "")
+        selected = "type, name, username, name_normalized"
         entity_row = cast(
             tuple[object, ...] | None,
             self._conn.execute(f"SELECT {selected} FROM entities WHERE id = ?", (entity_id,)).fetchone(),
@@ -1261,8 +1226,7 @@ class EntityProfileRepository:
             "name": name,
             "username": username,
         }
-        if has_normalized_name:
-            result["name_normalized"] = entity_row[3]
+        result["name_normalized"] = entity_row[3]
         return result
 
     def _update_canonical_identity(
@@ -1329,8 +1293,8 @@ class EntityProfileRepository:
             self._publish_dialog_identity(dialog_identity_observation, dialog_identity_baseline_revision)
 
     def persist_group_created(self, entity_id: int, created: int | None) -> None:
-        """Ratchet a legacy group's canonical creation time when the table exists."""
-        if created is None or not {"dialog_id", "created"} <= self._columns("dialogs"):
+        """Ratchet a legacy group's canonical creation time."""
+        if created is None:
             return
         with write_savepoint(self._conn):
             self._conn.execute(
@@ -1423,21 +1387,17 @@ class EntityProfileRepository:
 
     def refresh_is_complete(self, cursor: EntityRefreshCursor) -> bool:
         """Read completion for the committed generation without exposing resolved state."""
-        generation = self._refresh_has("generation")
         row = self._conn.execute(
-            "SELECT status"
-            + (", generation" if generation else "")
-            + " FROM entity_profile_refresh_state WHERE entity_id=?",
+            "SELECT status, generation FROM entity_profile_refresh_state WHERE entity_id=?",
             (cursor.entity_id,),
         ).fetchone()
         if row is None:
-            return not generation and self._next_section(cursor) is None
-        return row[0] == "complete" and (not generation or row[1] == cursor.generation)
+            return False
+        return row[0] == "complete" and row[1] == cursor.generation
 
     def refresh_state(self, entity_id: int, *, now: int) -> dict[str, object] | None:
         """Return a durable unresolved-refresh state while it is relevant."""
         try:
-            columns = self._columns("entity_profile_refresh_state")
             selected = ["status", "retry_at", "reason"]
             selected.extend(
                 column
@@ -1450,7 +1410,6 @@ class EntityProfileRepository:
                     "pair_mode",
                     "page_cursor_json",
                 )
-                if column in columns
             )
             row = self._conn.execute(
                 f"SELECT {', '.join(selected)} FROM entity_profile_refresh_state WHERE entity_id = ?",
@@ -1502,7 +1461,7 @@ class EntityProfileRepository:
                         "THEN entity_detail_sections.reason ELSE excluded.reason END, retry_at=NULL",
                         ((entity_id, section, reason) for section in self._profile_sections(entity_id)),
                     )
-                    if pair_eligible_override is None and self._refresh_has("pair_eligible"):
+                    if pair_eligible_override is None:
                         self._conn.execute(
                             "UPDATE entity_profile_refresh_state SET pair_eligible=? WHERE entity_id=?",
                             (int(self._pair_is_eligible(entity_id, now=now)), entity_id),
@@ -1528,9 +1487,6 @@ class EntityProfileRepository:
         pair_mode_override: str | None = None,
     ) -> bool:
         require_write_transaction(self._conn)
-        if not self._refresh_has("generation"):
-            self._upsert_legacy_pending_refresh(entity_id, now=now, reason=reason)
-            return True
 
         new_generation, optional_values = self._pending_refresh_state(
             entity_id,
@@ -1557,9 +1513,8 @@ class EntityProfileRepository:
             0,
         ]
         for column, value in optional_values.items():
-            if self._refresh_has(column):
-                columns.append(column)
-                values.append(value)
+            columns.append(column)
+            values.append(value)
         query = _pending_refresh_upsert_query(columns)
         self._conn.execute(query, values)
         if new_generation:
@@ -1588,18 +1543,14 @@ class EntityProfileRepository:
 
     def _read_pending_refresh_state(self, entity_id: int) -> dict[str, object] | None:
         columns = [
-            column
-            for column in (
-                "status",
-                "retry_at",
-                "generation",
-                "started_at",
-                "pair_eligible",
-                "follow_up_required",
-                "profile_revision",
-                "pair_mode",
-            )
-            if self._refresh_has(column)
+            "status",
+            "retry_at",
+            "generation",
+            "started_at",
+            "pair_eligible",
+            "follow_up_required",
+            "profile_revision",
+            "pair_mode",
         ]
         row = self._conn.execute(
             f"SELECT {', '.join(columns)} FROM entity_profile_refresh_state WHERE entity_id=?",
@@ -1629,31 +1580,6 @@ class EntityProfileRepository:
             "pair_mode": pair_mode_override,
             "page_cursor_json": None,
         }
-
-    def _upsert_legacy_pending_refresh(self, entity_id: int, *, now: int, reason: str) -> None:
-        require_write_transaction(self._conn)
-        self._conn.execute(
-            """
-            INSERT INTO entity_profile_refresh_state(
-                entity_id, status, retry_at, reason, updated_at, next_section, acquisition_cursor
-            ) VALUES (?, 'pending', NULL, ?, ?, ?, 0)
-            ON CONFLICT(entity_id) DO UPDATE SET
-                status='pending', retry_at=NULL, reason=excluded.reason, updated_at=excluded.updated_at,
-                next_section=CASE
-                    WHEN entity_profile_refresh_state.status='pending'
-                     AND entity_profile_refresh_state.next_section IS NOT NULL
-                    THEN entity_profile_refresh_state.next_section
-                    ELSE excluded.next_section
-                END,
-                acquisition_cursor=CASE
-                    WHEN entity_profile_refresh_state.status='pending'
-                     AND entity_profile_refresh_state.next_section IS NOT NULL
-                    THEN entity_profile_refresh_state.acquisition_cursor
-                    ELSE 0
-                END
-            """,
-            (entity_id, reason, now, PROFILE_SECTIONS[0]),
-        )
 
     def _profile_revision(self, entity_id: int) -> int:
         row = self._conn.execute(
@@ -1723,7 +1649,6 @@ class EntityProfileRepository:
     ) -> EntityRefreshCursor | None:
         """Read the oldest due entity cursor, optionally skipping exact held revisions."""
         try:
-            columns = self._columns("entity_profile_refresh_state")
             selected = ["entity_id", "next_section", "acquisition_cursor", "retry_at"]
             selected.extend(
                 column
@@ -1736,7 +1661,6 @@ class EntityProfileRepository:
                     "pair_mode",
                     "page_cursor_json",
                 )
-                if column in columns
             )
             predicate = "status IN ('pending', 'failed') AND (retry_at IS NULL OR retry_at <= ?) AND " + (
                 not_access_lost_sql("entity_profile_refresh_state.entity_id")
@@ -1811,7 +1735,6 @@ class EntityProfileRepository:
     def refresh_work_state(self, entity_id: int, account_id: int) -> tuple[WorkRevision, str] | None:
         """Read one target's persisted revision and status after a writer result."""
         try:
-            columns = self._columns("entity_profile_refresh_state")
             selected = ["entity_id", "next_section", "acquisition_cursor", "retry_at", "status"]
             selected.extend(
                 column
@@ -1824,7 +1747,6 @@ class EntityProfileRepository:
                     "pair_mode",
                     "page_cursor_json",
                 )
-                if column in columns
             )
             row = self._conn.execute(
                 f"SELECT {', '.join(selected)} FROM entity_profile_refresh_state WHERE entity_id=?",
@@ -1958,25 +1880,15 @@ class EntityProfileRepository:
         return cursor.pair_eligible
 
     def _read_detail_fence(self, entity_id: int) -> tuple[int, int | None] | None:
-        owner_column = "profile_owner_account_id" if self._detail_has("profile_owner_account_id") else "NULL"
         return cast(
             tuple[int, int | None] | None,
             self._conn.execute(
-                f"SELECT profile_revision,{owner_column} FROM entity_details WHERE entity_id=?", (entity_id,)
+                "SELECT profile_revision,profile_owner_account_id FROM entity_details WHERE entity_id=?", (entity_id,)
             ).fetchone(),
         )
 
     def recover_pair_measurements(self, *, now: int) -> None:
         """Complete measurement rows left behind by a committed pair receipt."""
-        required = {
-            "pair_full_profile_outcome",
-            "pair_personal_channel_outcome",
-            "pair_measurement_complete",
-            "pair_ready_at",
-            "pair_summary_watermark",
-        }
-        if not required <= self._columns("entity_profile_refresh_state"):
-            return
         with write_savepoint(self._conn):
             self._conn.execute(
                 "UPDATE entity_profile_refresh_state SET pair_measurement_complete=1, "
@@ -1998,8 +1910,6 @@ class EntityProfileRepository:
         """
         if mode not in {"enabled", "disabled"}:
             raise ValueError("pair mode must be enabled or disabled")
-        if not self._refresh_has("pair_mode"):
-            return mode
         with write_savepoint(self._conn):
             row = self._conn.execute(
                 "SELECT pair_mode FROM entity_profile_refresh_state WHERE entity_id=? AND generation=?",
@@ -2044,13 +1954,6 @@ class EntityProfileRepository:
             return
         if not isinstance(actual_attempts, int) or isinstance(actual_attempts, bool):
             raise ValueError("actual_attempts must be a non-negative integer")
-        if not {
-            f"pair_{section}_attempts",
-            f"pair_{section}_retries",
-            "pair_attempts",
-            "pair_retries",
-        } <= self._columns("entity_profile_refresh_state"):
-            return
         attempt_column = f"pair_{section}_attempts"
         retry_column = f"pair_{section}_retries"
         row = self._conn.execute(
@@ -2097,20 +2000,6 @@ class EntityProfileRepository:
         attempts = max(0, actual_attempts)
         if not isinstance(attempts, int) or isinstance(attempts, bool):
             raise ValueError("actual_attempts must be a non-negative integer")
-        required = {
-            "pair_mode",
-            "pair_eligible",
-            "pair_full_profile_outcome",
-            "pair_personal_channel_outcome",
-            "pair_summary_watermark",
-            "pair_ready_at",
-            "pair_attempts",
-            "pair_retries",
-            "pair_readiness_latency_ms",
-            "pair_measurement_complete",
-        }
-        if not required <= self._columns("entity_profile_refresh_state"):
-            return None
         with write_savepoint(self._conn):
             return self._record_pair_section_outcome_in_transaction(
                 cursor,
@@ -2259,20 +2148,6 @@ class EntityProfileRepository:
         """Commit a section and its disabled pair measurement atomically."""
         if commit.status not in {"fresh", "unavailable", "not_applicable"}:
             raise ValueError("invalid terminal section status")
-        required = {
-            "pair_mode",
-            "pair_eligible",
-            "pair_full_profile_outcome",
-            "pair_personal_channel_outcome",
-            "pair_summary_watermark",
-            "pair_ready_at",
-            "pair_attempts",
-            "pair_retries",
-            "pair_readiness_latency_ms",
-            "pair_measurement_complete",
-        }
-        if not required <= self._columns("entity_profile_refresh_state"):
-            return self.commit_section(cursor, commit, now=now), None
         with write_savepoint(self._conn):
             committed = self._commit_section_in_transaction(cursor, commit, now=now)
             if not committed:
@@ -2702,20 +2577,15 @@ class EntityProfileRepository:
         detail_revision: int | None,
     ) -> int:
         require_write_transaction(self._conn)
-        if self._refresh_has("generation"):
-            if self._refresh_follow_up_required(cursor):
-                return self._start_follow_up_generation(cursor, now=now, profile_revision=detail_revision)
-            predicate, parameters = self._cursor_predicate(cursor)
-            revision_assignment = ", profile_revision=?" if detail_revision is not None else ""
-            revision_value = (detail_revision,) if detail_revision is not None else ()
-            return self._conn.execute(
-                "UPDATE entity_profile_refresh_state SET status='complete', retry_at=NULL, "
-                "reason='refresh_complete', updated_at=?" + revision_assignment + " WHERE " + predicate,
-                (now, *revision_value, *parameters),
-            ).rowcount
+        if self._refresh_follow_up_required(cursor):
+            return self._start_follow_up_generation(cursor, now=now, profile_revision=detail_revision)
+        predicate, parameters = self._cursor_predicate(cursor)
+        revision_assignment = ", profile_revision=?" if detail_revision is not None else ""
+        revision_value = (detail_revision,) if detail_revision is not None else ()
         return self._conn.execute(
-            "DELETE FROM entity_profile_refresh_state WHERE entity_id=? AND next_section=? AND acquisition_cursor=?",
-            (cursor.entity_id, cursor.next_section, cursor.acquisition_cursor),
+            "UPDATE entity_profile_refresh_state SET status='complete', retry_at=NULL, "
+            "reason='refresh_complete', updated_at=?" + revision_assignment + " WHERE " + predicate,
+            (now, *revision_value, *parameters),
         ).rowcount
 
     def _queue_next_section(
@@ -2736,8 +2606,8 @@ class EntityProfileRepository:
             if isinstance(payload, dict) and payload.get("supplied_generation") == cursor.generation
             else None
         )
-        page_assignment = ", page_cursor_json=?" if self._refresh_has("page_cursor_json") else ""
-        page_value = (encode(supplied) if supplied is not None else None,) if page_assignment else ()
+        page_assignment = ", page_cursor_json=?"
+        page_value = (encode(supplied) if supplied is not None else None,)
         return self._conn.execute(
             "UPDATE entity_profile_refresh_state SET status='pending', retry_at=NULL, reason='refresh_queued', "
             "updated_at=?, next_section=?, acquisition_cursor=0"
@@ -2793,9 +2663,8 @@ class EntityProfileRepository:
         ownership_observed: bool,
     ) -> tuple[tuple[str, ...], tuple[object, ...]]:
         metadata: list[tuple[str, object]] = []
-        if ownership_observed and self._detail_has("profile_owner_account_id"):
+        if ownership_observed:
             metadata.append(("profile_owner_account_id", owner_account_id))
-        if ownership_observed and self._detail_has("profile_observation_scope_json"):
             metadata.append(("profile_observation_scope_json", _encode_bounded_json(observation_scope)))
         return tuple(column for column, _value in metadata), tuple(value for _column, value in metadata)
 
@@ -2893,8 +2762,6 @@ class EntityProfileRepository:
     def _section_evidence_values(
         self, evidence: ProfileAcquisitionEvidence | None
     ) -> tuple[tuple[str, ...], tuple[object, ...]]:
-        if not self._section_has("acquisition_generation"):
-            return (), ()
         columns = (
             "acquisition_generation",
             "acquisition_outcome",
@@ -3206,17 +3073,7 @@ class EntityProfileRepository:
         now: int,
     ) -> None:
         require_write_transaction(self._conn)
-        required = {
-            "pair_mode",
-            "pair_eligible",
-            "pair_full_profile_outcome",
-            "pair_personal_channel_outcome",
-            "pair_ready_at",
-            "pair_readiness_latency_ms",
-            "pair_measurement_complete",
-            "pair_summary_watermark",
-        }
-        if not cursor.pair_eligible or not required <= self._refresh_columns_or_empty():
+        if not cursor.pair_eligible:
             return
         full_outcome = _pair_commit_outcome(full_profile)
         personal_outcome = _pair_commit_outcome(personal_channel)
@@ -3272,8 +3129,6 @@ class EntityProfileRepository:
 
     def request_follow_up(self, entity_id: int, *, now: int) -> bool:
         """Record a new freshness demand without losing the active generation."""
-        if not self._refresh_has("follow_up_required"):
-            return False
         with write_savepoint(self._conn):
             changed = self._conn.execute(
                 "UPDATE entity_profile_refresh_state SET follow_up_required=1, updated_at=? "
@@ -3330,9 +3185,7 @@ class EntityProfileRepository:
             "UPDATE entity_profile_refresh_state SET status='pending', retry_at=NULL, "
             "reason='refresh_follow_up', updated_at=?, generation=generation+1, started_at=?, "
             "pair_eligible=?, follow_up_required=0, next_section=?, acquisition_cursor=0"
-            + (",page_cursor_json=NULL" if self._refresh_has("page_cursor_json") else "")
-            + revision_assignment
-            + " "
+            ",page_cursor_json=NULL" + revision_assignment + " "
             "WHERE " + predicate,
             (
                 now,
@@ -3358,7 +3211,6 @@ class EntityProfileRepository:
 
     def _reset_pair_measurement(self, entity_id: int) -> None:
         require_write_transaction(self._conn)
-        columns = self._columns("entity_profile_refresh_state")
         assignments: list[str] = []
         assignments.extend(
             f"{column}=NULL"
@@ -3369,7 +3221,6 @@ class EntityProfileRepository:
                 "pair_readiness_latency_ms",
                 "pair_summary_watermark",
             )
-            if column in columns
         )
         assignments.extend(
             f"{column}=0"
@@ -3382,7 +3233,6 @@ class EntityProfileRepository:
                 "pair_retries",
                 "pair_measurement_complete",
             )
-            if column in columns
         )
         if assignments:
             self._conn.execute(
@@ -3393,7 +3243,7 @@ class EntityProfileRepository:
     def _advance_completed_section(self, cursor: EntityRefreshCursor, *, now: int) -> bool:
         require_write_transaction(self._conn)
         next_section = self._next_section(cursor)
-        if next_section is None and self._refresh_has("generation") and self._refresh_follow_up_required(cursor):
+        if next_section is None and self._refresh_follow_up_required(cursor):
             return self._start_follow_up_generation(cursor, now=now) == 1
         predicate, parameters = self._cursor_predicate(cursor)
         if next_section is None:
@@ -3424,14 +3274,12 @@ class EntityProfileRepository:
             "acquisition_cursor=?",
         ]
         parameters: list[object] = [cursor.entity_id, cursor.next_section, cursor.acquisition_cursor]
-        if self._refresh_has("generation"):
-            clauses.append("generation=?")
-            parameters.append(cursor.generation)
+        clauses.append("generation=?")
+        parameters.append(cursor.generation)
         clauses.append("profile_revision=?")
         parameters.append(cursor.profile_revision)
-        if self._refresh_has("page_cursor_json"):
-            clauses.append("page_cursor_json IS ?")
-            parameters.append(cursor.page_cursor_json)
+        clauses.append("page_cursor_json IS ?")
+        parameters.append(cursor.page_cursor_json)
         return " AND ".join(clauses), tuple(parameters)
 
     def mark_refresh_rejected(
@@ -3606,7 +3454,7 @@ class EntityProfileRepository:
         return section_name, result
 
     def _read_section_evidence(self, *, entity_id: int, section: str) -> dict[str, object] | None:
-        if not self._section_has("acquisition_generation") or entity_id == 0:
+        if entity_id == 0:
             return None
         row = self._conn.execute(
             "SELECT acquisition_generation, acquisition_outcome, provenance_json, normalization_version, "
@@ -3723,9 +3571,7 @@ class EntityProfileRepository:
         authoritative = provenance.get("authoritative")
         if not isinstance(authoritative, bool):
             return False
-        return not (
-            section == "full_profile" and authoritative is not True and self._detail_has("profile_owner_account_id")
-        )
+        return not (section == "full_profile" and authoritative is not True)
 
     def _legacy_section_status(
         self,

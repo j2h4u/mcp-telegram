@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Literal
@@ -246,11 +247,14 @@ def test_unchanged_section_advances_without_renewing_observation(tmp_path: Path)
     conn.close()
 
 
-def test_minimal_fixture_has_no_automatic_enrollment(tmp_path: Path) -> None:
-    conn = sqlite3.connect(tmp_path / "minimal.sqlite")
-    repo = EntityProfileRepository(conn, section_ttl_seconds=10)
-    assert repo.reconcile_history_profiles(now=100, limit=32, pair_mode="enabled", self_id=7) == 0
-    conn.close()
+def test_sparse_entity_has_no_automatic_enrollment(tmp_path: Path) -> None:
+    conn, repo = _repository(tmp_path / "minimal.sqlite")
+    with closing(conn):
+        with write_savepoint(conn):
+            conn.execute("INSERT INTO entities(id,type,updated_at) VALUES (42,'unknown',1)")
+        assert repo.reconcile_history_profiles(now=100, limit=32, pair_mode="enabled", self_id=7) == 0
+        assert conn.execute("SELECT COUNT(*) FROM entity_profile_refresh_state").fetchone() == (0,)
+        assert conn.execute("SELECT type FROM entities WHERE id=42").fetchone() == ("unknown",)
 
 
 def _observed(

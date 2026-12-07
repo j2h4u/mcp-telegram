@@ -144,6 +144,20 @@ class _FloodClient(_FencedUnusedClient):
 
 def _sections_schema(conn: sqlite3.Connection) -> None:
     with write_savepoint(conn):
+        detail_columns = {
+            row[1]
+            for row in cast(list[tuple[object, ...]], conn.execute("PRAGMA table_info(entity_details)").fetchall())
+        }
+        for column in ("profile_owner_account_id", "profile_observation_scope_json"):
+            if detail_columns and column not in detail_columns:
+                conn.execute(
+                    f"ALTER TABLE entity_details ADD COLUMN {column} {'INTEGER' if column == 'profile_owner_account_id' else 'TEXT'}"
+                )
+        conn.execute("CREATE TABLE IF NOT EXISTS daemon_state(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS entity_profile_field_observations(entity_id INTEGER,field TEXT,"
+            "owner_account_id INTEGER,observation_order INTEGER,observed_at INTEGER,source TEXT,PRIMARY KEY(entity_id,field))"
+        )
         conn.execute(CONTACT_NOTE_RECEIPT_DDL)
         conn.execute(CONTACT_RECEIPT_DDL)
         conn.execute(
@@ -162,6 +176,9 @@ def _sections_schema(conn: sqlite3.Connection) -> None:
             """CREATE TABLE entity_detail_sections (
                 entity_id INTEGER NOT NULL, section TEXT NOT NULL, status TEXT NOT NULL,
                 observed_at INTEGER, reason TEXT, payload_json TEXT, retry_at INTEGER,
+                acquisition_generation INTEGER, acquisition_outcome TEXT, provenance_json TEXT,
+                normalization_version TEXT, observation_started_at INTEGER, observation_completed_at INTEGER,
+                acquisition_identity_json TEXT,
                 PRIMARY KEY(entity_id, section)
             ) WITHOUT ROWID"""
         )
@@ -172,7 +189,15 @@ def _sections_schema(conn: sqlite3.Connection) -> None:
                 retry_at INTEGER, reason TEXT, updated_at INTEGER NOT NULL,
                 next_section TEXT NOT NULL DEFAULT 'full_profile',
                 acquisition_cursor INTEGER NOT NULL DEFAULT 0,
-                profile_revision INTEGER NOT NULL DEFAULT 0
+                generation INTEGER NOT NULL DEFAULT 0, started_at INTEGER,
+                pair_eligible INTEGER NOT NULL DEFAULT 0, follow_up_required INTEGER NOT NULL DEFAULT 0,
+                profile_revision INTEGER NOT NULL DEFAULT 0, pair_mode TEXT, page_cursor_json TEXT,
+                pair_full_profile_outcome TEXT, pair_personal_channel_outcome TEXT,
+                pair_full_profile_attempts INTEGER NOT NULL DEFAULT 0, pair_personal_channel_attempts INTEGER NOT NULL DEFAULT 0,
+                pair_full_profile_retries INTEGER NOT NULL DEFAULT 0, pair_personal_channel_retries INTEGER NOT NULL DEFAULT 0,
+                pair_attempts INTEGER NOT NULL DEFAULT 0, pair_retries INTEGER NOT NULL DEFAULT 0,
+                pair_ready_at INTEGER, pair_readiness_latency_ms REAL, pair_measurement_complete INTEGER NOT NULL DEFAULT 0,
+                pair_summary_watermark INTEGER
             ) WITHOUT ROWID"""
         )
     with write_savepoint(conn):
@@ -224,7 +249,7 @@ async def test_get_entity_info_returns_local_stub_without_waiting_or_acquiring()
         )
     with write_savepoint(conn):
         conn.execute(
-            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL, profile_revision INTEGER NOT NULL DEFAULT 0)"
+            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL, profile_owner_account_id INTEGER, profile_observation_scope_json TEXT, profile_revision INTEGER NOT NULL DEFAULT 0)"
         )
     _sections_schema(conn)
     with write_savepoint(conn):
@@ -342,7 +367,7 @@ def test_durable_section_failure_preserves_completed_sections_and_cursor() -> No
         )
     with write_savepoint(conn):
         conn.execute(
-            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL, profile_revision INTEGER NOT NULL DEFAULT 0)"
+            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL, profile_owner_account_id INTEGER, profile_observation_scope_json TEXT, profile_revision INTEGER NOT NULL DEFAULT 0)"
         )
     _sections_schema(conn)
     with write_savepoint(conn):
@@ -551,7 +576,7 @@ def _channel_profile_service(
     _sections_schema(conn)
     with write_savepoint(conn):
         conn.execute(
-            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL, profile_revision INTEGER NOT NULL DEFAULT 0)"
+            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL, profile_owner_account_id INTEGER, profile_observation_scope_json TEXT, profile_revision INTEGER NOT NULL DEFAULT 0)"
         )
     with write_savepoint(conn):
         conn.execute(
@@ -983,7 +1008,7 @@ async def test_durable_channel_reference_miss_commits_unavailable_without_rpc_at
         )
     with write_savepoint(conn):
         conn.execute(
-            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL, profile_revision INTEGER NOT NULL DEFAULT 0)"
+            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL, profile_owner_account_id INTEGER, profile_observation_scope_json TEXT, profile_revision INTEGER NOT NULL DEFAULT 0)"
         )
     _sections_schema(conn)
     with write_savepoint(conn):
@@ -1025,8 +1050,9 @@ async def test_durable_channel_reference_miss_commits_unavailable_without_rpc_at
 
 
 @pytest.mark.asyncio
-async def test_durable_profile_adapter_resumes_one_section_per_actual_attempt(  # noqa: PLR0915
+async def test_durable_profile_adapter_resumes_one_section_per_actual_attempt(
     request: pytest.FixtureRequest,
+    tmp_path: Path,
 ) -> None:
     class BudgetedClient:
         def __init__(self) -> None:
@@ -1059,27 +1085,21 @@ async def test_durable_profile_adapter_resumes_one_section_per_actual_attempt(  
         def iter_dialogs(self) -> AsyncIterator[object]:
             raise AssertionError("dialog traversal is not part of a profile section")
 
-    conn = sqlite3.connect(":memory:")
+    path = tmp_path / "profile-adapter.sqlite"
+    ensure_sync_schema(path)
+    conn = sqlite3.connect(path)
     request.addfinalizer(conn.close)
     with write_savepoint(conn):
-        conn.execute(
-            "CREATE TABLE entities (id INTEGER PRIMARY KEY, type TEXT NOT NULL, name TEXT, username TEXT, "
-            "name_normalized TEXT, updated_at INTEGER NOT NULL)"
-        )
-    with write_savepoint(conn):
-        conn.execute(
-            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL, profile_revision INTEGER NOT NULL DEFAULT 0)"
-        )
-    _sections_schema(conn)
-    with write_savepoint(conn):
-        conn.execute("INSERT INTO entities VALUES (42, 'user', 'Known', 'known', NULL, 1)")
+        conn.execute("INSERT INTO entities(id,type,name,username,updated_at) VALUES (42,'user','Known','known',1)")
     repository = EntityProfileRepository(conn, section_ttl_seconds=300)
     repository.mark_pending(42, now=100)
     client = BudgetedClient()
 
     with write_savepoint(conn):
-        conn.execute("CREATE TABLE dialog_directory_state(singleton INTEGER PRIMARY KEY, account_id INTEGER)")
-        conn.execute("INSERT INTO dialog_directory_state VALUES (1,99)")
+        conn.execute(
+            "INSERT OR REPLACE INTO dialog_directory_state(singleton,account_id,generation,status,ordinary_status,"
+            "pinned_main_status,pinned_archive_status) VALUES (1,99,1,'complete','complete','complete','complete')"
+        )
     service = _test_service(conn, limits=RefreshLimits(), account_id=99)
     service._deps = replace(
         service._deps,
@@ -1159,7 +1179,7 @@ async def test_durable_profile_adapter_checkpoints_core_resolution_before_sectio
         )
     with write_savepoint(conn):
         conn.execute(
-            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL, profile_revision INTEGER NOT NULL DEFAULT 0)"
+            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL, profile_owner_account_id INTEGER, profile_observation_scope_json TEXT, profile_revision INTEGER NOT NULL DEFAULT 0)"
         )
     _sections_schema(conn)
     with write_savepoint(conn):
@@ -1421,7 +1441,7 @@ async def test_partial_detail_uses_canonical_identity_and_skips_core_resolution(
         )
     with write_savepoint(conn):
         conn.execute(
-            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL, profile_revision INTEGER NOT NULL DEFAULT 0)"
+            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL, profile_owner_account_id INTEGER, profile_observation_scope_json TEXT, profile_revision INTEGER NOT NULL DEFAULT 0)"
         )
     _sections_schema(conn)
     with write_savepoint(conn):
@@ -1503,7 +1523,7 @@ async def test_core_acquisition_becomes_known_across_reopen_without_cursor_retry
         )
     with write_savepoint(conn):
         conn.execute(
-            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL, profile_revision INTEGER NOT NULL DEFAULT 0)"
+            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL, profile_owner_account_id INTEGER, profile_observation_scope_json TEXT, profile_revision INTEGER NOT NULL DEFAULT 0)"
         )
     _sections_schema(conn)
     with write_savepoint(conn):
@@ -1884,7 +1904,7 @@ async def test_entity_info_rejects_ids_outside_telethon_peer_domain_before_rpc(
         )
         conn.execute("INSERT INTO entities VALUES (42, 'user', 'Known', 'known', NULL, 100)")
         conn.execute(
-            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL, profile_revision INTEGER NOT NULL DEFAULT 0)"
+            "CREATE TABLE entity_details (entity_id INTEGER PRIMARY KEY, detail_json TEXT NOT NULL, fetched_at INTEGER NOT NULL, profile_owner_account_id INTEGER, profile_observation_scope_json TEXT, profile_revision INTEGER NOT NULL DEFAULT 0)"
         )
     with write_savepoint(conn):
         conn.execute(

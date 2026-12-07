@@ -1770,7 +1770,6 @@ def _split_trace_duplicate_messages(
             conn,
             dialog_id=int(extracted.message.dialog_id),
             message_id=int(extracted.message.message_id),
-            fields=TRACE_MESSAGE_COMPARE_FIELDS,
         )
         if _messages_row_equal(existing, extracted):
             duplicates += 1

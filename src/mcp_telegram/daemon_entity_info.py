@@ -2069,30 +2069,7 @@ class DaemonEntityInfoService:
             )
             return personal_summary or full_summary
 
-        summary = await self._write_pair_accounting(measurement.received_context, record)
-        if (
-            summary is None
-            and not self._profiles._refresh_has("pair_mode")
-            and self._received_profile_current(self._deps.conn, measurement.received_context)
-        ):
-            return self._historical_pair_summary(
-                measurement,
-                latency=latency,
-            )
-        return summary
-
-    def _historical_pair_summary(self, measurement: _PairMeasurement, *, latency: float | None) -> dict[str, object]:
-        return {
-            "mode": measurement.pair_mode,
-            "eligible_pair": measurement.cursor.pair_eligible,
-            "outcome": "committed",
-            "actual_attempts": measurement.actual_attempts,
-            "retries": max(0, measurement.actual_attempts - 1),
-            "full_profile_outcome": self._evidence_outcome(measurement.full_profile) or "unavailable",
-            "personal_channel_outcome": self._evidence_outcome(measurement.personal_channel) or "unavailable",
-            "pair_ready": True,
-            "pair_readiness_latency_ms": latency,
-        }
+        return await self._write_pair_accounting(measurement.received_context, record)
 
     def _capture_note_publication_guard(
         self, entity_id: int, scope: TelegramAuthScope | None

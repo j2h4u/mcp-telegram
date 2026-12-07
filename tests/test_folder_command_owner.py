@@ -1,4 +1,6 @@
+import asyncio
 import sqlite3
+from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
@@ -23,6 +25,170 @@ from mcp_telegram.native_write_fence import current_native_write_check
 from mcp_telegram.sqlite_writer import SQLiteWriter
 from mcp_telegram.sync_db import ensure_sync_schema
 from mcp_telegram.sync_transactions import write_savepoint
+from mcp_telegram.telegram_demand import RpcAttemptBudget
+
+
+class UnusedFolderWorker:
+    async def force_refresh(self, budget: RpcAttemptBudget | None = None) -> object:
+        raise AssertionError("unexpected refresh")
+
+
+@pytest.mark.asyncio
+async def test_receipt_write_drains_late_failure_after_repeated_cancellation() -> None:
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    class Writer:
+        async def run(self, _callback: object) -> object:
+            entered.set()
+            await release.wait()
+            raise RuntimeError("late writer failure")
+
+    owner = FolderReceiptOwner(cast(SQLiteWriter, Writer()), cast(FolderReceiptClient, object()))
+    task = asyncio.create_task(owner._write(lambda _conn: None))
+    await entered.wait()
+    task.cancel()
+    await asyncio.sleep(0)
+    task.cancel()
+    await asyncio.sleep(0)
+    assert not task.done()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    with pytest.raises(RuntimeError, match="late writer failure"):
+        await owner._write(lambda _conn: None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["cancel_failed_insert", "cancel_committed_insert", "ordinary_error"])
+async def test_mutation_cancellation_during_receipt_insert(tmp_path: Path, mode: str) -> None:
+    from mcp_telegram.folders.intake import marker
+
+    path = tmp_path / "sync.db"
+    ensure_sync_schema(path)
+    conn = sqlite3.connect(path, isolation_level=None)
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    class Writer:
+        calls = 0
+
+        async def run[T](self, callback: Callable[[sqlite3.Connection], T]) -> T:
+            self.calls += 1
+            if self.calls == 1:
+                entered.set()
+                await release.wait()
+                if mode != "cancel_committed_insert":
+                    raise RuntimeError("insert failed")
+            return callback(conn)
+
+    class Client:
+        attempts = 0
+
+        def retained_draft_peer(self, dialog_id: int) -> object:
+            return InputPeerUser(dialog_id, 99)
+
+        async def __call__(self, _request: object) -> object:
+            self.attempts += 1
+            return True
+
+    writer = cast(SQLiteWriter, Writer())
+    client = Client()
+    receipts = FolderReceiptOwner(writer, cast(FolderReceiptClient, client))
+    owner = FolderCommandOwner(
+        cast(FolderCommandClient, client), writer, UnusedFolderWorker(), conn, receipts, offer_verification=lambda: None
+    )
+    request = {"action": "update", "operation_key": "op", "folder_id": 4, "add_dialog_ids": [43]}
+    task = asyncio.create_task(
+        owner._mutate(
+            request,
+            TelegramAuthScope(1, 1, 2, 3),
+            (FolderRule(4, "Old", included_ids=(42,)),),
+            fingerprint="hash",
+            version="v",
+            deadline=float("inf"),
+            intake=marker(),
+        )
+    )
+    await entered.wait()
+    if mode != "ordinary_error":
+        task.cancel()
+        await asyncio.sleep(0)
+    release.set()
+    if mode == "ordinary_error":
+        with pytest.raises(RuntimeError, match="insert failed"):
+            await task
+    else:
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert client.attempts == 0
+    row = cast(
+        tuple[object, ...] | None,
+        conn.execute("SELECT outcome,attempt_id FROM folder_command_receipts WHERE operation_key='op'").fetchone(),
+    )
+    assert row == (("not_sent", None) if mode == "cancel_committed_insert" else None)
+    conn.close()
+
+
+@pytest.mark.asyncio
+async def test_dispatch_cancellation_during_failed_permit_keeps_receipt_not_sent(tmp_path: Path) -> None:
+    from mcp_telegram.folders.command_receipts import insert_operation
+    from mcp_telegram.folders.intake import marker
+    from mcp_telegram.native_write_fence import NativeWriteReceiptBinding
+
+    path = tmp_path / "sync.db"
+    ensure_sync_schema(path)
+    conn = sqlite3.connect(path, isolation_level=None)
+    scope = TelegramAuthScope(1, 1, 2, 3)
+    binding = NativeWriteReceiptBinding("folder", 1, 2, 3, "op", "update", 4, "hash", 1)
+    insert_operation(
+        conn, binding, operation_fingerprint="op-hash", expected_version="v", before="before", intended="after", now=100
+    )
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    class Writer:
+        calls = 0
+
+        async def run[T](self, callback: Callable[[sqlite3.Connection], T]) -> T:
+            self.calls += 1
+            if self.calls == 1:
+                entered.set()
+                await release.wait()
+                raise RuntimeError("late permit failure")
+            return callback(conn)
+
+    class Client:
+        attempts = 0
+
+        def retained_auth_scope(self) -> TelegramAuthScope:
+            return scope
+
+        async def __call__(self, _request: object) -> object:
+            self.attempts += 1
+            return True
+
+    writer = cast(SQLiteWriter, Writer())
+    client = Client()
+    receipts = FolderReceiptOwner(writer, cast(FolderReceiptClient, client))
+    owner = FolderCommandOwner(
+        cast(FolderCommandClient, client), writer, UnusedFolderWorker(), conn, receipts, offer_verification=lambda: None
+    )
+    task = asyncio.create_task(
+        owner._dispatch_native(binding, object(), b"", scope=scope, version="v", deadline=float("inf"), intake=marker())
+    )
+    await entered.wait()
+    task.cancel()
+    await asyncio.sleep(0)
+    task.cancel()
+    await asyncio.sleep(0)
+    assert not task.done()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert client.attempts == 0
+    assert conn.execute(
+        "SELECT outcome,attempt_id FROM folder_command_receipts WHERE operation_key='op'"
+    ).fetchone() == ("not_sent", None)
+    conn.close()
 
 
 def test_verification_status_selects_first_unexcluded_receipt() -> None:

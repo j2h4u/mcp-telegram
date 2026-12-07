@@ -33,7 +33,7 @@ from mcp_telegram.drafts.history import (
     read_draft_operation,
     refine_draft_verification,
 )
-from mcp_telegram.drafts.ports import DraftPreflightBusyError
+from mcp_telegram.drafts.ports import DraftPreflightBusyError, DraftPreflightSupersededError
 from mcp_telegram.drafts.read_service import current_draft_output
 from mcp_telegram.drafts.snapshot import (
     DraftSnapshotError,
@@ -324,14 +324,18 @@ class DraftCommandOwner:
                         return await self._execute_new(command)
             except DraftCommandError as exc:
                 return self._failure(exc, command)
-            except DraftPreflightBusyError:
-                return self._failure(
-                    DraftCommandError(
+            except (DraftPreflightBusyError, DraftPreflightSupersededError) as exc:
+                reason, message = {
+                    DraftPreflightBusyError: (
                         "draft_reconciliation_busy",
                         "Draft reconciliation is already running; no change was dispatched.",
                     ),
-                    command,
-                )
+                    DraftPreflightSupersededError: (
+                        "draft_preflight_superseded",
+                        "Draft verification was superseded by newer evidence; no change was dispatched.",
+                    ),
+                }[type(exc)]
+                return self._failure(DraftCommandError(reason, message), command)
             except DraftVersionConflictError:
                 return self._failure(
                     DraftCommandError("version_conflict", "The draft changed; read its current version."), command
@@ -789,7 +793,7 @@ class DraftCommandOwner:
     def _failure(self, error: DraftCommandError, command: _Command | None = None) -> dict[str, object]:
         action = (
             "Retry the same command with the same operation_key after draft reconciliation finishes."
-            if error.reason == "draft_reconciliation_busy"
+            if error.reason in {"draft_reconciliation_busy", "draft_preflight_superseded"}
             else "Read get_draft and address the stated reason before a new command."
         )
         result: dict[str, object] = {

@@ -18,6 +18,10 @@ class DraftPreflightBusyError(RuntimeError):
     """An existing snapshot owns reconciliation; no draft change was attempted."""
 
 
+class DraftPreflightSupersededError(RuntimeError):
+    """A newer observation invalidated the preflight snapshot."""
+
+
 class DraftProjectionRepository(Protocol):
     """Single-writer projection contract supplied by the persistence worker."""
 
