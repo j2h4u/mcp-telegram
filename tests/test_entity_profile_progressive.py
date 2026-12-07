@@ -144,7 +144,10 @@ class _FloodClient(_FencedUnusedClient):
 
 def _sections_schema(conn: sqlite3.Connection) -> None:
     with write_savepoint(conn):
-        detail_columns = {row[1] for row in conn.execute("PRAGMA table_info(entity_details)")}
+        detail_columns = {
+            row[1]
+            for row in cast(list[tuple[object, ...]], conn.execute("PRAGMA table_info(entity_details)").fetchall())
+        }
         for column in ("profile_owner_account_id", "profile_observation_scope_json"):
             if detail_columns and column not in detail_columns:
                 conn.execute(

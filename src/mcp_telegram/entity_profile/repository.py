@@ -2,11 +2,10 @@
 
 ``entity_details`` stores canonical collected facts. Section rows record
 acquisition coverage and payloads; per-field observations order incremental
-updates. Older test fixtures retain a compatibility blob fallback.
+updates.
 """
 
-# SQLite's dynamic row shape is guarded at runtime by the compatibility
-# fallbacks below; static ``Any`` propagation from sqlite3 is not useful here.
+# Static ``Any`` propagation from sqlite3 is not useful here.
 # pyright: reportAny=false
 
 from __future__ import annotations
