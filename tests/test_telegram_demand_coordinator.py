@@ -533,6 +533,64 @@ def _adapters(statuses: Mapping[DemandKind, DemandStatus] | None = None) -> dict
     return {kind: _Adapter(kind, statuses.get(kind)) for kind in DURABLE_DEMAND_ORDER}
 
 
+async def test_background_snapshots_ignore_unrelated_wakes_and_refresh_on_offer_and_due() -> None:
+    empty, future, other = DURABLE_DEMAND_ORDER[:3]
+    clock = _Clock()
+    calls = {empty: 0, future: 0}
+    loop = asyncio.get_running_loop()
+    completed: asyncio.Queue[DemandKind] = asyncio.Queue()
+
+    def read_empty(_now: float, _excluded: frozenset[WorkRevision]) -> DemandStatus | None:
+        calls[empty] += 1
+        loop.call_soon_threadsafe(completed.put_nowait, empty)
+        return None
+
+    def read_future(_now: float, _excluded: frozenset[WorkRevision]) -> DemandStatus | None:
+        calls[future] += 1
+        loop.call_soon_threadsafe(completed.put_nowait, future)
+        return DemandStatus(110)
+
+    coordinator = TelegramDemandCoordinator(
+        _adapters(),
+        clock=clock,
+        monotonic_clock=clock,
+        status_readers={empty: read_empty, future: read_future},
+        safety_scan_seconds=60,
+    )
+    task = asyncio.create_task(coordinator.run())
+
+    async def harvested(kind: DemandKind, deadline: float) -> None:
+        while (
+            (snapshot := coordinator._applied_snapshot.get(kind)) is None
+            or snapshot.refresh_at != deadline
+            or kind in coordinator._snapshot_tasks
+        ):
+            await asyncio.sleep(0)
+
+    try:
+        assert {await asyncio.wait_for(completed.get(), 2) for _ in range(2)} == {empty, future}
+        for _ in range(5):
+            coordinator.offer(other)
+            await asyncio.sleep(0.01)
+        assert calls == {empty: 1, future: 1}
+        coordinator.offer(empty)
+        assert await asyncio.wait_for(completed.get(), 2) == empty
+        await asyncio.wait_for(harvested(empty, 160), 2)
+        assert calls == {empty: 2, future: 1}
+        clock.value = 110
+        coordinator.offer(other)
+        assert await asyncio.wait_for(completed.get(), 2) == future
+        await asyncio.wait_for(harvested(future, 170), 2)
+        assert calls == {empty: 2, future: 2}
+        clock.value = 161
+        coordinator.eligibility_changed()
+        assert await asyncio.wait_for(completed.get(), 2) == empty
+        assert calls[empty] == 3
+    finally:
+        coordinator.shutdown()
+        await task
+
+
 @pytest.mark.parametrize("kind", DURABLE_DEMAND_ORDER)
 @pytest.mark.parametrize("outcome_kind", list(SliceOutcomeKind))
 async def test_slice_receipt_only_claims_owner_committed_outcome(
