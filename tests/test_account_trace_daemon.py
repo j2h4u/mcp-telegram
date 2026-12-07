@@ -968,19 +968,55 @@ async def test_resolve_trace_unknown_numeric_does_not_call_client(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("account", ["alice", "@ALICE", "https://t.me/alice"])
 async def test_resolve_trace_username_local_entity_path(
     trace_server: tuple[DaemonAPIServer, sqlite3.Connection, AsyncMock],
     trace_service: DaemonAccountTraceService,
+    account: str,
 ) -> None:
     server, conn, client = trace_server
     seed_entity(conn, entity_id=123, name="Alice Example", username="alice")
+    seed_dialog(conn, dialog_id=-100123, name="Group", dialog_type="Supergroup")
+    seed_synced_dialog(conn, dialog_id=-100123)
+    seed_message(conn, dialog_id=-100123, message_id=42, sent_at=10, sender_id=123)
     conn.commit()
 
-    result = await trace_service._resolve_trace_account({"account": "@alice"})
+    response = await trace_service._trace_account_messages(
+        {"account": account, "exact_dialog_id": -100123, "view": "messages"}
+    )
+    data = _dict(response["data"])
+    result = _dict(data["resolved_account"])
 
     assert result["confidence"] == "resolved"
     assert result["account_id"] == 123
     assert result["resolution_source"] == "entities_username"
+    evidence = [item for group in cast(list[dict], data["groups"]) for item in group["evidence"]]
+    assert [item["message_id"] for item in evidence] == [42]
+    client.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("account", ["alice", "@ALICE", "https://t.me/alice"])
+async def test_trace_username_collision_does_not_acquire_or_return_evidence(
+    trace_server: tuple[DaemonAPIServer, sqlite3.Connection, AsyncMock],
+    trace_service: DaemonAccountTraceService,
+    account: str,
+) -> None:
+    _server, conn, client = trace_server
+    seed_entity(conn, entity_id=123, name="Alice One", username="alice")
+    seed_entity(conn, entity_id=124, name="Alice Two", username="ALICE")
+    conn.commit()
+
+    response = await trace_service._trace_account_messages(
+        {"account": account, "coverage_goal": "best_effort_visible", "view": "messages"}
+    )
+    data = _dict(response["data"])
+    resolved = _dict(data["resolved_account"])
+    assert resolved["confidence"] == "ambiguous"
+    assert resolved["candidate_ids"] == [123, 124]
+    assert resolved["resolution_source"] == "entities_username_candidates"
+    assert cast(list[dict], data["gaps"])[0]["kind"] == "account_ambiguous"
+    assert not data["groups"]
     client.assert_not_called()
 
 

@@ -37,6 +37,7 @@ ALLOWED_IMPORTER_PATHS: Mapping[str, frozenset[str]] = {
             "activity_peer_resolve.py",
             "channel_full_siblings.py",
             "linked_chat_fact.py",
+            "local_entity_username.py",  # Exact local entity username lookup.
             "activity_peer_sweep.py",
             "activity_sync.py",
             "account_trace_sqlite.py",
@@ -48,6 +49,7 @@ ALLOWED_IMPORTER_PATHS: Mapping[str, frozenset[str]] = {
             "profile_service_owner.py",  # Local profile relationship lookup.
             "daemon_message.py",
             "reading/service.py",
+            "reading/sender_identity.py",  # Local sender identity resolution.
             "reading/sqlite_projection.py",
             "reading/scheduled_projection.py",
             "reading/draft_projection.py",

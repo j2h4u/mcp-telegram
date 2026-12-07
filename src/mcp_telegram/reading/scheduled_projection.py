@@ -84,9 +84,6 @@ class _ScheduledListRequest(Protocol):
     def sender_id(self) -> int | None: ...
 
     @property
-    def sender_name(self) -> str | None: ...
-
-    @property
     def topic_id(self) -> int | None: ...
 
     @property
@@ -118,15 +115,9 @@ def scheduled_message_time(conn: sqlite3.Connection, dialog_id: int, message_id:
     return int(cast(int | str, row[0]))
 
 
-def _escape_like(value: str) -> str:
-    table: dict[str, str | int | None] = {"\\": "\\\\", "%": "\\%", "_": "\\_"}
-    return value.translate(str.maketrans(table))
-
-
 def _scheduled_list_filters(
     *,
     sender_id: int | None,
-    sender_name: str | None,
     topic_id: int | None,
     since_utc: int | None,
     until_utc: int | None,
@@ -136,9 +127,6 @@ def _scheduled_list_filters(
     if sender_id is not None:
         clauses.append("sm.sender_id = :filter_sender_id")
         params["filter_sender_id"] = sender_id
-    elif sender_name is not None:
-        clauses.append("sm.sender_first_name LIKE :sender_name_pattern ESCAPE '\\' COLLATE NOCASE")
-        params["sender_name_pattern"] = "%" + _escape_like(sender_name) + "%"
     if topic_id is not None:
         clauses.append("sm.forum_topic_id = :topic_id")
         params["topic_id"] = topic_id
@@ -168,7 +156,6 @@ def build_scheduled_list_query(
     }
     filters, filter_params = _scheduled_list_filters(
         sender_id=request.sender_id,
-        sender_name=request.sender_name,
         topic_id=request.topic_id,
         since_utc=getattr(request, "since_utc", None),
         until_utc=getattr(request, "until_utc", None),
@@ -224,7 +211,6 @@ def build_scheduled_global_list_query(  # noqa: PLR0913
     anchor_dialog_id: int | None = None,
     anchor_message_id: int | None = None,
     sender_id: int | None = None,
-    sender_name: str | None = None,
     topic_id: int | None = None,
     since_utc: int | None = None,
     until_utc: int | None = None,
@@ -237,7 +223,6 @@ def build_scheduled_global_list_query(  # noqa: PLR0913
         params["dialog_id"] = dialog_id
     filters, filter_params = _scheduled_list_filters(
         sender_id=sender_id,
-        sender_name=sender_name,
         topic_id=topic_id,
         since_utc=since_utc,
         until_utc=until_utc,
@@ -336,7 +321,7 @@ def build_scheduled_search_query(  # noqa: PLR0913
         "offset": offset,
     }
     filters, filter_params = _scheduled_list_filters(
-        sender_id=None, sender_name=None, topic_id=None, since_utc=since_utc, until_utc=until_utc
+        sender_id=None, topic_id=None, since_utc=since_utc, until_utc=until_utc
     )
     clauses.extend(filters)
     params.update(filter_params)

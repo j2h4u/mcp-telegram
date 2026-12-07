@@ -754,6 +754,9 @@ def _make_db(*, with_fts: bool = False, with_entities: bool = False, db_path: Pa
     conn = _register_sqlite_connection(sqlite3.connect(":memory:" if db_path is None else db_path))
     conn.execute("CREATE TABLE daemon_state (key TEXT PRIMARY KEY, value TEXT)")
     conn.execute(
+        "CREATE TABLE retained_peer_identity (owner_account_id INTEGER, entity_id INTEGER, field TEXT, value TEXT)"
+    )
+    conn.execute(
         """
         CREATE TABLE synced_dialogs (
             dialog_id           INTEGER PRIMARY KEY,
@@ -5318,14 +5321,6 @@ def test_build_list_messages_query_sender_id_filter() -> None:
     assert 42 in params.values()
 
 
-def test_build_list_messages_query_sender_name_filter() -> None:
-    """_build_list_messages_query with sender_name falls back to resolved DM sender names."""
-    sql, params = _build_list_messages_query(_build_list_messages_query_req(sender_name="Alice"))
-    assert "LIKE" in sql.upper()
-    assert "e_eff.name" in sql
-    assert any("Alice" in str(p) for p in params.values())
-
-
 def test_build_list_messages_query_topic_filter() -> None:
     """_build_list_messages_query with topic_id adds forum_topic_id filter."""
     sql, params = _build_list_messages_query(_build_list_messages_query_req(topic_id=5))
@@ -5566,15 +5561,16 @@ async def test_list_messages_sender_filter() -> None:
 
 @pytest.mark.asyncio
 async def test_list_messages_sender_name_filter() -> None:
-    """list_messages with sender_name='Alice' returns only Alice's messages (case-insensitive)."""
+    """Names identify the author even when the stored message label differs."""
     DIALOG_ID = 9021
     conn = _make_db()
     _insert_synced_dialog(conn, DIALOG_ID, status="synced")
-    _insert_message(conn, DIALOG_ID, 101, text="from alice", sender_first_name="Alice")
-    _insert_message(conn, DIALOG_ID, 102, text="from bob", sender_first_name="Bob")
+    _seed_entity_p39(conn, 42, "Alice Example")
+    _insert_message(conn, DIALOG_ID, 101, text="from alice", sender_id=42, sender_first_name="Old")
+    _insert_message(conn, DIALOG_ID, 102, text="from bob", sender_id=99, sender_first_name="Bob")
 
     server = make_server(conn)
-    result = await server._list_messages({"dialog_id": DIALOG_ID, "limit": 10, "sender_name": "alice"})
+    result = await server._list_messages({"dialog_id": DIALOG_ID, "limit": 10, "sender_name": "alice example"})
 
     assert result["ok"] is True, f"Unexpected error: {result}"
     messages = _response_messages(result)

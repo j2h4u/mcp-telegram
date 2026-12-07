@@ -146,7 +146,6 @@ def test_draft_read_normalizes_stored_json(
             dialog_id=1,
             topic_id=None,
             sender_id=None,
-            sender_name=None,
             since_utc=None,
             until_utc=None,
         )

@@ -10,10 +10,42 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from mcp_telegram.daemon_api import ResolvedDialogId
+from mcp_telegram.daemon_api import ResolvedDialogId, _ResolverEntityCache
 from mcp_telegram.dialog_directory_coverage import DialogDirectoryCoverage
 from mcp_telegram.dialog_selector import required_dialog_selector
 from test_daemon_api import _make_db_with_dialogs, _seed_dialog_row, _TestClient, make_server
+
+
+@pytest.mark.asyncio
+async def test_entity_username_collision_returns_local_candidates() -> None:
+    conn = _make_db_with_dialogs()
+    conn.executemany(
+        "INSERT INTO entities (id,type,name,username,updated_at) VALUES (?,?,?,?,?)",
+        [(11, "User", "First", "Shared", 1), (12, "User", "Second", "shared", 1)],
+    )
+    conn.commit()
+    client = _TestClient()
+    client.get_entity = AsyncMock(side_effect=AssertionError("lookup must stay local"))
+    server = make_server(conn, client)
+
+    for query in ("@SHARED", "https://t.me/shared"):
+        response = await server._resolve_entity({"query": query})
+        assert response["data"]["result"] == "candidates"
+        assert [(match["entity_id"], match["display_name"]) for match in response["data"]["matches"]] == [
+            (11, "First"),
+            (12, "Second"),
+        ]
+    assert _ResolverEntityCache(conn).get_by_username("shared") is None
+    client.get_entity.assert_not_awaited()
+
+    conn.execute("DELETE FROM entities WHERE id = 12")
+    conn.commit()
+    assert (await server._resolve_entity({"query": "@SHARED"}))["data"] == {
+        "result": "resolved",
+        "entity_id": 11,
+        "display_name": "First",
+    }
+    assert _ResolverEntityCache(conn).get_by_username("shared") == (11, "First")
 
 
 def test_resolved_dialog_id_survives_dataclass_asdict() -> None:

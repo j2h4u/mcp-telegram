@@ -104,9 +104,9 @@ def test_sender_and_explicit_entity_roles_remain_allowed() -> None:
     )
     assert (
         _identity_findings(
-            "account_trace_sqlite.py",
-            "def account_by_username(conn, username):\n"
-            '    return conn.execute("SELECT id,name,username FROM entities WHERE username=?")\n',
+            "local_entity_username.py",
+            "def local_username_candidates(conn, username):\n"
+            '    return conn.execute("SELECT id FROM entities WHERE username=?")\n',
         )
         == []
     )

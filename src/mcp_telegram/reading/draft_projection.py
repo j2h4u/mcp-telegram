@@ -156,12 +156,11 @@ def read_drafts(  # noqa: PLR0913
     dialog_id: int,
     topic_id: int | None,
     sender_id: int | None,
-    sender_name: str | None,
     since_utc: int | None,
     until_utc: int | None,
 ) -> tuple[list[DraftReadRecord], DraftCoverage]:
     """Read the current draft scopes locally and return an honest coverage receipt."""
-    early_result = _early_read_result(conn, account_id, sender_id, sender_name)
+    early_result = _early_read_result(conn, account_id, sender_id)
     if early_result is not None:
         return early_result
     assert account_id is not None
@@ -174,7 +173,6 @@ def _early_read_result(
     conn: sqlite3.Connection,
     account_id: int | None,
     sender_id: int | None,
-    sender_name: str | None,
 ) -> tuple[list[DraftReadRecord], DraftCoverage] | None:
     if account_id is None or not draft_projection_available(conn):
         return [], DraftCoverage(
@@ -195,17 +193,6 @@ def _early_read_result(
             None,
             None,
             "sender_filter_excludes_author_only_drafts",
-            None,
-            None,
-        )
-    if sender_name is not None:
-        return [], DraftCoverage(
-            DraftCoveragePresence.UNKNOWN,
-            DraftCoverageFreshness.UNKNOWN,
-            None,
-            None,
-            None,
-            "sender_name_not_locally_resolvable",
             None,
             None,
         )
