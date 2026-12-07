@@ -10,7 +10,6 @@ import pytest
 
 from mcp_telegram.account_trace_sqlite import (
     TraceMessageQueryRequest,
-    account_by_username,
     build_evidence_query,
     coverage_fragments,
     dialog_metadata,
@@ -149,10 +148,6 @@ def test_sqlite_reads_preserve_scopes_and_metadata_defaults() -> None:
 
         assert "m.dialog_id IN (:scope_0, :scope_1)" in sql
         assert params["scope_0"] == 42
-        assert (
-            account_by_username(conn, "ALICE")
-            == conn.execute("SELECT id, name, username, name_normalized FROM entities WHERE id = 7").fetchone()
-        )
         assert coverage_fragments(conn, target_user_id=7)[0]["status"] == "partial"
         assert dialog_metadata(conn, 999) == {"dialog_type": "unknown", "status": "not_synced"}
     finally:

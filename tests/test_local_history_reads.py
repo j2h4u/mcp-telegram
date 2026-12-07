@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import cast
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -79,6 +80,51 @@ async def _read(reader: LocalReader, **request: object) -> dict[str, object]:
     return result
 
 
+async def test_tool_sender_identity_uses_local_directory(
+    local_reader: LocalReader, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conn, server = local_reader
+    _insert_synced_dialog(conn, 42, status="synced", last_synced_at=200)
+    server.self_id = 99
+    conn.execute(
+        "INSERT INTO entities(id,type,name,username,name_normalized,updated_at) VALUES (7,'User','Alice Example','alice','alice example',0)"
+    )
+    conn.execute(
+        "INSERT INTO entities(id,type,name,username,name_normalized,updated_at) VALUES (8,'User','Bob Example','bob','bob example',0)"
+    )
+    _insert_message(conn, 42, 1, sender_id=7, sender_first_name="Old name")
+    _insert_message(conn, 42, 2, sender_id=9, sender_first_name="Alice")
+    conn.execute("INSERT INTO retained_peer_identity VALUES (99, 7, 'name', 'Former Alice')")
+
+    class LocalConnection:
+        async def list_messages(self, **request: object) -> dict[str, object]:
+            return await _read(local_reader, **request)
+
+    @asynccontextmanager
+    async def connection() -> AsyncIterator[LocalConnection]:
+        yield LocalConnection()
+
+    monkeypatch.setattr("mcp_telegram.tools.reading.daemon_connection", connection)
+    for sender in ("7", "alice", "@ALICE", "Alice Example", "Former Alice", "Alice Examp"):
+        result = await list_messages(ListMessages(exact_dialog_id=42, message_state="sent", sender=sender))
+        assert not result.is_error
+        assert result.structured_content is not None
+        messages = cast(list[dict[str, object]], result.structured_content["messages"])
+        assert [row["msg_id"] for row in messages] == [1]
+
+    missing = await list_messages(ListMessages(exact_dialog_id=42, message_state="sent", sender="nobody"))
+    assert missing.is_error and missing.structured_content is not None
+    assert missing.structured_content["error"] == "sender_not_found"
+    conn.execute("UPDATE entities SET name='Alice Example', name_normalized='alice example' WHERE id=8")
+    ambiguous = await list_messages(ListMessages(exact_dialog_id=42, message_state="sent", sender="Alice Example"))
+    assert ambiguous.is_error and ambiguous.structured_content is not None
+    assert ambiguous.structured_content["error"] == "ambiguous_sender"
+    assert ambiguous.structured_content["candidate_ids"] == [7, 8]
+    zero = await list_messages(ListMessages(exact_dialog_id=42, message_state="sent", sender="bob"))
+    assert not zero.is_error and zero.structured_content is not None
+    assert zero.structured_content["count"] == 0
+
+
 @pytest.mark.parametrize("status", (None, "not_synced", "own_only", "fragment", "syncing", "synced", "access_lost"))
 @pytest.mark.parametrize("message_state", ("sent", "all"))
 async def test_retained_history_is_visible_in_every_coverage_state(
@@ -126,6 +172,10 @@ async def test_synced_marker_without_timestamp_is_not_complete(
 
     result = await _read(local_reader, **filters)
 
+    if "sender_name" in filters:
+        assert result["error"] == "sender_not_found"
+        return
+
     data = _response_data(result)
     assert data["selection_state"] == "unknown"
     assert data["coverage"] != "complete_as_of"
@@ -142,6 +192,10 @@ async def test_incomplete_filter_attribution_cannot_establish_absence(
     conn.execute("UPDATE messages SET sender_first_name=NULL WHERE dialog_id=42")
 
     result = await _read(local_reader, **filters)
+
+    if "sender_name" in filters:
+        assert result["error"] == "sender_not_found"
+        return
 
     assert _response_data(result)["selection_state"] == "unknown"
 

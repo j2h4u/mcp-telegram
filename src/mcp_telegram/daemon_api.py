@@ -98,6 +98,7 @@ from .history_enrollment import (
     enable_history,
     read_intent,
 )
+from .local_entity_username import local_username_candidates
 from .message_images.contracts import ImageReadResult
 from .models import DialogType, ReadMessage
 from .profile_service_owner import ProfileIdentity, ProfileServiceOwner
@@ -194,7 +195,6 @@ def _dm_deletion_reconciliation_is_blocked(conn: sqlite3.Connection) -> bool:
 # Entity / telemetry SQL
 _ALL_ENTITY_NAMES_SQL = "SELECT id, name FROM entities WHERE name IS NOT NULL"
 _ALL_ENTITY_NAMES_NORMALIZED_SQL = "SELECT id, name_normalized FROM entities WHERE name_normalized IS NOT NULL"
-_ENTITY_BY_USERNAME_SQL = "SELECT id, name, username, type FROM entities WHERE username = ? COLLATE NOCASE"
 _TELEMETRY_OUTCOMES = frozenset({"success", "tool_error", "validation_error", "exception", "cancelled"})
 _TELEMETRY_ERROR_CODE_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 _EXPORT_STACK_FRAMES = 20
@@ -705,13 +705,14 @@ class _ResolverEntityCache:
         return {"username": row[0], "type": row[1]}
 
     def get_by_username(self, username: str) -> tuple[int, str] | None:
-        row = cast(
-            tuple[int, str | None] | None,
-            self.conn.execute(_ENTITY_BY_USERNAME_SQL, (username,)).fetchone(),
-        )
-        if row is None:
+        ids = local_username_candidates(self.conn, username)
+        if len(ids) != 1:
             return None
-        return (int(row[0]), str(row[1] or f"@{username}"))
+        row = cast(
+            tuple[str | None] | None, self.conn.execute("SELECT name FROM entities WHERE id = ?", (ids[0],)).fetchone()
+        )
+        assert row is not None
+        return (ids[0], str(row[0] or f"@{username}"))
 
 
 _DATABASE_LIST_NAME_INDEX = 1
@@ -3089,23 +3090,8 @@ class DaemonAPIServer:
         if tme is not None:
             query = f"@{tme[0]}"
 
-        # @username lookup
         if query.startswith("@"):
-            username_query = query[1:]
-            row = cast(
-                tuple[object, object, object, object] | None,
-                conn.execute(_ENTITY_BY_USERNAME_SQL, (username_query,)).fetchone(),
-            )
-            if row:
-                return {
-                    "ok": True,
-                    "data": {
-                        "result": "resolved",
-                        "entity_id": row[0],
-                        "display_name": row[1] or f"@{username_query}",
-                    },
-                }
-            return {"ok": True, "data": {"result": "not_found", "query": query, **self._entity_miss_coverage(conn)}}
+            return self._resolve_entity_username(query, conn)
 
         display_name_map = dict(
             cast(
@@ -3144,6 +3130,46 @@ class DaemonAPIServer:
                 "ok": True,
                 "data": {"result": "candidates", "matches": result.matches},
             }
+        return {"ok": True, "data": {"result": "not_found", "query": query, **self._entity_miss_coverage(conn)}}
+
+    def _resolve_entity_username(self, query: str, conn: sqlite3.Connection) -> dict:
+        username_query = query[1:]
+        ids = local_username_candidates(conn, username_query)
+        rows = (
+            cast(
+                list[tuple[int, str | None, str | None, str | None]],
+                conn.execute(
+                    f"SELECT id, name, username, type FROM entities WHERE id IN ({','.join('?' for _ in ids)}) ORDER BY id",
+                    ids,
+                ).fetchall(),
+            )
+            if ids
+            else []
+        )
+        if len(ids) == 1:
+            assert len(rows) == 1
+            return {
+                "ok": True,
+                "data": {
+                    "result": "resolved",
+                    "entity_id": ids[0],
+                    "display_name": rows[0][1] or f"@{username_query}",
+                },
+            }
+        if ids:
+            matches = []
+            for entity_id, name, username, entity_type in rows:
+                matches.append(
+                    {
+                        "entity_id": entity_id,
+                        "display_name": name or f"@{username_query}",
+                        "username": username,
+                        "entity_type": entity_type,
+                        "score": 100,
+                        "disambiguation_hint": None,
+                    }
+                )
+            return {"ok": True, "data": {"result": "candidates", "matches": matches}}
         return {"ok": True, "data": {"result": "not_found", "query": query, **self._entity_miss_coverage(conn)}}
 
     def _entity_miss_coverage(self, conn: sqlite3.Connection) -> dict[str, object]:

@@ -24,15 +24,14 @@ class _ListRequest:
     anchor_msg_id: int | None = None
     anchor_sent_at: int | None = None
     sender_id: int | None = None
-    sender_name: str | None = None
     topic_id: int | None = None
     since_utc: int | None = None
     until_utc: int | None = None
 
 
-@pytest.mark.parametrize("sender_id,sender_name", [(None, "100%_\\"), (0, "ignored"), (None, None)])
-def test_scheduled_list_scopes_share_filters(sender_id: int | None, sender_name: str | None) -> None:
-    filters = {"sender_id": sender_id, "sender_name": sender_name, "topic_id": 0, "since_utc": 0, "until_utc": 10}
+@pytest.mark.parametrize("sender_id", [0, None])
+def test_scheduled_list_scopes_share_filters(sender_id: int | None) -> None:
+    filters = {"sender_id": sender_id, "topic_id": 0, "since_utc": 0, "until_utc": 10}
     local_sql, local_params = build_scheduled_list_query(_ListRequest(**filters))
     global_sql, global_params = build_scheduled_global_list_query(limit=10, direction="newest", dialog_id=17, **filters)
 
@@ -45,20 +44,20 @@ def test_scheduled_list_scopes_share_filters(sender_id: int | None, sender_name:
 
 def test_scheduled_list_builder_has_explicit_clauses_and_bound_values() -> None:
     sql, params = build_scheduled_list_query(
-        _ListRequest(sender_name="100% real_name\\here", topic_id=4),
+        _ListRequest(sender_id=7, topic_id=4),
         scheduled_now=1_700_000_000,
     )
 
     assert "WHERE sm.dialog_id = :dialog_id" in sql
     assert "sm.message_state IN ('scheduled', 'unknown_missing')" in sql
     assert "scheduled_now" not in params
-    assert "sm.sender_first_name LIKE :sender_name_pattern" in sql
+    assert "sm.sender_id = :filter_sender_id" in sql
     assert "sm.forum_topic_id = :topic_id" in sql
     assert "100% real_name" not in sql
     assert params == {
         "dialog_id": 17,
         "limit": 10,
-        "sender_name_pattern": "%100\\% real\\_name\\\\here%",
+        "filter_sender_id": 7,
         "topic_id": 4,
     }
 

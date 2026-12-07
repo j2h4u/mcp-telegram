@@ -14,7 +14,6 @@ from typing import TypedDict, cast
 from .dialog_identity import read_dialog_identities
 from .entity_profile.reader import common_chat_dialog_id, read_common_chats
 
-_ENTITY_BY_USERNAME_SQL = "SELECT id, name, username, name_normalized FROM entities WHERE username = ? COLLATE NOCASE"
 _TRACE_ACCOUNT_BY_ID_SQL = "SELECT id, name, username, name_normalized FROM entities WHERE id = ?"
 _TRACE_ACCOUNT_NAMES_SQL = "SELECT id, name FROM entities WHERE id > 0 AND name IS NOT NULL"
 _TRACE_ACCOUNT_NAMES_NORMALIZED_SQL = (
@@ -259,11 +258,6 @@ def _apply_trace_query_bounds(
 
 def account_by_id(conn: sqlite3.Connection, account_id: int) -> Mapping[str, object] | None:
     row = _one(conn.execute(_TRACE_ACCOUNT_BY_ID_SQL, (account_id,)))
-    return None if row is None else _mapping(row)
-
-
-def account_by_username(conn: sqlite3.Connection, username: str) -> Mapping[str, object] | None:
-    row = _one(conn.execute(_ENTITY_BY_USERNAME_SQL, (username,)))
     return None if row is None else _mapping(row)
 
 

@@ -65,6 +65,7 @@ from .scheduled_projection import (
     scheduled_row_to_wire,
     scheduled_summary_by_dialog,
 )
+from .sender_identity import SenderResolution, resolve_sender, resolve_sender_from_reader
 from .sqlite_projection import (
     _COLLECT_UNREAD_DIALOG_CANDIDATES_SQL,
     _COLLECT_UNREAD_DIALOGS_WITH_COUNTS_SQL,
@@ -2245,7 +2246,6 @@ class ReadingService:
                     anchor_dialog_id=anchor.anchor_dialog_id if anchor is not None else None,
                     anchor_message_id=anchor.message_id if anchor is not None else None,
                     sender_id=request.sender_id,
-                    sender_name=request.sender_name,
                     topic_id=request.topic_id,
                     since_utc=request.since_utc,
                     until_utc=request.until_utc,
@@ -2449,7 +2449,6 @@ class ReadingService:
                 dialog_id=req.dialog_id,
                 topic_id=req.topic_id,
                 sender_id=req.sender_id,
-                sender_name=req.sender_name,
                 since_utc=req.since_utc,
                 until_utc=req.until_utc,
             )
@@ -3035,15 +3034,41 @@ class ReadingService:
             return _read_request_error_response(exc)
         return request, selector
 
-    async def _list_messages(self, request: _ListMessagesRequest, selector: DialogSelector | None) -> dict:
-        """Return retained messages from sync.db without acquiring Telegram facts."""
+    async def _resolve_sender(self, name: str) -> SenderResolution:
+        path = self._deps.sync_db_path
+        if path is not None:
+            return await asyncio.to_thread(resolve_sender_from_reader, path, self._deps.self_id, name)
+        return resolve_sender(self._conn, self._deps.self_id, name)
+
+    def _list_messages_validation_error(self, request: _ListMessagesRequest) -> dict | None:
         if request.read_scope not in {"dialog", "all_dialogs"}:
             return {"ok": False, "error": "invalid_read_scope", "message": "read_scope must be dialog or all_dialogs"}
         if request.read_scope == "all_dialogs":
+            if request.message_state != "scheduled" or request.all_dialogs_has_selector or request.unread:
+                return self._list_all_dialogs_scheduled(request)
+            return None
+        return self._scheduled_list_filter_error(request) or request.context_filter_error()
+
+    async def _list_messages(self, request: _ListMessagesRequest, selector: DialogSelector | None) -> dict:
+        """Return retained messages from sync.db without acquiring Telegram facts."""
+        validation_error = self._list_messages_validation_error(request)
+        if validation_error is not None:
+            return validation_error
+        if request.sender_name is not None and request.sender_id is None:
+            sender = await self._resolve_sender(request.sender_name)
+            if sender.sender_id is None:
+                return {
+                    "ok": False,
+                    "error": "ambiguous_sender" if sender.candidate_ids else "sender_not_found",
+                    "message": "Sender is ambiguous in the local directory."
+                    if sender.candidate_ids
+                    else "Sender is not in the local directory.",
+                    "candidate_ids": list(sender.candidate_ids),
+                    "required_action": "Retry with a numeric sender ID.",
+                }
+            request = dataclasses.replace(request, sender_id=sender.sender_id, sender_name=None)
+        if request.read_scope == "all_dialogs":
             return self._list_all_dialogs_scheduled(request)
-        state_error = self._scheduled_list_filter_error(request)
-        if state_error is not None:
-            return state_error
         assert selector is not None
         return await self._list_messages_resolved(request, selector)
 
@@ -3089,9 +3114,6 @@ class ReadingService:
         if direction not in ("newest", "oldest"):
             direction = "newest"
 
-        context_error = request.context_filter_error()
-        if context_error is not None:
-            return context_error
         resolver = self._deps.resolve_dialog_id
         with timing_phase("resolution"):
             resolved = await resolver(selector)

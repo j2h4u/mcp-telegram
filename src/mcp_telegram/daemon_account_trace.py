@@ -19,7 +19,6 @@ from .account_trace_sqlite import (
     TraceMessageQueryRequest,
     access_lost_dialog_ids,
     account_by_id,
-    account_by_username,
     account_directory_names,
     apply_trace_dialog_identities,
     common_chat_ids,
@@ -49,6 +48,7 @@ from .flood import TelegramRpcThrottled, _raise_if_latched
 from .hydration_queue import HydrationPriority
 from .linked_chat_fact import LinkedChatState
 from .linked_chat_fact import read_fact as read_linked_chat_fact
+from .local_entity_username import local_username_candidates
 from .media_fact import decode_media_fact
 from .message_content import MessageSnapshot, project_message_content
 from .message_contracts import ExtractedMessage
@@ -427,16 +427,17 @@ class DaemonAccountTraceService:
         if lookup.mode == "missing":
             return _unresolved_trace_account(query=lookup.query, resolution_source="missing_account")
 
-        if lookup.mode == "username":
+        if lookup.mode in ("username", "fuzzy"):
             username = str(lookup.query)
             row = _resolve_trace_account_by_username(self._deps.conn, username)
-            if row is None and coverage_goal == "best_effort_visible":
-                return await self._resolve_trace_username(username)
-            return (
-                row
-                if row is not None
-                else _unresolved_trace_account(query=username, resolution_source="username_not_in_local_archive")
-            )
+            if row is not None:
+                return row
+            if lookup.mode == "username":
+                return (
+                    await self._resolve_trace_username(username)
+                    if coverage_goal == "best_effort_visible"
+                    else _unresolved_trace_account(query=username, resolution_source="username_not_in_local_archive")
+                )
 
         return _resolve_trace_account_by_fuzzy(
             self._deps.conn,
@@ -1247,9 +1248,19 @@ def _resolve_trace_account_by_id(
 
 
 def _resolve_trace_account_by_username(conn: sqlite3.Connection, username: str) -> dict | None:
-    row = account_by_username(conn, username)
-    if row is None:
+    ids = local_username_candidates(conn, username)
+    if len(ids) == 0:
         return None
+    if len(ids) > 1:
+        return _unresolved_trace_account(
+            query=username,
+            resolution_source="entities_username_candidates",
+            candidate_ids=list(ids),
+            confidence="ambiguous",
+        )
+    (account_id,) = ids
+    row = account_by_id(conn, account_id)
+    assert row is not None
     return _trace_account_from_entity_row(cast(Mapping[str, object], row), resolution_source="entities_username")
 
 

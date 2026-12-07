@@ -16,7 +16,6 @@ from typing import cast
 
 from mcp_telegram.reading.sqlite_projection import (
     _EFFECTIVE_SENDER_ID_EXPR,
-    _SENDER_NAME_FILTER_SQL,
     _build_list_messages_query,
     _ListMessagesDbRequest,
     message_sent_at,
@@ -157,28 +156,6 @@ def test_sender_id_filter() -> None:
     assert params["filter_sender_id"] == 42
 
 
-def test_sender_name_filter() -> None:
-    """sender_name adds a LIKE condition with wildcards."""
-    sql, params = _build_list_messages_query(_build_list_messages_query_req(sender_name="Alice"))
-    assert f"{_SENDER_NAME_FILTER_SQL} LIKE :sender_name_pattern ESCAPE '\\' COLLATE NOCASE" in sql
-    assert params["sender_name_pattern"] == "%Alice%"
-
-
-def test_sender_name_like_escapes_special_chars() -> None:
-    """%, _, and \\ in sender_name are escaped so they match literally."""
-    sql, params = _build_list_messages_query(_build_list_messages_query_req(sender_name="100% real_name\\here"))
-    assert "ESCAPE '\\'" in sql
-    assert params["sender_name_pattern"] == "%100\\% real\\_name\\\\here%"
-
-
-def test_sender_id_takes_precedence_over_name() -> None:
-    """When both sender_id and sender_name are provided, sender_id wins."""
-    sql, params = _build_list_messages_query(_build_list_messages_query_req(sender_id=42, sender_name="Alice"))
-    assert f"{_EFFECTIVE_SENDER_ID_EXPR} = :filter_sender_id" in sql
-    assert "LIKE" not in sql and "sender_name_pattern" not in params
-    assert params["filter_sender_id"] == 42
-
-
 # ---------------------------------------------------------------------------
 # Topic filter
 # ---------------------------------------------------------------------------
@@ -228,15 +205,6 @@ def test_all_filters_combined() -> None:
     assert params["unread_after_id"] == 300
     assert params["anchor_msg_id"] == 500
     assert "ORDER BY m.sent_at ASC, m.message_id ASC" in sql
-
-
-def test_topic_and_sender_name_combined() -> None:
-    """topic_id + sender_name produce correct stacking."""
-    sql, params = _build_list_messages_query(_build_list_messages_query_req(limit=10, sender_name="Bob", topic_id=3))
-    assert "LIKE" in sql and "ESCAPE" in sql
-    assert "forum_topic_id = :topic_id" in sql
-    assert params["sender_name_pattern"] == "%Bob%"
-    assert params["topic_id"] == 3
 
 
 # ---------------------------------------------------------------------------
@@ -292,7 +260,7 @@ def test_limit_is_always_last_clause() -> None:
     for kwargs in [
         {"sender_id": 1},
         {"topic_id": 2, "anchor_msg_id": 3},
-        {"unread_after_id": 4, "sender_name": "X"},
+        {"unread_after_id": 4, "sender_id": 1},
         {},
     ]:
         sql, params = _build_list_messages_query(_build_list_messages_query_req(limit=50, **kwargs))

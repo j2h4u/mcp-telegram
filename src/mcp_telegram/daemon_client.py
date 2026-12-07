@@ -366,7 +366,7 @@ class DaemonConnection:
             navigation: Opaque cursor token from a previous next_navigation response.
             direction: Internal page-selection direction; response presentation is chronological.
             sender_id: Filter messages by sender id (sync.db: AND clause, on-demand: from_user=).
-            sender_name: Filter by sender name (case-insensitive LIKE, sync.db only).
+            sender_name: Resolve a local sender name or username to an author ID.
             topic_id: Filter by forum topic id.
             unread_after_id: Return only messages with message_id > this value.
             unread: If True, daemon resolves read_inbox_max_id as unread_after_id.

@@ -111,12 +111,12 @@ DIALOG_IDENTITY_ROLE_FUNCTIONS: Mapping[str, Mapping[str, frozenset[str]]] = {
 ENTITY_IDENTITY_ROLE_FUNCTIONS: Mapping[str, Mapping[str, frozenset[str]]] = {
     "chat_export.py": {"_identity": frozenset({"name", "username"})},
     "account_trace_sqlite.py": {
-        name: frozenset({"name", "username", "type"})
-        for name in ("account_by_id", "account_by_username", "account_directory_names")
+        name: frozenset({"name", "username", "type"}) for name in ("account_by_id", "account_directory_names")
     },
+    "local_entity_username.py": {"local_username_candidates": frozenset({"username"})},
     "entity_profile/repository.py": {"_read_entity_stub": frozenset({"type", "name", "username"})},
     "daemon_api.py": {
-        "_resolve_entity": frozenset({"name", "username", "type"}),
+        "DaemonAPIServer._resolve_entity_username": frozenset({"name", "username", "type"}),
         "_ResolverEntityCache.get": frozenset({"name", "username", "type"}),
         "_ResolverEntityCache.get_by_username": frozenset({"name", "username", "type"}),
     },

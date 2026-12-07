@@ -1238,7 +1238,7 @@ class ListMessages(ToolArgs):
     sender: str | None = Field(
         default=None,
         max_length=500,
-        description="Filter by sender name (fuzzy match, case-insensitive).",
+        description="Filter by local sender identity: numeric ID, username, or name (case-insensitive fuzzy match). Ambiguous or unknown names require an ID.",
     )
     topic: str | None = Field(
         default=None,
@@ -1633,6 +1633,13 @@ def _list_messages_error_result(
 
 def _list_messages_structured_error_content(response: dict) -> dict[str, object] | None:
     error = response.get("error")
+    if error in {"sender_not_found", "ambiguous_sender"}:
+        return {
+            "error": error,
+            "message": response.get("message", ""),
+            "required_action": response.get("required_action"),
+            "candidate_ids": response.get("candidate_ids", []),
+        }
     if error != "local_context_unavailable":
         return None
     return {
