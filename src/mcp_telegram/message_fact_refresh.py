@@ -38,11 +38,9 @@ _ReactionCandidate = tuple[int, int, int, str | None]
 _REACTION_CANDIDATES_SQL = """
 {requested_cte}
 SELECT m.dialog_id, m.message_id, a.generation, d.next_offset
-FROM messages m
-JOIN synced_dialogs sd ON sd.dialog_id = m.dialog_id
-JOIN full_history_enrollment fhe ON fhe.dialog_id = sd.dialog_id AND fhe.enabled = 1
-JOIN message_reaction_aggregate_state a ON a.dialog_id=m.dialog_id AND a.message_id=m.message_id
-LEFT JOIN message_reaction_event_status d ON d.dialog_id=m.dialog_id AND d.message_id=m.message_id
+{candidate_from}
+LEFT JOIN message_reaction_event_status d ON d.dialog_id=a.dialog_id AND d.message_id=a.message_id
+CROSS JOIN messages m ON m.dialog_id=a.dialog_id AND m.message_id=a.message_id
 WHERE sd.status = 'synced'
   AND a.can_see_list IS NOT 0
   AND NOT EXISTS (
@@ -56,7 +54,6 @@ WHERE sd.status = 'synced'
        OR d.status = 'stale'
        OR (d.status IN ('partial','unavailable') AND d.next_attempt_at IS NOT NULL
            AND d.next_attempt_at <= ?))
-  {requested_filter}
 ORDER BY
   CASE
     WHEN d.status = 'partial' AND d.next_offset IS NOT NULL THEN 0
@@ -615,13 +612,23 @@ def _excluded_sibling_count(excluded: frozenset[WorkRevision], kind: DemandKind,
 
 def _reaction_candidates_query(*, keys: Sequence[tuple[int, int]] | None = None) -> tuple[str, tuple[int, ...]]:
     if not keys:
-        return _REACTION_CANDIDATES_SQL.format(requested_cte="", requested_filter=""), ()
+        return _REACTION_CANDIDATES_SQL.format(
+            requested_cte="",
+            candidate_from="FROM synced_dialogs sd "
+            "CROSS JOIN full_history_enrollment fhe ON fhe.dialog_id=sd.dialog_id AND fhe.enabled=1 "
+            "CROSS JOIN message_reaction_aggregate_state a ON a.dialog_id=sd.dialog_id",
+        ), ()
     values = ",".join("(?,?)" for _ in keys)
     params = tuple(value for key in keys for value in key)
     return (
         _REACTION_CANDIDATES_SQL.format(
-            requested_cte=f"WITH requested(dialog_id,message_id) AS (VALUES {values})",
-            requested_filter="AND (m.dialog_id,m.message_id) IN (SELECT dialog_id,message_id FROM requested)",
+            requested_cte=f"WITH supplied(dialog_id,message_id) AS (VALUES {values}), "
+            "requested AS (SELECT DISTINCT dialog_id,message_id FROM supplied)",
+            candidate_from="FROM requested "
+            "CROSS JOIN message_reaction_aggregate_state a "
+            "ON a.dialog_id=requested.dialog_id AND a.message_id=requested.message_id "
+            "CROSS JOIN synced_dialogs sd ON sd.dialog_id=a.dialog_id "
+            "CROSS JOIN full_history_enrollment fhe ON fhe.dialog_id=sd.dialog_id AND fhe.enabled=1",
         ),
         params,
     )
