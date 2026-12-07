@@ -39,34 +39,33 @@ _REACTION_CANDIDATES_SQL = """
 {requested_cte}
 SELECT m.dialog_id, m.message_id, a.generation, d.next_offset
 {candidate_from}
-LEFT JOIN message_reaction_event_status d ON d.dialog_id=a.dialog_id AND d.message_id=a.message_id
+CROSS JOIN message_reaction_aggregate_state a ON a.dialog_id=d.dialog_id AND a.message_id=d.message_id
 CROSS JOIN messages m ON m.dialog_id=a.dialog_id AND m.message_id=a.message_id
 WHERE sd.status = 'synced'
   AND a.can_see_list IS NOT 0
-  AND NOT EXISTS (
-      SELECT 1 FROM dialogs directory
-      WHERE directory.dialog_id=m.dialog_id AND directory.type='channel'
-  )
   AND m.is_deleted = 0
   AND (a.aggregate_row_count > 0
        OR d.status IN ('partial','unavailable'))
-  AND (d.dialog_id IS NULL OR d.aggregate_generation < a.generation
-       OR d.status = 'stale'
-       OR (d.status IN ('partial','unavailable') AND d.next_attempt_at IS NOT NULL
-           AND d.next_attempt_at <= ?))
+  AND d.aggregate_generation = a.generation
+  AND (d.status='stale' OR (d.status IN ('partial','unavailable') AND d.next_attempt_at IS NOT NULL))
+  AND COALESCE(d.next_attempt_at, 0) {time_comparison} ?
 ORDER BY
+  {order_by}
+LIMIT ?
+"""
+
+_REACTION_DUE_ORDER = """
   CASE
     WHEN d.status = 'partial' AND d.next_offset IS NOT NULL THEN 0
-    WHEN d.dialog_id IS NULL OR d.aggregate_generation < a.generation OR d.status = 'stale' THEN 1
+    WHEN d.status = 'stale' THEN 1
     ELSE 2
   END,
   CASE
-    WHEN d.dialog_id IS NULL OR d.aggregate_generation < a.generation OR d.status = 'stale' THEN 0
+    WHEN d.status = 'stale' THEN 0
     ELSE COALESCE(d.next_attempt_at, 0)
   END,
   COALESCE(d.checked_at, 0),
   m.sent_at DESC, m.dialog_id, m.message_id
-LIMIT ?
 """
 
 _READ_AT_ELIGIBILITY_SQL = """
@@ -256,7 +255,7 @@ class MessageFactRefreshDemandAdapter(DurableDemandAdapter):
         )
         candidates = _reaction_candidates(
             conn,
-            stale_before_utc=2**63 - 1,
+            stale_before_utc=int(now),
             limit=limit,
             keys=None if target is None else [_parse_work_target(target, "reaction")],
         )
@@ -272,7 +271,46 @@ class MessageFactRefreshDemandAdapter(DurableDemandAdapter):
                 return selected, future_reaction
             if delayed and future_reaction is None:
                 future_reaction = self._revisioned_reaction_candidate(dialog_id, message_id, generation, offset)
+        if target is None and future_reaction is None:
+            future_reaction = self._next_future_reaction(conn, now, excluded)
         return None, future_reaction
+
+    def _next_future_reaction(
+        self, conn: sqlite3.Connection, now: float, excluded: frozenset[WorkRevision]
+    ) -> tuple[WorkRevision, str, _ReactionCandidate] | None:
+        if (
+            conn.execute(
+                "SELECT 1 FROM message_reaction_event_status "
+                "WHERE status IN ('stale','partial','unavailable') AND next_attempt_at > ? LIMIT 1",
+                (now,),
+            ).fetchone()
+            is None
+        ):
+            return None
+        best: tuple[WorkRevision, str, _ReactionCandidate] | None = None
+        best_release = float("inf")
+        probe_count = _excluded_sibling_count(excluded, self.demand_kind, self._account_id) + 1
+        dialogs = cast(
+            list[tuple[int]],
+            conn.execute(
+                "SELECT sd.dialog_id FROM synced_dialogs sd "
+                "JOIN full_history_enrollment fhe ON fhe.dialog_id=sd.dialog_id AND fhe.enabled=1 "
+                "WHERE sd.status='synced'"
+            ).fetchall(),
+        )
+        for (dialog_id,) in dialogs:
+            candidates = _reaction_candidates(
+                conn, stale_before_utc=int(now), limit=probe_count, future_dialog=dialog_id
+            )
+            for candidate in candidates:
+                selected = self._revisioned_reaction_candidate(*candidate)
+                if selected[0] in excluded:
+                    continue
+                release = self._reaction_selection_release(conn, candidate)
+                if release < best_release:
+                    best, best_release = selected, release
+                break
+        return best
 
     def _revisioned_reaction_candidate(
         self, dialog_id: int, message_id: int, generation: int, offset: str | None
@@ -610,14 +648,24 @@ def _excluded_sibling_count(excluded: frozenset[WorkRevision], kind: DemandKind,
     return sum(revision.key.demand_kind is kind and revision.key.account_id == account_id for revision in excluded)
 
 
-def _reaction_candidates_query(*, keys: Sequence[tuple[int, int]] | None = None) -> tuple[str, tuple[int, ...]]:
+def _reaction_candidates_query(
+    *, keys: Sequence[tuple[int, int]] | None = None, future_dialog: int | None = None
+) -> tuple[str, tuple[int, ...]]:
     if not keys:
+        dialog_filter = " AND sd.dialog_id=?" if future_dialog is not None else ""
         return _REACTION_CANDIDATES_SQL.format(
             requested_cte="",
             candidate_from="FROM synced_dialogs sd "
             "CROSS JOIN full_history_enrollment fhe ON fhe.dialog_id=sd.dialog_id AND fhe.enabled=1 "
-            "CROSS JOIN message_reaction_aggregate_state a ON a.dialog_id=sd.dialog_id",
-        ), ()
+            "AND NOT EXISTS (SELECT 1 FROM dialogs directory "
+            "WHERE directory.dialog_id=sd.dialog_id AND directory.type='channel') "
+            "CROSS JOIN message_reaction_event_status d INDEXED BY idx_reaction_detail_pending_due "
+            f"ON d.dialog_id=sd.dialog_id{dialog_filter}",
+            time_comparison=">" if future_dialog is not None else "<=",
+            order_by="COALESCE(d.next_attempt_at, 0), d.message_id"
+            if future_dialog is not None
+            else _REACTION_DUE_ORDER,
+        ), (() if future_dialog is None else (future_dialog,))
     values = ",".join("(?,?)" for _ in keys)
     params = tuple(value for key in keys for value in key)
     return (
@@ -625,10 +673,14 @@ def _reaction_candidates_query(*, keys: Sequence[tuple[int, int]] | None = None)
             requested_cte=f"WITH supplied(dialog_id,message_id) AS (VALUES {values}), "
             "requested AS (SELECT DISTINCT dialog_id,message_id FROM supplied)",
             candidate_from="FROM requested "
-            "CROSS JOIN message_reaction_aggregate_state a "
-            "ON a.dialog_id=requested.dialog_id AND a.message_id=requested.message_id "
-            "CROSS JOIN synced_dialogs sd ON sd.dialog_id=a.dialog_id "
-            "CROSS JOIN full_history_enrollment fhe ON fhe.dialog_id=sd.dialog_id AND fhe.enabled=1",
+            "CROSS JOIN message_reaction_event_status d "
+            "ON d.dialog_id=requested.dialog_id AND d.message_id=requested.message_id "
+            "CROSS JOIN synced_dialogs sd ON sd.dialog_id=d.dialog_id "
+            "CROSS JOIN full_history_enrollment fhe ON fhe.dialog_id=sd.dialog_id AND fhe.enabled=1 "
+            "AND NOT EXISTS (SELECT 1 FROM dialogs directory "
+            "WHERE directory.dialog_id=sd.dialog_id AND directory.type='channel')",
+            time_comparison="<=",
+            order_by=_REACTION_DUE_ORDER,
         ),
         params,
     )
@@ -640,8 +692,9 @@ def _reaction_candidates(
     stale_before_utc: int,
     limit: int,
     keys: Sequence[tuple[int, int]] | None = None,
+    future_dialog: int | None = None,
 ) -> list[tuple[int, int, int, str | None]]:
-    query, key_params = _reaction_candidates_query(keys=keys)
+    query, key_params = _reaction_candidates_query(keys=keys, future_dialog=future_dialog)
     rows = cast(
         list[tuple[object, ...]],
         conn.execute(query, (*key_params, stale_before_utc, limit)).fetchall(),

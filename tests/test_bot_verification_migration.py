@@ -88,7 +88,7 @@ def test_bot_verification_migration_preserves_profiles_and_history(
         assert json.loads(events[1][2])["verifier_settings"]["custom_description"]["text"] == "другой"
         assert json.loads(events[2][1]) == verification
         assert [(row[3], row[4], row[5]) for row in events] == [(1, 102, "rpc"), (2, 102, "rpc"), (3, 102, "rpc")]
-        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone() == (109,)
+        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone() == (sync_db._CURRENT_SCHEMA_VERSION,)
 
 
 def test_bot_verification_migration_rolls_back_on_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

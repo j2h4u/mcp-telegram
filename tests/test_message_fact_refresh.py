@@ -112,6 +112,11 @@ def _make_db(path: str | Path = ":memory:") -> sqlite3.Connection:
             next_attempt_at INTEGER,
             PRIMARY KEY (dialog_id, message_id)
         ) WITHOUT ROWID;
+        CREATE INDEX idx_reaction_detail_pending_due
+        ON message_reaction_event_status(dialog_id, COALESCE(next_attempt_at, 0), message_id)
+        WHERE status='stale' OR (status IN ('partial','unavailable') AND next_attempt_at IS NOT NULL);
+        CREATE INDEX idx_message_reaction_detail_due
+        ON message_reaction_event_status(status, next_attempt_at, aggregate_generation);
         CREATE TABLE read_date_expiry_state (
             singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
             expired_through_sent_at INTEGER,
@@ -773,6 +778,103 @@ def test_reaction_candidates_do_not_scan_unrelated_messages() -> None:
     conn.close()
 
 
+@pytest.mark.parametrize("background_status", ["complete", "partial"])
+def test_reaction_selection_skips_large_completed_and_future_history(background_status: str) -> None:
+    conn = _make_db()
+    _seed_reaction_candidates(conn, count=10001)
+    conn.execute(
+        "UPDATE message_reaction_event_status SET status=?, next_attempt_at=1000, next_offset='resume' "
+        "WHERE message_id>1",
+        (background_status,),
+    )
+    conn.commit()
+    adapter = _message_adapter(
+        MessageFactRefreshDeps(
+            conn,
+            cast(ReactionDetailRefresher, object()),
+            cast(TelegramReadReceiptGateway, object()),
+            writer=inline_writer(conn),
+        ),
+        _policy(read_at_max=0),
+    )
+    callbacks = 0
+
+    def count_work() -> int:
+        nonlocal callbacks
+        callbacks += 1
+        return 0
+
+    conn.set_progress_handler(count_work, 100)
+    status = adapter.status(100)
+    assert status is not None and status.selected is not None
+    assert status.selected.key.target == "reaction:1:1"
+    assert callbacks < 30
+    conn.set_progress_handler(None, 0)
+    conn.execute("UPDATE message_reaction_event_status SET status='complete' WHERE message_id=1")
+    conn.commit()
+    callbacks = 0
+    conn.set_progress_handler(count_work, 100)
+    status = adapter.status(100)
+    if background_status == "partial":
+        assert status is not None and status.release_at == 1000
+        assert status.selected is not None and status.selected.key.target == "reaction:1:2"
+    else:
+        assert status is None
+    assert callbacks < 30
+    conn.close()
+
+
+def test_no_future_reaction_skips_per_dialog_probes() -> None:
+    conn = _make_db()
+    conn.executemany("INSERT INTO synced_dialogs VALUES (?, 'synced', NULL)", ((i,) for i in range(1, 101)))
+    conn.executemany(
+        "INSERT INTO full_history_enrollment(dialog_id,enabled,updated_at) VALUES (?,1,0)",
+        ((i,) for i in range(1, 101)),
+    )
+    queries: list[str] = []
+    conn.set_trace_callback(queries.append)
+    adapter = _message_adapter(
+        MessageFactRefreshDeps(
+            conn,
+            cast(ReactionDetailRefresher, object()),
+            cast(TelegramReadReceiptGateway, object()),
+            writer=inline_writer(conn),
+        ),
+        _policy(read_at_max=0),
+    )
+    assert adapter.status(100) is None
+    assert sum("SELECT 1 FROM message_reaction_event_status WHERE status IN" in sql for sql in queries) == 1
+    assert not any("d.dialog_id=sd.dialog_id AND sd.dialog_id=" in sql for sql in queries)
+    conn.close()
+
+
+def test_future_reaction_selection_skips_excluded_revision_and_revalidates_target() -> None:
+    conn = _make_db()
+    _seed_reaction_candidates(conn, count=3)
+    conn.executemany(
+        "UPDATE message_reaction_event_status SET status='partial', next_attempt_at=? WHERE message_id=?",
+        [(120, 1), (130, 2), (140, 3)],
+    )
+    conn.commit()
+    adapter = _message_adapter(
+        MessageFactRefreshDeps(
+            conn,
+            cast(ReactionDetailRefresher, object()),
+            cast(TelegramReadReceiptGateway, object()),
+            writer=inline_writer(conn),
+        ),
+        _policy(read_at_max=0),
+    )
+    first = adapter.status(100)
+    assert first is not None and first.selected is not None and first.release_at == 120
+    second = adapter.status(100, excluded=frozenset({first.selected}))
+    assert second is not None and second.selected is not None and second.release_at == 130
+    assert second.selected.key.target == "reaction:1:2"
+    assert adapter.status(100, target="reaction:1:1") is None
+    assert adapter.status(120, target="reaction:1:1") is not None
+    conn.close()
+
+
 def test_read_at_status_uses_one_release_query_per_selection() -> None:
     conn = _make_db()
     conn.executescript(
@@ -886,6 +988,10 @@ async def test_frozen_reaction_upper_and_claim_revalidation() -> None:
     conn.commit()
     await _run_message_adapter(adapter, limit=1)
     conn.execute("INSERT INTO message_reaction_aggregate_state VALUES (1, 257, 2, 1, 257, 'history', 1, 1, NULL)")
+    conn.execute(
+        "INSERT INTO message_reaction_event_status "
+        "(dialog_id, message_id, aggregate_generation, status, next_attempt_at) VALUES (1, 257, 2, 'stale', 0)"
+    )
     conn.execute("INSERT INTO messages VALUES (1, 257, 257, 0, NULL, 0)")
     conn.commit()
     conn.commit()
@@ -906,6 +1012,7 @@ async def test_frozen_reaction_upper_and_claim_revalidation() -> None:
         "next_attempt_at=1, aggregate_generation=1 WHERE dialog_id=1 AND message_id=1"
     )
     conn.execute("UPDATE message_reaction_aggregate_state SET generation=3 WHERE dialog_id=1 AND message_id=1")
+    conn.execute("UPDATE message_reaction_event_status SET aggregate_generation=3 WHERE dialog_id=1 AND message_id=1")
     conn.execute(
         "UPDATE message_reaction_event_status SET status='partial', next_attempt_at=200 "
         "WHERE dialog_id=1 AND message_id=2"
