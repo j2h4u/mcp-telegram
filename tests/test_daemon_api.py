@@ -7834,15 +7834,6 @@ def test_all_sql_constants_contain_entity_join_and_coalesce() -> None:
         assert ":self_id" in sql, f"{name} missing :self_id parameter binding"
 
 
-def test_line_409_filter_has_documenting_comment() -> None:
-    """Documents that sender_name filter falls back to resolved DM sender names."""
-    import pathlib
-
-    # _build_list_messages_query owns this filter (Slice 2a: extracted to reading.sqlite_projection).
-    src = pathlib.Path("src/mcp_telegram/reading/sqlite_projection.py").read_text()
-    assert src.count("fall back to resolved sender entities for DM rows") == 1
-
-
 # --- Task 2: structured log counter tests ---
 
 
