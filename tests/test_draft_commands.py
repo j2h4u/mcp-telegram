@@ -598,6 +598,85 @@ async def test_real_snapshot_owner_and_adapter_share_command_budgets(harness: _H
     )
 
 
+async def test_superseded_preflight_is_distinct_from_incomplete_snapshot(harness: _Harness) -> None:  # noqa: PLR0915
+    harness.set_remote("current")
+    harness.publish()
+    mode = "superseded"
+    supersede_after_write = False
+
+    async def client(request: object) -> object:
+        nonlocal mode
+        if isinstance(request, GetAllDraftsRequest):
+            if mode == "superseded":
+                harness.clock += 1
+                at = datetime.fromtimestamp(harness.clock, UTC)
+                update = types.UpdateDraftMessage(types.PeerUser(200), types.DraftMessage("newer", at))
+                observation = normalize_update_draft(
+                    update, account_id=100, source=DraftObservationSource.REALTIME, observed_at=at
+                )
+                assert observation is not None
+                assert harness.repository.apply_realtime(observation).accepted
+            if mode == "incomplete":
+                return types.UpdatesTooLong()
+            at = datetime.fromtimestamp(harness.clock + 1, UTC)
+            update = types.UpdateDraftMessage(types.PeerUser(200), types.DraftMessage("newer", at))
+            return types.Updates([update], [], [], at, 1)
+        result = await harness(request)
+        if supersede_after_write:
+            mode = "superseded"
+        return result
+
+    draft_owner = DraftMessageOwner(
+        client, harness.repository, asyncio.Event(), UpdateProcessingBarrier(), writer=inline_writer(harness.conn)
+    )
+    await draft_owner.bind_account(100)
+    owner = DraftCommandOwner(
+        client,
+        harness.conn,
+        writer=inline_writer(harness.conn),
+        account_id=100,
+        resolve_peer=harness.resolve_peer,
+        preflight=draft_owner.refresh_for_mutation,
+        request_recovery=draft_owner.request_recovery,
+    )
+    request = harness.command("update", "raced", text="replacement")
+    result = await owner.execute(request)
+    assert result["error"] == "draft_preflight_superseded"
+    assert result["mutation_dispatched"] is False and "Retry the same command" in str(result["message"])
+    assert cast(dict[str, object], result["current"])["uncertain"] is False
+    assert harness.requests == [] and read_draft_operation(harness.conn, 100, "raced") is None
+
+    harness.conn.execute("UPDATE draft_projection_runtime SET recovery_due_at=?", (int(time.time()),))
+    harness.conn.commit()
+    mode = "incomplete"
+    incomplete = await owner.execute(request)
+    assert incomplete["error"] == "draft_state_unknown"
+    assert incomplete["mutation_dispatched"] is False and harness.requests == []
+    assert read_draft_operation(harness.conn, 100, "raced") is None
+
+    mode = "complete"
+    conflict = await owner.execute(request)
+    assert conflict["error"] == "version_conflict" and harness.requests == []
+    request["expected_version"] = read_current_draft(harness.conn, harness.scope).expected_version
+    allowed = await owner.execute(request)
+    assert allowed["outcome"] == "acknowledged" and len(harness.requests) == 1
+    owner = DraftCommandOwner(
+        client,
+        harness.conn,
+        writer=inline_writer(harness.conn),
+        account_id=100,
+        resolve_peer=harness.resolve_peer,
+        preflight=draft_owner.refresh_for_mutation,
+        postflight=draft_owner.refresh_after_mutation,
+        request_recovery=draft_owner.request_recovery,
+    )
+    supersede_after_write = True
+    acknowledged = await owner.execute(harness.command("update", "postflight-race", text="another"))
+    assert acknowledged["outcome"] == "acknowledged" and acknowledged["mutation_dispatched"] is True
+    assert cast(dict[str, object], acknowledged["verification"])["status"] == "unverified"
+    assert len(harness.requests) == 2
+
+
 async def test_cancel_after_ack_checkpoint_finalizes_interrupted_receipt(
     harness: _Harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:

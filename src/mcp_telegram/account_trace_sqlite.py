@@ -405,18 +405,20 @@ def visible_synced_dialog_ids(conn: sqlite3.Connection) -> list[int]:
     ]
 
 
-def existing_message_bundle(
-    conn: sqlite3.Connection, *, dialog_id: int, message_id: int, fields: Sequence[str]
-) -> dict[str, object] | None:
-    row = _one(
-        conn.execute(
-            f"SELECT {', '.join(fields)} FROM messages WHERE dialog_id = ? AND message_id = ?", (dialog_id, message_id)
-        )
+def existing_message_bundle(conn: sqlite3.Connection, *, dialog_id: int, message_id: int) -> dict[str, object] | None:
+    cursor = conn.execute(
+        "SELECT dialog_id, message_id, sent_at, text, sender_id, sender_first_name, media_kind, "
+        "reply_to_msg_id, reply_count, forum_topic_id, edit_date, grouped_id, reply_to_peer_id, "
+        "out, is_service, service_action, post_author, is_deleted FROM messages "
+        "WHERE dialog_id = ? AND message_id = ?",
+        (dialog_id, message_id),
     )
+    row = _one(cursor)
     if row is None:
         return None
+    assert cursor.description is not None
     return {
-        "message": {field: _sequence(row)[index] for index, field in enumerate(fields)},
+        "message": dict(zip((column[0] for column in cursor.description), _sequence(row), strict=True)),
         "reactions": sorted(
             tuple(_sequence(item))
             for item in _rows(

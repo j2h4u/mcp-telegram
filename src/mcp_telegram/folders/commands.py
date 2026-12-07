@@ -314,12 +314,12 @@ class FolderReceiptOwner:
         except asyncio.CancelledError:
             while not task.done():
                 try:
-                    await asyncio.shield(task)
+                    await asyncio.wait({task})
                 except asyncio.CancelledError:
                     continue
             try:
                 task.result()
-            except Exception:  # noqa: BLE001 - cancellation remains authoritative after drain.
+            except BaseException:  # noqa: BLE001 - cancellation remains authoritative after drain.
                 pass
             raise
 
@@ -705,7 +705,7 @@ class FolderCommandOwner:
                 )
             )
         except asyncio.CancelledError:
-            await self._receipts._write(lambda conn: mark_not_sent(conn, binding))
+            await self._receipts._write(lambda conn: mark_unbound_not_sent(conn, binding))
             raise
         except ValueError:
             return _folder_error("operation_unresolved", "Resolve the previous folder operation first.")

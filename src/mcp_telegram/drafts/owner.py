@@ -12,7 +12,12 @@ from typing import Protocol, cast
 from mcp_telegram.delivered_update import delivered_observed_datetime, fail_delivered_update
 from mcp_telegram.demand_wiring import DemandOfferSink, offer_durable_demand
 from mcp_telegram.drafts.contracts import DraftApplyResult, DraftObservation, DraftObservationSource, SnapshotCoverage
-from mcp_telegram.drafts.ports import DraftPreflightBusyError, DraftProjectionRepository, DraftSnapshotGateway
+from mcp_telegram.drafts.ports import (
+    DraftPreflightBusyError,
+    DraftPreflightSupersededError,
+    DraftProjectionRepository,
+    DraftSnapshotGateway,
+)
 from mcp_telegram.drafts.telethon_adapter import (
     TelethonDraftSnapshotGateway,
     draft_update_event,
@@ -196,10 +201,12 @@ class DraftMessageOwner:
         try:
             coverage, observations = await gateway.fetch_all_drafts()
             result = await self._publish_snapshot(coverage, observations, claim, now)
-            return result.accepted
         except BaseException:
             await self._release_claim_owned(claim, now)
             raise
+        if result.decision == "snapshot_superseded":
+            raise DraftPreflightSupersededError("draft snapshot was superseded by newer evidence")
+        return result.accepted
 
     async def on_raw_draft_update(self, update: object) -> None:
         """Report required callback failures before Telethon can swallow them."""
