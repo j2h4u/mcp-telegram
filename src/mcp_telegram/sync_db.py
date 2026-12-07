@@ -33,7 +33,8 @@ _RICH_ELIGIBILITY_REPAIR_MIGRATION = 106
 _RETAINED_PEER_IDENTITY_MIGRATION = 107
 _RICH_CLEANUP_MIGRATION = 108
 _BOT_VERIFICATION_RICH_TEXT_MIGRATION = 109
-_CURRENT_SCHEMA_VERSION = _BOT_VERIFICATION_RICH_TEXT_MIGRATION
+_REACTION_PENDING_INDEX_MIGRATION = 110
+_CURRENT_SCHEMA_VERSION = _REACTION_PENDING_INDEX_MIGRATION
 _TODO_MEDIA_MIGRATION = 103
 _RICH_COMPOSITION_MIGRATION = 102
 _TOPIC_ATTRIBUTION_CORRECTION_MIGRATION = 101
@@ -5156,7 +5157,79 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:  # noqa: PLR0915
     if _CURRENT_SCHEMA_VERSION >= _RICH_CLEANUP_MIGRATION:
         current = _apply_migration_108(conn, current)
     current = _apply_migration_109(conn, current)
+    current = _apply_migration_110(conn, current)
     logger.info("sync_db migrations applied through version %d", _CURRENT_SCHEMA_VERSION)
+
+
+def _apply_migration_110(conn: sqlite3.Connection, current: int) -> int:
+    """Reconcile reaction receipts before indexing the pending detail queue."""
+    if _CURRENT_SCHEMA_VERSION < _REACTION_PENDING_INDEX_MIGRATION:
+        return current
+    return _apply_migration(
+        conn,
+        current,
+        _REACTION_PENDING_INDEX_MIGRATION,
+        [
+            """DELETE FROM message_reaction_events AS e
+            WHERE EXISTS (
+                SELECT 1 FROM message_reaction_aggregate_state a
+                LEFT JOIN message_reaction_event_status s USING (dialog_id, message_id)
+                WHERE a.dialog_id=e.dialog_id AND a.message_id=e.message_id
+                  AND (s.dialog_id IS NULL OR s.aggregate_generation != a.generation)
+                  AND (a.can_see_list=0 OR (a.aggregate_row_count=0 AND
+                       (s.status IS NULL OR s.status NOT IN ('partial','unavailable')))
+                       OR e.display_generation=0)
+            )""",
+            """UPDATE message_reaction_event_status AS s SET
+                aggregate_generation=a.generation,
+                detail_generation=CASE WHEN a.can_see_list=0 OR
+                    (a.aggregate_row_count=0 AND s.status NOT IN ('partial','unavailable'))
+                    THEN a.generation ELSE 0 END,
+                display_generation=CASE WHEN a.can_see_list=0 OR
+                    (a.aggregate_row_count=0 AND s.status NOT IN ('partial','unavailable'))
+                    THEN a.generation ELSE s.display_generation END,
+                published_generation=CASE WHEN a.can_see_list=0 OR
+                    (a.aggregate_row_count=0 AND s.status NOT IN ('partial','unavailable'))
+                    THEN a.generation ELSE s.published_generation END,
+                checked_at=a.observed_at,
+                status=CASE WHEN a.can_see_list=0 AND a.aggregate_row_count>0 THEN 'unavailable'
+                    WHEN a.aggregate_row_count=0 AND a.can_see_list=0 THEN 'complete'
+                    WHEN s.status IN ('partial','unavailable') THEN 'unavailable'
+                    WHEN a.aggregate_row_count=0 THEN 'complete' ELSE 'stale' END,
+                returned_count=0, staged_count=0, next_offset=NULL,
+                next_attempt_at=CASE WHEN a.can_see_list=0 THEN NULL
+                    WHEN s.status IN ('partial','unavailable') THEN s.next_attempt_at
+                    WHEN a.aggregate_row_count=0 THEN NULL ELSE a.observed_at END,
+                failure_kind=CASE WHEN a.can_see_list=0 AND a.aggregate_row_count>0 THEN 'visibility_unavailable'
+                    WHEN a.can_see_list=0 THEN NULL
+                    WHEN s.status IN ('partial','unavailable') THEN s.failure_kind
+                    ELSE NULL END
+            FROM message_reaction_aggregate_state a
+            WHERE a.dialog_id=s.dialog_id AND a.message_id=s.message_id
+              AND s.aggregate_generation != a.generation""",
+            """INSERT INTO message_reaction_event_status
+                (dialog_id,message_id,aggregate_generation,detail_generation,display_generation,
+                 published_generation,checked_at,status,returned_count,staged_count,next_offset,next_attempt_at,failure_kind)
+            SELECT a.dialog_id,a.message_id,a.generation,
+                CASE WHEN a.can_see_list=0 OR a.aggregate_row_count=0 THEN a.generation ELSE 0 END,
+                CASE WHEN a.can_see_list=0 OR a.aggregate_row_count=0 THEN a.generation ELSE
+                    COALESCE((SELECT MAX(e.display_generation) FROM message_reaction_events e
+                              WHERE e.dialog_id=a.dialog_id AND e.message_id=a.message_id),0) END,
+                CASE WHEN a.can_see_list=0 OR a.aggregate_row_count=0 THEN a.generation ELSE
+                    COALESCE((SELECT MAX(e.display_generation) FROM message_reaction_events e
+                              WHERE e.dialog_id=a.dialog_id AND e.message_id=a.message_id),0) END,
+                a.observed_at, CASE WHEN a.can_see_list=0 AND a.aggregate_row_count>0 THEN 'unavailable'
+                    WHEN a.aggregate_row_count=0 THEN 'complete' ELSE 'stale' END,
+                0,0,NULL,CASE WHEN a.can_see_list=0 OR a.aggregate_row_count=0 THEN NULL ELSE a.observed_at END,
+                CASE WHEN a.can_see_list=0 AND a.aggregate_row_count>0 THEN 'visibility_unavailable' ELSE NULL END
+            FROM message_reaction_aggregate_state a
+            WHERE NOT EXISTS (SELECT 1 FROM message_reaction_event_status s
+                              WHERE s.dialog_id=a.dialog_id AND s.message_id=a.message_id)""",
+            """CREATE INDEX IF NOT EXISTS idx_reaction_detail_pending_due ON message_reaction_event_status
+            (dialog_id, COALESCE(next_attempt_at, 0), message_id)
+            WHERE status='stale' OR (status IN ('partial','unavailable') AND next_attempt_at IS NOT NULL)""",
+        ],
+    )
 
 
 def _apply_migration_109(conn: sqlite3.Connection, current: int) -> int:

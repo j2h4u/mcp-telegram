@@ -975,7 +975,8 @@ def test_reaction_candidates_prioritize_due_retries_over_future_unavailable_rows
     )
     conn.commit()
     rows = _reaction_candidates(conn, stale_before_utc=100, limit=3)
-    assert [row[1] for row in rows] == [5, 4, 3]
+    assert [row[1] for row in rows] == [4, 3]
+    assert [row[1] for row in _reaction_candidates(conn, stale_before_utc=999, limit=3)] == [5, 4, 3]
     conn.close()
 
 
