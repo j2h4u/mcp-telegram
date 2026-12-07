@@ -74,6 +74,13 @@ class _Invocation:
     deadline: float | None
 
 
+@dataclass(frozen=True, slots=True)
+class _AppliedSnapshot:
+    inputs: tuple[int, frozenset[WorkRevision]]
+    refresh_at: float
+    due_at: float | None
+
+
 def _durable_kinds(contracts: Mapping[DemandKind, DemandContract]) -> frozenset[DemandKind]:
     return frozenset(kind for kind, contract in contracts.items() if contract.execution_mode is ExecutionMode.DURABLE)
 
@@ -188,7 +195,7 @@ class TelegramDemandCoordinator:
         self._snapshot_readers = dict(status_readers or {})
         self._snapshot_tasks: dict[DemandKind, asyncio.Task[DemandStatus | None]] = {}
         self._snapshot_inputs: dict[DemandKind, tuple[int, frozenset[WorkRevision]]] = {}
-        self._applied_snapshot: dict[DemandKind, tuple[int, frozenset[WorkRevision]]] = {}
+        self._applied_snapshot: dict[DemandKind, _AppliedSnapshot] = {}
         self.scan()
 
     def bind_canonical_progress(self, callback: Callable[[], None]) -> None:
@@ -342,6 +349,11 @@ class TelegramDemandCoordinator:
 
     def scan(self, *, now: float | None = None, clear_offers: bool = True) -> tuple[DemandKind, ...]:
         """Perform one complete authoritative status scan in stable order."""
+        return self._scan(now=now, clear_offers=clear_offers, authoritative=True)
+
+    def _scan(
+        self, *, now: float | None = None, clear_offers: bool = True, authoritative: bool = False
+    ) -> tuple[DemandKind, ...]:
         observed_at = self._now() if now is None else self._validate_now(now)
         self._prepare_expired_gate_waits(self._monotonic_clock())
         for revision, eligible_at in self._transient_waits.items():
@@ -351,7 +363,7 @@ class TelegramDemandCoordinator:
         if clear_offers:
             self._offered.clear()
         for kind in DURABLE_DEMAND_ORDER:
-            self._scan_kind(kind, observed_at)
+            self._scan_kind(kind, observed_at, authoritative=authoritative)
         self._recompute_next_release(observed_at)
         return self.ready_kinds
 
@@ -364,7 +376,7 @@ class TelegramDemandCoordinator:
             ):
                 self._release_gate_wait(revision)
 
-    def _scan_kind(self, kind: DemandKind, observed_at: float) -> None:
+    def _scan_kind(self, kind: DemandKind, observed_at: float, *, authoritative: bool) -> None:
         if self._retained_kind(kind):
             self._remove_queued(kind)
             return
@@ -372,7 +384,7 @@ class TelegramDemandCoordinator:
             return
         try:
             if kind in self._snapshot_readers:
-                self._scan_snapshot(kind, observed_at)
+                self._scan_snapshot(kind, observed_at, authoritative=authoritative)
                 return
             self._scan_available_kind(kind, observed_at)
         except Exception as exc:  # noqa: BLE001 - one bad domain cannot stop the pump
@@ -380,21 +392,28 @@ class TelegramDemandCoordinator:
             return
         self._status_failed_until.pop(kind, None)
 
-    def _scan_snapshot(self, kind: DemandKind, observed_at: float) -> None:
-        if self._preserve_queued_snapshot(kind, observed_at):
-            return
+    def _scan_snapshot(self, kind: DemandKind, observed_at: float, *, authoritative: bool) -> None:
         if self._harvest_snapshot(kind, observed_at):
+            return
+        if (not authoritative or kind in self._queued) and self._preserve_snapshot(kind, observed_at):
             return
         self._start_snapshot(kind, observed_at)
 
     def _snapshot_inputs_for(self, kind: DemandKind) -> tuple[int, frozenset[WorkRevision]]:
         return self._snapshot_generation.get(kind, 0), frozenset(r for r in self._excluded if r.key.demand_kind is kind)
 
-    def _preserve_queued_snapshot(self, kind: DemandKind, observed_at: float) -> bool:
-        if kind not in self._queued or self._snapshot_inputs_for(kind) != self._applied_snapshot.get(kind):
+    def _preserve_snapshot(self, kind: DemandKind, observed_at: float) -> bool:
+        snapshot = self._applied_snapshot.get(kind)
+        if snapshot is None or self._snapshot_inputs_for(kind) != snapshot.inputs:
             return False
-        self._apply_status(kind, self._statuses[kind], observed_at)
-        return kind in self._queued
+        if self._monotonic_clock() >= snapshot.refresh_at or (
+            snapshot.due_at is not None and observed_at >= snapshot.due_at
+        ):
+            return False
+        if kind in self._queued:
+            self._apply_status(kind, self._statuses[kind], observed_at)
+            return kind in self._queued
+        return True
 
     def _harvest_snapshot(self, kind: DemandKind, observed_at: float) -> bool:
         task = self._snapshot_tasks.get(kind)
@@ -411,7 +430,11 @@ class TelegramDemandCoordinator:
         if status is not None and not isinstance(status, DemandStatus):
             raise TypeError("adapter returned an invalid status")
         self._apply_status(kind, status, observed_at)
-        self._applied_snapshot[kind] = inputs
+        self._applied_snapshot[kind] = _AppliedSnapshot(
+            inputs,
+            self._monotonic_clock() + self._safety_scan_seconds,
+            status.release_at if status is not None and status.release_at > observed_at else None,
+        )
         self._status_failed_until.pop(kind, None)
         return status is None or status.selected not in self._excluded
 
@@ -579,13 +602,15 @@ class TelegramDemandCoordinator:
                 self._wake.clear()
                 self._harvest_retained()
                 now = self._now()
-                self.scan(now=now)
+                self._scan(now=now)
                 if self._shutdown_event.is_set():
                     break
                 kind = self._pop_ready(now=now)
                 if kind is None:
                     await self._wait_for_wakeup(self._wait_delay(now))
                     continue
+                if kind in self._snapshot_readers:
+                    self._snapshot_generation[kind] = self._snapshot_generation.get(kind, 0) + 1
                 if kind in RETAINED_DEMAND_KINDS:
                     self._start_retained(kind)
                     continue
@@ -1066,6 +1091,11 @@ class TelegramDemandCoordinator:
         )
         delays.extend(
             deadline - monotonic_now for deadline in self._transient_waits.values() if deadline > monotonic_now
+        )
+        delays.extend(
+            snapshot.refresh_at - monotonic_now
+            for kind, snapshot in self._applied_snapshot.items()
+            if kind not in self._snapshot_tasks and snapshot.refresh_at > monotonic_now
         )
         return max(MIN_WAIT_SECONDS, min(delays))
 
