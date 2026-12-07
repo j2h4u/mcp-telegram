@@ -69,7 +69,8 @@ def _make_db(path: str | Path = ":memory:") -> sqlite3.Connection:
             sent_at INTEGER NOT NULL,
             out INTEGER NOT NULL,
             media_kind TEXT,
-            is_deleted INTEGER NOT NULL DEFAULT 0
+            is_deleted INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (dialog_id, message_id)
         );
         CREATE TABLE message_reaction_aggregate_state (
             dialog_id INTEGER NOT NULL,
@@ -745,6 +746,31 @@ def test_terminal_reaction_does_not_hide_future_retry_release() -> None:
         assert _reaction_candidates(conn, stale_before_utc=120, limit=5) == [(1, 2, 1, None)]
     finally:
         conn.close()
+
+
+def test_reaction_candidates_do_not_scan_unrelated_messages() -> None:
+    conn = _make_db()
+    _seed_reaction_candidates(conn, count=2)
+    conn.executemany(
+        "INSERT INTO messages VALUES (1, ?, ?, 0, NULL, 0)",
+        ((message_id, message_id) for message_id in range(3, 10003)),
+    )
+    conn.execute("UPDATE message_reaction_event_status SET status='partial', next_offset='next' WHERE message_id=1")
+    conn.commit()
+    callbacks = 0
+
+    def count_work() -> int:
+        nonlocal callbacks
+        callbacks += 1
+        return 0
+
+    conn.set_progress_handler(count_work, 100)
+    assert _reaction_candidates(conn, stale_before_utc=100, limit=2) == [(1, 1, 1, "next"), (1, 2, 1, None)]
+    assert callbacks < 20
+    callbacks = 0
+    assert _reaction_candidates(conn, stale_before_utc=100, limit=2, keys=[(1, 2), (1, 2)]) == [(1, 2, 1, None)]
+    assert callbacks < 20
+    conn.close()
 
 
 def test_read_at_status_uses_one_release_query_per_selection() -> None:
