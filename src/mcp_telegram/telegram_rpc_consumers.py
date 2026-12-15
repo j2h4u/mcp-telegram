@@ -1015,6 +1015,7 @@ _DEMAND_CONTRACTS: dict[DemandKind, DemandContract] = {
         DemandKind.TOPIC_SNAPSHOT,
         TelegramRpcSource.TOPIC_RECONCILIATION,
         _DURABLE,
+        freshness_target=timedelta(seconds=900),
         max_rpc_attempts_per_slice=4,
     ),
     DemandKind.MESSAGE_FACT_REFRESH: _contract(
