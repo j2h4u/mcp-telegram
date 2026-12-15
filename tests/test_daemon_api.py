@@ -3046,7 +3046,11 @@ async def test_daemon_api_keeps_local_status_available_when_flood_wait_kill_swit
 def test_get_account_protection_reports_only_process_local_status() -> None:
     server = make_server()
 
-    assert server._get_account_protection({}) == {"ok": True, "data": {"account_protection": None}}
+    server._transport_connected = lambda: False
+    assert server._get_account_protection({}) == {
+        "ok": True,
+        "data": {"account_protection": None, "telegram_connected": False},
+    }
 
     server._health_status = lambda: FloodWaitKillSwitchStatus(
         open=True,
@@ -3061,6 +3065,7 @@ def test_get_account_protection_reports_only_process_local_status() -> None:
     assert server._get_account_protection({}) == {
         "ok": True,
         "data": {
+            "telegram_connected": False,
             "account_protection": {
                 "status": "active",
                 "outbound_acquisition": "blocked",
@@ -3072,7 +3077,7 @@ def test_get_account_protection_reports_only_process_local_status() -> None:
                 ),
                 "reason": "too_many_flood_wait_events",
                 "opened_at": 1_700_000_000,
-            }
+            },
         },
     }
 

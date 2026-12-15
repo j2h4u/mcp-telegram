@@ -1,5 +1,5 @@
 ### Stage 1: builder — builds Python venv ###
-FROM python:3.15.2-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS builder
+FROM python:3.15.3-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS builder
 
 # uv from official image — no curl or shell pipe
 COPY --from=ghcr.io/astral-sh/uv:0.12.5@sha256:e85be844203885286c60ffad8a858d48afb6c5a5c237ca0e67f12e74b8f174b1 /uv /usr/local/bin/uv
@@ -20,14 +20,14 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 
 ### Stage 2: runtime ###
-FROM python:3.15.2-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
+FROM python:3.15.3-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
 
 COPY --from=builder /opt/venv /opt/venv
 ENV HOME="/home/mcp-telegram" \
     XDG_CONFIG_HOME="/home/mcp-telegram/.config" \
     PATH="/opt/venv/bin:$PATH"
 
-RUN --network=none python -c 'import sqlite3, ssl, sys; assert sys.version_info[:3] == (3, 15, 2), sys.version; print(sys.version, ssl.OPENSSL_VERSION, sqlite3.sqlite_version); connection = sqlite3.connect(":memory:"); connection.execute("CREATE VIRTUAL TABLE smoke USING fts5(value)"); import _cffi_backend, cryptography.hazmat.bindings._rust, pydantic_core, ijson.backends.yajl2_c, rapidfuzz, rpds, mcp, jwt, starlette, uvicorn, telethon' \
+RUN --network=none python -c 'import sqlite3, ssl, sys; assert sys.version_info[:3] == (3, 15, 3), sys.version; print(sys.version, ssl.OPENSSL_VERSION, sqlite3.sqlite_version); connection = sqlite3.connect(":memory:"); connection.execute("CREATE VIRTUAL TABLE smoke USING fts5(value)"); import _cffi_backend, cryptography.hazmat.bindings._rust, pydantic_core, ijson.backends.yajl2_c, rapidfuzz, rpds, mcp, jwt, starlette, uvicorn, telethon' \
     && mcp-telegram --help
 
 COPY --chmod=755 deploy/scripts/healthcheck_daemon.py /usr/local/bin/healthcheck_daemon.py

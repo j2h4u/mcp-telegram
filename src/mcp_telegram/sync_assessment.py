@@ -115,6 +115,10 @@ def _status_limits(payload: Mapping[str, object]) -> list[str]:
         parts.append("The local-to-Telegram count comparison is approximate, not a completeness guarantee.")
     elif coverage in ("telegram_total_unknown", "telegram_total_invalid", "telegram_total_not_comparable"):
         parts.append("The stored Telegram total cannot establish a comparable completeness count.")
+    if payload.get("total_messages") is not None:
+        parts.append(
+            "The retained Telegram count estimate may be stale; local_knowledge_at is not its observation time."
+        )
     return parts
 
 

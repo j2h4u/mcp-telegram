@@ -268,7 +268,7 @@ just gate-full                        # complete local qualification; no deploym
 `just gate-full` runs `gate-static`, `gate-crap`, the locked dependency audit,
 and the isolated HTTP MCP Docker smoke. `gate-crap` runs every test once across
 two disjoint file batches to bound memory; both batches use the same Python
-3.15.2 environment. Never run another full test suite before or after
+3.15.3 environment. Never run another full test suite before or after
 `gate-crap` on the same candidate. Coverage feeds per-function CRAP; there is
 no aggregate coverage floor. Static checks include Radon CC <= 10 and the
 repository-specific import, module, transaction, message, Telegram RPC,
@@ -320,7 +320,7 @@ run the targeted slice with coverage in that same pass and inspect the changed
 functions' coverage and CRAP using the existing `devtools.crap_threshold` metric
 before CI; keep targeted coverage data in temporary files. Do not first run the
 same slice without coverage. CI uses the same two file partitions as
-`gate-crap`, with both shards pinned to Python 3.15.2, then combines coverage.
+`gate-crap`, with both shards pinned to Python 3.15.3, then combines coverage.
 Run `gate-full` locally when it is needed to qualify a deployment before CI
 finishes; otherwise,
 reuse the full CI result. A failed test or metric is

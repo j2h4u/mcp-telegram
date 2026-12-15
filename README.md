@@ -360,7 +360,7 @@ current workflow guide and important interpretation rules.
 
 - Telegram API ID and hash from [my.telegram.org](https://my.telegram.org/auth).
 - Docker Compose for the deployed runtime.
-- Python 3.15.2 (pinned by `.python-version`) and
+- Python 3.15.3 (pinned by `.python-version`) and
   [uv](https://docs.astral.sh/uv/) for local development.
 - `just` for the checked-in developer workflow.
 - An MCP client that supports Streamable HTTP.
@@ -595,7 +595,7 @@ just gate-full                        # all local gates; no deployment
 dependency vulnerability audit with `pip-audit`, and an isolated HTTP MCP image
 smoke. Static checks include Radon CC <= 10, SHA-pinned workflow and image
 references, the project boundary checks, and the suppression budget. The two
-test batches use Python 3.15.2 and each test runs once. Coverage informs
+test batches use Python 3.15.3 and each test runs once. Coverage informs
 per-function CRAP only; the project has no aggregate coverage floor. The
 Ruff gate includes expanded production complexity and reviewed security rules.
 `typecheck-pyright` applies strict diagnostics to the execution environments

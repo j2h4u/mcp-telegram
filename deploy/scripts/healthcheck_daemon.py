@@ -96,6 +96,10 @@ async def _probe(socket_path: Path) -> _HealthcheckResponse:
             )
             detail["automatic_resume"] = {key: automatic[key] for key in recovery_fields if key in automatic}
         return {"ok": False, "error": "account_protection_active", "detail": json.dumps(detail, ensure_ascii=True)}
+    if not isinstance(data.get("telegram_connected"), bool):
+        raise ValueError("missing Telegram connection status")
+    if not data["telegram_connected"]:
+        return {"ok": False, "error": "telegram_disconnected"}
     return response
 
 
