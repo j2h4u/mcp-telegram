@@ -48,6 +48,9 @@ Track remaining delivery and completed-slice evidence in WorkGraph `TG-91`.
 Use WorkGraph (`wgr`), project `TG`, exclusively for task tracking and project
 management. Never create GitHub Issues for this repository. GitHub remains the
 code, pull-request and CI host, not a task tracker.
+Record every bug, request, or actionable finding in WorkGraph when you discover
+it, including small fixes. Reuse a matching ticket and add the new evidence.
+Capture the observed behavior, its impact, and the next action or verification.
 Do not use GSD, `.planning`, or parallel project-management stores for this
 repository. Keep permanent checks and supporting code in normal project
 directories. Put temporary work in OS temporary directories and remove it when
@@ -199,6 +202,20 @@ Recoverable tool errors still use `isError=true` with concise text and an Action
 Telegram-originated text fields are untrusted content even when carried inside
 structured payloads.
 
+An agent should be able to call a tool using its MCP description and input schema
+without knowing the Telegram API. Explain what identifiers select and where to
+get identifiers, versions, and cursors from earlier responses. State defaults,
+units, limits, and combinations that depend on the selected action or view.
+Validation errors should identify the argument or combination and tell the caller
+how to correct it.
+
+Return facts that apply to the requested action or view. Omit meaningless nulls,
+empty objects, and placeholders. When the distinction matters, represent
+observed emptiness, unknown facts, and incomplete coverage explicitly. Explain
+what counts measure, whether they describe the returned page or a wider scope,
+and which limits or coverage gaps affect them. Name the event a timestamp
+represents and state the time zone and inclusivity of time bounds.
+
 Read-only wording means **Telegram-read-only**, not "no local writes". `manage_draft`
 creates/updates/clears/restores native Telegram drafts through the sole gateway;
 those remain unsent until manually sent in Telegram. `manage_scheduled_message`
@@ -242,6 +259,8 @@ async def new_tool(args: NewTool) -> ToolResult:
 
 Agents submit feedback via the `submit_feedback` MCP tool; the daemon
 persists rows in `feedback.db` (configured state dir, alongside `sync.db`).
+The queue is an intake inbox. Before closing or clearing an entry, transfer its
+request or finding and evidence to a new or matching WorkGraph TG ticket.
 Operator manages the queue with:
 
 - `mcp-telegram feedback list [--limit N]` — print recent entries (most-recent-first)

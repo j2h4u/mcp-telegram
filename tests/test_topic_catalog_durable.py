@@ -249,19 +249,35 @@ def test_count_drift_cannot_confirm_complete_or_remove_omitted_rows(db: sqlite3.
     assert _row(db, "SELECT COUNT(*) FROM topic_metadata WHERE topic_id=2") == (0,)
 
 
-def test_inconsistent_count_logs_safe_evidence_without_completing(
+def test_undercount_waits_for_exhaustion_and_logs_safe_evidence(
     db: sqlite3.Connection, caplog: pytest.LogCaptureFixture
 ) -> None:
     repository = _enroll(db)
     repository.request(42, "explicit_enable")
     caplog.set_level(logging.INFO, logger="mcp_telegram.topics.catalog")
 
-    with pytest.raises(TopicSourceUnavailableError, match="topic_count_inconsistent"):
-        repository.apply_page(_begin(repository), TopicPage((TopicFact(1, "Private title"),), 0, False, None))
+    assert not repository.apply_page(
+        _begin(repository), TopicPage((TopicFact(1, "Private title"),), 0, False, TopicCursor(100, 10, 1))
+    )
 
-    assert "dialog_id=42 expected=0 seen=0 page=1 distinct=1 deleted=0 general=True cursor=False" in caplog.text
+    assert "dialog_id=42 expected=0 seen=0 page=1 distinct=1 deleted=0 general=True cursor=True" in caplog.text
     assert "Private title" not in caplog.text
     assert repository.coverage(42)["completed_at"] is None
+    assert repository.apply_page(_begin(repository), TopicPage((), 0, False, None))
+    assert repository.coverage(42)["coverage"] == "complete"
+
+
+def test_undercount_without_cursor_does_not_publish_or_complete(db: sqlite3.Connection) -> None:
+    repository = _enroll(db)
+    _seed(db, 99)
+    repository.request(42, "explicit_enable")
+
+    with pytest.raises(TopicSourceUnavailableError, match="topic_cursor_missing"):
+        repository.apply_page(_begin(repository), TopicPage((TopicFact(1, "General"),), 0, False, None))
+
+    assert repository.coverage(42)["completed_at"] is None
+    assert _row(db, "SELECT catalog_present FROM topic_metadata WHERE topic_id=99") == (1,)
+    assert _row(db, "SELECT COUNT(*) FROM topic_metadata WHERE topic_id=1") == (0,)
 
 
 @pytest.mark.parametrize("failure", ["repeated_topic", "repeated_cursor", "changed_order", "premature_empty"])

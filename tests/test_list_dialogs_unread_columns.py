@@ -123,6 +123,17 @@ def _insert_message(
     conn.commit()
 
 
+@pytest.mark.asyncio
+async def test_list_dialogs_reads_distinct_stored_dates() -> None:
+    with _make_db() as conn:
+        _insert_dialog(conn, 100)
+        conn.execute("UPDATE dialogs SET joined_at=?, created_at=? WHERE dialog_id=100", (1700000000, 1600000000))
+        conn.commit()
+        row = _dialog_rows(await _make_server(conn, _TestClient())._list_dialogs({}))[0]
+        assert row["joined_at"] == 1700000000
+        assert row["created_at"] == 1600000000
+
+
 def _make_server(conn: sqlite3.Connection, client: object) -> DaemonAPIServer:
     server = DaemonAPIServer(
         conn,
@@ -641,7 +652,8 @@ async def test_list_dialogs_structured_output_includes_unread_values_and_channel
         "topic_capability": "unknown",
         "access_lost_at": None,
         "members": None,
-        "created": None,
+        "joined_at": None,
+        "created_at": None,
         "unread_in": None,
         "unread_out": None,
         "unread_mentions_count": 0,

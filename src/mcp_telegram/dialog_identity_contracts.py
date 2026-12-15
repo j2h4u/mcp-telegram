@@ -47,3 +47,5 @@ class DialogIdentityObservation:
     retain_public_name: bool = field(default=False, compare=False)
     retain_username: bool = field(default=False, compare=False)
     observed_deleted: bool | None = field(default=None, compare=False)
+    joined_at: int | None = None
+    created_at: int | None = None

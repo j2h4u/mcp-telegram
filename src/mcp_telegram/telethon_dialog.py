@@ -1,7 +1,8 @@
 """Telethon entity classification adapter."""
 
 from collections.abc import Collection, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from datetime import datetime
 from typing import cast
 
 from telethon.tl.types import (  # type: ignore[import-untyped]
@@ -23,6 +24,29 @@ from .dialog_classification import classify_dialog_type as _classify_dialog_type
 from .dialog_identity_contracts import IDENTITY_OMITTED, DialogIdentityObservation, ObservedText
 from .identity_observation import USERNAME_UNOBSERVED, observe_username
 from .models import DialogType
+
+
+@dataclass(frozen=True, slots=True)
+class DialogDates:
+    joined_at: int | None = None
+    created_at: int | None = None
+
+
+def extract_dialog_dates(entity: object) -> DialogDates:
+    if not isinstance(entity, (Chat, Channel)) or getattr(entity, "min", False):
+        return DialogDates()
+    date = entity.date
+    if not isinstance(date, datetime):
+        return DialogDates()
+    try:
+        timestamp = int(date.timestamp())
+    except OverflowError, OSError, ValueError:
+        return DialogDates()
+    if timestamp <= 0:
+        return DialogDates()
+    if isinstance(entity, Channel) and not entity.left:
+        return DialogDates(joined_at=timestamp)
+    return DialogDates(created_at=timestamp)
 
 
 def classify_dialog_type(entity: object | None) -> DialogType:
@@ -174,6 +198,7 @@ def _complete_identity(
     dialog_type = classify_dialog_type(entity)
     if dialog_type is DialogType.UNKNOWN:
         return None
+    dates = extract_dialog_dates(entity)
     return DialogIdentityObservation(
         dialog_id=dialog_id,
         name=name,
@@ -182,6 +207,8 @@ def _complete_identity(
         complete=True,
         source=source,
         observed_at=observed_at,
+        joined_at=dates.joined_at,
+        created_at=dates.created_at,
     )
 
 

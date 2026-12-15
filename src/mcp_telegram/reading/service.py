@@ -1726,7 +1726,8 @@ class ReadingService:
             # not observed a count; never infer it from local message rows.
             "unread_count": _object_to_int_or_none(row["unread_count"]),
             "members": row["members"],
-            "created": row["created"],
+            "joined_at": row["joined_at"],
+            "created_at": row["created_at"],
             **sync_read_model.to_wire(),
             "access_lost_at": row["access_lost_at"],
             "unread_in": None,

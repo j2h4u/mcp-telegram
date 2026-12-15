@@ -70,7 +70,7 @@ from .telegram_rpc_scheduler import (
     rpc_attempt_budget,
     rpc_scope,
 )
-from .telethon_dialog import observe_dialog_identity
+from .telethon_dialog import DialogDates, extract_dialog_dates, observe_dialog_identity
 from .unread_state import apply_unread_facts
 
 logger = logging.getLogger(__name__)
@@ -114,6 +114,7 @@ class _StagedFact:
     pinned: int
     members: int | None
     created: int | None
+    dates: DialogDates
     last_message_at: int | None
     read_inbox_max_id: int | None
     read_outbox_max_id: int | None
@@ -132,7 +133,9 @@ class _StagedFact:
     eligibility_mute_until: int | None
 
 
-type _StagedIdentityRow = tuple[int, str | None, str | None, str | None, int, int, int | None, int]
+type _StagedIdentityRow = tuple[
+    int, str | None, str | None, str | None, int, int, int | None, int, int | None, int | None
+]
 
 
 type _StagedScalarRow = tuple[
@@ -885,8 +888,8 @@ class CanonicalDialogDirectory:
         )
         conn.execute(
             "INSERT INTO dialog_directory_staging("
-            "generation,dialog_id,source,peer_kind,top_message,name,type,archived,pinned,members,created,last_message_at,read_inbox_max_id,read_outbox_max_id,unread_mentions_count,unread_reactions_count,unread_count,unread_mark,snapshot_at,baseline_revision,baseline_identity_revision,identity_fields_observed,username,identity_observed_at,identity_complete,identity_source,eligibility_category,eligibility_archived,eligibility_unread,eligibility_mute_until,eligibility_observed_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+            "generation,dialog_id,source,peer_kind,top_message,name,type,archived,pinned,members,created,last_message_at,read_inbox_max_id,read_outbox_max_id,unread_mentions_count,unread_reactions_count,unread_count,unread_mark,snapshot_at,baseline_revision,baseline_identity_revision,identity_fields_observed,username,identity_observed_at,identity_complete,identity_source,eligibility_category,eligibility_archived,eligibility_unread,eligibility_mute_until,eligibility_observed_at,joined_at,created_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
             "ON CONFLICT(generation,dialog_id) DO UPDATE SET "
             "source=excluded.source,peer_kind=excluded.peer_kind,top_message=excluded.top_message,"
             "name=CASE WHEN (excluded.identity_fields_observed & 1) != 0 THEN excluded.name ELSE dialog_directory_staging.name END,"
@@ -906,7 +909,9 @@ class CanonicalDialogDirectory:
             "identity_source=CASE WHEN excluded.identity_fields_observed=0 THEN dialog_directory_staging.identity_source ELSE excluded.identity_source END,"
             "eligibility_category=excluded.eligibility_category,"
             "eligibility_archived=excluded.eligibility_archived,eligibility_unread=excluded.eligibility_unread,"
-            "eligibility_mute_until=COALESCE(excluded.eligibility_mute_until,dialog_directory_staging.eligibility_mute_until),eligibility_observed_at=excluded.eligibility_observed_at",
+            "eligibility_mute_until=COALESCE(excluded.eligibility_mute_until,dialog_directory_staging.eligibility_mute_until),eligibility_observed_at=excluded.eligibility_observed_at,"
+            "joined_at=COALESCE(excluded.joined_at,dialog_directory_staging.joined_at),"
+            "created_at=COALESCE(excluded.created_at,dialog_directory_staging.created_at)",
             (
                 generation,
                 row.dialog_id,
@@ -939,6 +944,8 @@ class CanonicalDialogDirectory:
                 row.eligibility_unread,
                 row.eligibility_mute_until,
                 row.snapshot_at,
+                row.dates.joined_at,
+                row.dates.created_at,
             ),
         )
         _stage_fact_orders(conn, generation, row, observation_order)
@@ -975,6 +982,7 @@ class CanonicalDialogDirectory:
             dialog.pinned,
             entity.members,
             entity.created,
+            extract_dialog_dates(fact.entity),
             dialog.last_message_at,
             dialog.read_inbox_max_id,
             dialog.read_outbox_max_id,
@@ -1050,7 +1058,8 @@ class CanonicalDialogDirectory:
             "UPDATE dialogs AS current SET "
             "archived=CASE WHEN staged.archived_observation_order IS NULL THEN staged.archived ELSE current.archived END, "
             "pinned=CASE WHEN EXISTS (SELECT 1 FROM dialog_directory_pins pin WHERE pin.generation=staged.generation AND pin.folder_id=0 AND pin.dialog_id=staged.dialog_id) THEN 1 ELSE 0 END, "
-            "members=staged.members, created=COALESCE(staged.created,current.created), last_message_at=staged.last_message_at, "
+            "members=staged.members, created=COALESCE(staged.created,current.created), "
+            "last_message_at=staged.last_message_at, "
             "snapshot_at=staged.snapshot_at, unread_mentions_count=staged.unread_mentions_count, "
             "unread_reactions_count=staged.unread_reactions_count, "
             "read_inbox_max_id=CASE WHEN staged.read_inbox_max_id IS NULL THEN current.read_inbox_max_id "
@@ -1344,13 +1353,13 @@ def _publish_staged_identities(conn: sqlite3.Connection, generation: int, insert
     rows = cast(
         list[_StagedIdentityRow],
         conn.execute(
-            "SELECT dialog_id,name,username,type,identity_complete,snapshot_at,baseline_identity_revision,identity_fields_observed "
+            "SELECT dialog_id,name,username,type,identity_complete,snapshot_at,baseline_identity_revision,identity_fields_observed,joined_at,created_at "
             "FROM dialog_directory_staging WHERE generation=? AND identity_fields_observed<>0",
             (generation,),
         ).fetchall(),
     )
     for row in rows:
-        dialog_id, _, _, _, _, _, baseline_revision, mask = row
+        dialog_id, _, _, _, _, _, baseline_revision, mask, _, _ = row
         expected_revision = (
             baseline_revision if baseline_revision is not None else (0 if dialog_id in inserted_ids else None)
         )
@@ -1366,7 +1375,7 @@ def _publish_staged_identities(conn: sqlite3.Connection, generation: int, insert
 
 
 def _staged_identity_observation(row: _StagedIdentityRow, mask: int) -> DialogIdentityObservation:
-    dialog_id, name, username, raw_type, complete, observed_at, _, _ = row
+    dialog_id, name, username, raw_type, complete, observed_at, _, _, joined_at, created_at = row
     return DialogIdentityObservation(
         dialog_id=dialog_id,
         name=name if mask & 1 else IDENTITY_OMITTED,
@@ -1375,6 +1384,8 @@ def _staged_identity_observation(row: _StagedIdentityRow, mask: int) -> DialogId
         complete=bool(complete) and (mask & 1 != 0) and (mask & 2 != 0) and (mask & 4 != 0),
         source="directory",
         observed_at=observed_at,
+        joined_at=joined_at,
+        created_at=created_at,
     )
 
 

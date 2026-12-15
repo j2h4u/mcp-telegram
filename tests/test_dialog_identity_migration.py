@@ -117,6 +117,8 @@ def test_fresh_schema_has_separate_identity_fence_and_complete_presence_trigger(
         "identity_complete",
         "identity_source",
         "identity_revision",
+        "joined_at",
+        "created_at",
     }
     mutable = columns - {"dialog_id", "revision"} - identity
     assert captured == mutable

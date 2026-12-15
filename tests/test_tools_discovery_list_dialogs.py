@@ -46,7 +46,8 @@ def _make_dialog_dict(*, opts: _DialogDictOptions | None = None, **kwargs: objec
         "last_message_at": 1700000000,
         "unread_count": 0,
         "members": None,
-        "created": None,
+        "joined_at": None,
+        "created_at": None,
         "access_lost_at": None,
         "unread_in": None,
         "unread_out": None,
@@ -138,6 +139,22 @@ async def test_list_dialogs_surfaces_self_marker() -> None:
     assert result.is_error is False
     dialogs = cast(list[dict[str, object]], cast(dict[str, object], result.structured_content)["dialogs"])
     assert dialogs[0]["is_self"] is True
+
+
+@pytest.mark.parametrize(
+    "joined,created", [(None, None), (1700000000, None), (None, 1600000000), (1700000000, 1600000000)]
+)
+async def test_list_dialogs_exposes_only_known_dates(joined: int | None, created: int | None) -> None:
+    dialog = _make_dialog_dict()
+    dialog.update(joined_at=joined, created_at=created)
+    with _patched_daemon(_canonical_catalog(dialogs=[dialog])):
+        result = await list_dialogs(ListDialogs())
+    dialogs = cast(list[dict[str, object]], cast(dict[str, object], result.structured_content)["dialogs"])
+    assert "created" not in dialogs[0]
+    assert dialogs[0].get("joined_at") == ("2023-11-14T22:13:20+00:00" if joined else None)
+    assert dialogs[0].get("created_at") == ("2020-09-13T12:26:40+00:00" if created else None)
+    assert ("joined_at" in dialogs[0]) is (joined is not None)
+    assert ("created_at" in dialogs[0]) is (created is not None)
 
 
 @pytest.mark.asyncio
