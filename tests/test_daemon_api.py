@@ -1032,6 +1032,8 @@ def _make_db_with_dialogs(
             pinned                  INTEGER NOT NULL DEFAULT 0,
             members                 INTEGER,
             created                 INTEGER,
+            joined_at               INTEGER,
+            created_at              INTEGER,
             last_message_at         INTEGER,
             snapshot_at             INTEGER,
             needs_refresh           INTEGER NOT NULL DEFAULT 0,

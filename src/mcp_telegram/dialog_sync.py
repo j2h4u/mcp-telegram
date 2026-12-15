@@ -46,7 +46,7 @@ from .telegram_rpc_scheduler import (
     rpc_attempt_budget,
     rpc_scope,
 )
-from .telethon_dialog import extract_dialog_dates, observe_dialog_identity
+from .telethon_dialog import observe_dialog_identity
 
 logger = logging.getLogger(__name__)
 
@@ -104,8 +104,7 @@ _EntityFields = dict[str, object]
 _SELECT_DIRTY_DIALOGS_SQL = "SELECT dialog_id FROM dialogs WHERE needs_refresh = 1 AND NOT EXISTS (SELECT 1 FROM synced_dialogs sd WHERE sd.dialog_id=dialogs.dialog_id AND sd.status='access_lost')"
 _SELECT_DIRTY_DIALOG_EXISTS_SQL = "SELECT 1 FROM dialogs WHERE needs_refresh = 1 AND NOT EXISTS (SELECT 1 FROM synced_dialogs sd WHERE sd.dialog_id=dialogs.dialog_id AND sd.status='access_lost') LIMIT 1"
 _UPDATE_DIALOG_ENTITY_SQL = (
-    "UPDATE dialogs SET members=?, created=COALESCE(?,created), joined_at=COALESCE(?,joined_at), "
-    "created_at=COALESCE(?,created_at), needs_refresh=0, snapshot_at=? "
+    "UPDATE dialogs SET members=?, created=COALESCE(?,created), needs_refresh=0, snapshot_at=? "
     "WHERE dialog_id=? AND revision=?"
 )
 
@@ -168,22 +167,13 @@ class DialogReconciliationWorker:
     ) -> tuple[bool, str | None]:
         fields = _extract_entity_fields(entity)
         snapshot_at = int(time.time()) if observed_at is None else observed_at
-        dates = extract_dialog_dates(entity)
         observation = observe_dialog_identity(entity, dialog_id=dialog_id, source="profile", observed_at=snapshot_at)
         with write_transaction(conn):
             if not self._identity_scope_valid(conn, identity_scope):
                 return False, None
             cursor = conn.execute(
                 _UPDATE_DIALOG_ENTITY_SQL,
-                (
-                    fields["members"],
-                    fields["created"],
-                    dates.joined_at,
-                    dates.created_at,
-                    snapshot_at,
-                    dialog_id,
-                    dialog_revision,
-                ),
+                (fields["members"], fields["created"], snapshot_at, dialog_id, dialog_revision),
             )
             if cursor.rowcount != 1:
                 return False, None

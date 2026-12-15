@@ -133,7 +133,9 @@ class _StagedFact:
     eligibility_mute_until: int | None
 
 
-type _StagedIdentityRow = tuple[int, str | None, str | None, str | None, int, int, int | None, int]
+type _StagedIdentityRow = tuple[
+    int, str | None, str | None, str | None, int, int, int | None, int, int | None, int | None
+]
 
 
 type _StagedScalarRow = tuple[
@@ -1057,7 +1059,6 @@ class CanonicalDialogDirectory:
             "archived=CASE WHEN staged.archived_observation_order IS NULL THEN staged.archived ELSE current.archived END, "
             "pinned=CASE WHEN EXISTS (SELECT 1 FROM dialog_directory_pins pin WHERE pin.generation=staged.generation AND pin.folder_id=0 AND pin.dialog_id=staged.dialog_id) THEN 1 ELSE 0 END, "
             "members=staged.members, created=COALESCE(staged.created,current.created), "
-            "joined_at=COALESCE(staged.joined_at,current.joined_at), created_at=COALESCE(staged.created_at,current.created_at), "
             "last_message_at=staged.last_message_at, "
             "snapshot_at=staged.snapshot_at, unread_mentions_count=staged.unread_mentions_count, "
             "unread_reactions_count=staged.unread_reactions_count, "
@@ -1090,14 +1091,14 @@ class CanonicalDialogDirectory:
         )
         inserted_ids = {dialog_id for (dialog_id,) in inserted_rows}
         conn.execute(
-            "INSERT INTO dialogs(dialog_id,archived,pinned,members,created,last_message_at,snapshot_at,needs_refresh,unread_mentions_count,unread_reactions_count,unread_count,unread_mark,unread_count_observed_at,unread_mark_observed_at,read_inbox_max_id,read_outbox_max_id,joined_at,created_at) "
+            "INSERT INTO dialogs(dialog_id,archived,pinned,members,created,last_message_at,snapshot_at,needs_refresh,unread_mentions_count,unread_reactions_count,unread_count,unread_mark,unread_count_observed_at,unread_mark_observed_at,read_inbox_max_id,read_outbox_max_id) "
             "SELECT staged.dialog_id,staged.archived,"
             "CASE WHEN EXISTS (SELECT 1 FROM dialog_directory_pins pin WHERE pin.generation=staged.generation AND pin.folder_id=0 AND pin.dialog_id=staged.dialog_id) THEN 1 ELSE 0 END,"
             "staged.members,staged.created,staged.last_message_at,"
             "staged.snapshot_at,0,staged.unread_mentions_count,staged.unread_reactions_count,staged.unread_count,staged.unread_mark,"
             "CASE WHEN staged.unread_count IS NULL THEN NULL ELSE staged.snapshot_at END,"
             "CASE WHEN staged.unread_mark IS NULL THEN NULL ELSE staged.snapshot_at END,"
-            "staged.read_inbox_max_id,staged.read_outbox_max_id,staged.joined_at,staged.created_at FROM dialog_directory_staging AS staged "
+            "staged.read_inbox_max_id,staged.read_outbox_max_id FROM dialog_directory_staging AS staged "
             "WHERE staged.generation=? AND staged.baseline_revision IS NULL "
             "AND NOT EXISTS (SELECT 1 FROM dialogs current WHERE current.dialog_id=staged.dialog_id) "
             f"AND {not_access_lost_sql('staged.dialog_id')}",
@@ -1352,13 +1353,13 @@ def _publish_staged_identities(conn: sqlite3.Connection, generation: int, insert
     rows = cast(
         list[_StagedIdentityRow],
         conn.execute(
-            "SELECT dialog_id,name,username,type,identity_complete,snapshot_at,baseline_identity_revision,identity_fields_observed "
+            "SELECT dialog_id,name,username,type,identity_complete,snapshot_at,baseline_identity_revision,identity_fields_observed,joined_at,created_at "
             "FROM dialog_directory_staging WHERE generation=? AND identity_fields_observed<>0",
             (generation,),
         ).fetchall(),
     )
     for row in rows:
-        dialog_id, _, _, _, _, _, baseline_revision, mask = row
+        dialog_id, _, _, _, _, _, baseline_revision, mask, _, _ = row
         expected_revision = (
             baseline_revision if baseline_revision is not None else (0 if dialog_id in inserted_ids else None)
         )
@@ -1374,7 +1375,7 @@ def _publish_staged_identities(conn: sqlite3.Connection, generation: int, insert
 
 
 def _staged_identity_observation(row: _StagedIdentityRow, mask: int) -> DialogIdentityObservation:
-    dialog_id, name, username, raw_type, complete, observed_at, _, _ = row
+    dialog_id, name, username, raw_type, complete, observed_at, _, _, joined_at, created_at = row
     return DialogIdentityObservation(
         dialog_id=dialog_id,
         name=name if mask & 1 else IDENTITY_OMITTED,
@@ -1383,6 +1384,8 @@ def _staged_identity_observation(row: _StagedIdentityRow, mask: int) -> DialogId
         complete=bool(complete) and (mask & 1 != 0) and (mask & 2 != 0) and (mask & 4 != 0),
         source="directory",
         observed_at=observed_at,
+        joined_at=joined_at,
+        created_at=created_at,
     )
 
 

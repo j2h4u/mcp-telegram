@@ -2768,3 +2768,39 @@ def test_directory_publishes_and_preserves_distinct_verified_dates(tmp_path: Pat
         )
     finally:
         conn.close()
+
+
+def test_directory_dates_do_not_overwrite_newer_identity(tmp_path: Path) -> None:
+    path = tmp_path / "dates-race.db"
+    ensure_sync_schema(path)
+    conn = _open_sync_db(path)
+    directory = CanonicalDialogDirectory(_FakeClient([]), path, asyncio.Event(), writer=_writer(path))
+    date = datetime(2020, 1, 1, tzinfo=UTC)
+    channel = types.Channel(id=90, title="feed", photo=types.ChatPhotoEmpty(), date=date, broadcast=True)
+    dialog_id = -1000000000090
+    try:
+        directory._bind_account(conn, 99)
+        with write_transaction(conn):
+            conn.execute("INSERT INTO dialogs(dialog_id,type) VALUES (?, 'channel')", (dialog_id,))
+            directory._start_generation(conn, 1)
+            directory._stage_facts(
+                conn, 1, (RawDialogFact(dialog_id, channel, _dialog(90, 8), date),), folder_id=None, account_id=99
+            )
+            assert publish_dialog_identity(
+                conn,
+                dialog_id,
+                DialogIdentityObservation(
+                    dialog_id=dialog_id, name="newer", source="profile", observed_at=2, joined_at=1_700_000_000
+                ),
+                capture_identity_baseline(conn, dialog_id),
+            )
+            conn.execute(
+                "UPDATE dialog_directory_state SET ordinary_status='complete',pinned_main_status='complete',"
+                "pinned_archive_status='complete' WHERE singleton=1"
+            )
+            assert directory._publish_if_complete(conn, 1, 99)
+        assert conn.execute("SELECT joined_at FROM dialogs WHERE dialog_id=?", (dialog_id,)).fetchone() == (
+            1_700_000_000,
+        )
+    finally:
+        conn.close()
