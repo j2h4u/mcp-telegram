@@ -538,6 +538,44 @@ def test_semantic_nonreturn_keeps_value_age_and_push_fence(database: Database) -
     assert "user.first_name" not in merged.accepted_paths
 
 
+@pytest.mark.parametrize(
+    ("replacement", "child_coverage", "expected"),
+    [
+        (None, {}, {"constructor": "Photo", "id": 1}),
+        ({"constructor": "Photo", "id": 2}, {}, {"constructor": "Photo", "id": 1}),
+        (
+            {"constructor": "Photo", "id": 2},
+            {"full_user.profile_photo.id": _coverage()},
+            {"constructor": "Photo", "id": 2},
+        ),
+        (
+            [None, {"constructor": "Photo", "id": 2}],
+            {"full_user.profile_photo[1].id": _coverage()},
+            [None, {"constructor": "Photo", "id": 2}],
+        ),
+    ],
+)
+def test_partial_replacement_requires_observed_identity(
+    database: Database, replacement: object, child_coverage: dict[str, ProfileFieldCoverage], expected: object
+) -> None:
+    _path, conn, _repo = database
+    root = "full_user.profile_photo"
+    first = ProfileSemanticSnapshot(
+        42, 77, {root: {"constructor": "Photo", "id": 1}}, {root: _coverage()}, ObservationBoundary(100, 101)
+    )
+    with write_transaction(conn):
+        store_semantic_snapshot(conn, first, 1)
+        merged = store_semantic_snapshot(
+            conn,
+            replace(
+                first, fields={root: replacement}, coverage={root: _coverage(authoritative=False), **child_coverage}
+            ),
+            2,
+        )
+    assert merged is not None
+    assert merged.after[root] == expected
+
+
 def test_semantic_new_object_does_not_inherit_children_or_zip_vectors(database: Database) -> None:
     _path, conn, _repo = database
     fields = {
