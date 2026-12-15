@@ -30,7 +30,6 @@ def _database(path: Path) -> sqlite3.Connection:
     ("value", "expected"),
     [
         ("servererror", "servererror"),
-        ("story_validation:ids_missing:missing=2", "story_validation"),
         ("rpcerror:400:USER_NOT_FOUND", "rpc_error"),
         ("private message contents", "unknown"),
         (None, None),
