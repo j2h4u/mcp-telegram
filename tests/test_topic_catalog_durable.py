@@ -493,6 +493,49 @@ def test_overlapping_pages_complete_using_distinct_topic_count(db: sqlite3.Conne
     assert _row(db, "SELECT COUNT(*) FROM topic_metadata WHERE catalog_present=1") == (3,)
 
 
+@pytest.mark.parametrize("case", ["valid", "subset", "stale_pin", "unpinned", "deleted", "order", "count"])
+def test_repeated_pinned_tail_requires_current_complete_evidence(db: sqlite3.Connection, case: str) -> None:
+    repository = _enroll(db)
+    repository.request(42, "explicit_enable")
+    first = _begin(repository)
+    assert not repository.apply_page(
+        first,
+        TopicPage(
+            (
+                TopicFact(2, "Two", pinned=True),
+                TopicFact(4, "Four", pinned=True),
+                TopicFact(1, "General", is_general=True, pinned=False),
+            ),
+            2,
+            False,
+            TopicCursor(100, 10, 1),
+        ),
+    )
+    if case == "stale_pin":
+        db.execute("UPDATE topic_metadata SET pinned_order=0 WHERE topic_id=2")
+    if case == "unpinned":
+        db.execute("UPDATE topic_metadata SET pinned=0 WHERE topic_id=2")
+    if case == "deleted":
+        db.execute("UPDATE topic_metadata SET is_deleted=1 WHERE topic_id=1")
+    db.commit()
+    topics = (TopicFact(2, "Two", pinned=False), TopicFact(4, "Four"))
+    if case == "subset":
+        topics = topics[:1]
+    page = TopicPage(topics, 3 if case == "count" else 2, case == "order", TopicCursor(104, 40, 4))
+    if case == "valid":
+        assert repository.apply_page(_begin(repository), page)
+        assert repository.coverage(42)["coverage"] == "complete"
+        assert db.execute("SELECT topic_id,pinned FROM topic_metadata ORDER BY topic_id").fetchall() == [
+            (1, 0),
+            (2, 1),
+            (4, 1),
+        ]
+    else:
+        with pytest.raises(TopicSourceUnavailableError):
+            repository.apply_page(_begin(repository), page)
+        assert repository.coverage(42)["coverage"] != "complete"
+
+
 def test_transient_source_failure_retains_committed_cursor_and_generation(db: sqlite3.Connection) -> None:
     repository = _enroll(db)
     repository.request(42, "explicit_enable")
