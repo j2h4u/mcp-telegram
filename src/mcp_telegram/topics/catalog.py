@@ -6,7 +6,7 @@ import json
 import logging
 import sqlite3
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import cast
 
 from ..access_predicates import not_access_lost_sql
@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 type _PageState = tuple[int, int, int | None, int | None, str, int | None, int, int]
 type _ScanRow = tuple[int | None, int | None, int, int | None, int, int, int]
 type _CoverageRow = tuple[int | None, int, int | None, str | None, int | None]
+type _SeenRow = tuple[int, int | None, int, int, int]
 RESTART_SCAN_REASONS = frozenset(
     {
         "topic_count_changed",
@@ -259,16 +260,18 @@ class TopicCatalogRepository:
 
     def _apply_page_topics(self, scan: TopicScan, page: TopicPage, state: _PageState) -> tuple[list[int], set[int]]:
         ids = [topic.topic_id for topic in page.topics] + list(page.deleted_ids)
-        seen = {
-            row[0]
-            for row in cast(
-                list[tuple[int]],
-                self._conn.execute(
-                    "SELECT topic_id FROM topic_metadata WHERE dialog_id=? AND seen_generation=?",
-                    (scan.dialog_id, scan.generation),
-                ).fetchall(),
-            )
-        }
+        rows = cast(
+            list[_SeenRow],
+            self._conn.execute(
+                "SELECT topic_id,pinned,pinned_order,is_deleted,catalog_present FROM topic_metadata "
+                "WHERE dialog_id=? AND seen_generation=?",
+                (scan.dialog_id, scan.generation),
+            ).fetchall(),
+        )
+        seen = {row[0] for row in rows}
+        if state[2] == page.count and self._pinned_tail(scan, page, ids, rows):
+            page = replace(page, topics=(), next_cursor=None)
+            ids = []
         self._validate_page(scan.dialog_id, state, page, ids, seen)
         repository = SQLiteTopicSnapshotRepository(self._conn)
         repository.upsert_topics(scan.dialog_id, page.topics, observation_order=scan.observation_order)
@@ -302,6 +305,21 @@ class TopicCatalogRepository:
             ((scan.generation, scan.dialog_id, topic_id) for topic_id in page.deleted_ids),
         )
         return ids, seen
+
+    @staticmethod
+    def _pinned_tail(scan: TopicScan, page: TopicPage, ids: list[int], rows: list[_SeenRow]) -> bool:
+        seen = {row[0] for row in rows}
+        if not ids or page.deleted_ids or 1 not in seen or len(seen) != page.count + 1:
+            return False
+        if len(set(ids)) != len(ids) or set(ids) != seen - {1}:
+            return False
+        return TopicCatalogRepository._current_pins(rows, scan.generation, seen, set(ids))
+
+    @staticmethod
+    def _current_pins(rows: list[_SeenRow], generation: int, seen: set[int], ids: set[int]) -> bool:
+        live = {row[0] for row in rows if not row[3] and row[4]}
+        pinned = {row[0] for row in rows if row[1] == 1 and row[2] >= generation}
+        return live == seen and ids <= pinned
 
     def _revision(self, dialog_id: int) -> str | None:
         row = cast(
