@@ -1621,6 +1621,8 @@ def test_dialogs_columns_match_current_schema(tmp_sync_db_path: Path) -> None:
             "pinned",
             "members",
             "created",
+            "created_at",
+            "joined_at",
             "last_message_at",
             "snapshot_at",
             "needs_refresh",

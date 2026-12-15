@@ -396,8 +396,10 @@ def _publication_values(
         )
     else:
         values = _partial_identity_values(prior, observation, expected_revision)
+    values = (*values[:-2], observation.joined_at, observation.created_at, *values[-2:])
     sql = """UPDATE dialogs SET name=?,username=?,type=?,identity_observed_at=?,identity_complete=?,
-identity_source=?,identity_revision=identity_revision+1 WHERE dialog_id=? AND identity_revision=?"""
+identity_source=?,joined_at=COALESCE(?,joined_at),created_at=COALESCE(?,created_at),
+identity_revision=identity_revision+1 WHERE dialog_id=? AND identity_revision=?"""
     return sql, values
 
 

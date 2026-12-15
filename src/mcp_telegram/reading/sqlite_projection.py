@@ -246,7 +246,8 @@ WITH agent_visible_dialogs AS (
         d.archived,
         d.pinned,
         d.members,
-        d.created,
+        d.joined_at,
+        d.created_at,
         d.last_message_at,
         d.snapshot_at,
         d.unread_mentions_count,
@@ -271,7 +272,8 @@ WITH agent_visible_dialogs AS (
         NULL AS archived,
         NULL AS pinned,
         NULL AS members,
-        NULL AS created,
+        NULL AS joined_at,
+        NULL AS created_at,
         NULL AS last_message_at,
         NULL AS snapshot_at,
         NULL AS unread_mentions_count,
@@ -292,7 +294,7 @@ WITH agent_visible_dialogs AS (
 )
 SELECT
     dialog_id, archived, pinned,
-    members, created, last_message_at, snapshot_at,
+    members, joined_at, created_at, last_message_at, snapshot_at,
     unread_mentions_count, unread_reactions_count, unread_count,
     CASE topic_applicable WHEN 1 THEN 'supported' WHEN 0 THEN 'unsupported' ELSE 'unknown' END AS topic_capability,
     sync_status, total_messages, last_synced_at, last_event_at, last_delta_checked_at, access_lost_at, history_depth_complete
@@ -305,7 +307,7 @@ ORDER BY pinned DESC, last_message_at DESC, dialog_id ASC
 
 # Both branches remain keyset-bounded and SQLite merges their primary-key order.
 _DIALOG_DIRECTORY_BASE_SQL = """
-SELECT d.dialog_id AS dialog_id, d.archived, d.pinned, d.members, d.created, d.last_message_at, d.snapshot_at,
+SELECT d.dialog_id AS dialog_id, d.archived, d.pinned, d.members, d.joined_at, d.created_at, d.last_message_at, d.snapshot_at,
        d.unread_mentions_count, d.unread_reactions_count, d.unread_count,
        CASE tc.applicable WHEN 1 THEN 'supported' WHEN 0 THEN 'unsupported' ELSE 'unknown' END AS topic_capability,
        sd.status AS sync_status, sd.total_messages, sd.last_synced_at, sd.last_event_at,
@@ -317,7 +319,7 @@ WHERE NOT EXISTS (SELECT 1 FROM dialog_listing_observations lo JOIN dialog_direc
   AND (:archived_filter IS NULL OR d.archived=:archived_filter)
   AND (:pinned_filter IS NULL OR d.pinned=:pinned_filter)
 UNION ALL
-SELECT sd.dialog_id AS dialog_id, NULL AS archived, NULL AS pinned, NULL AS members, NULL AS created,
+SELECT sd.dialog_id AS dialog_id, NULL AS archived, NULL AS pinned, NULL AS members, NULL AS joined_at, NULL AS created_at,
        NULL AS last_message_at, NULL AS snapshot_at, NULL AS unread_mentions_count,
        NULL AS unread_reactions_count, NULL AS unread_count,
        CASE tc.applicable WHEN 1 THEN 'supported' WHEN 0 THEN 'unsupported' ELSE 'unknown' END AS topic_capability,
@@ -885,7 +887,7 @@ def _add_read_state_positions(state: ReadState, values: _ReadStateValues) -> Non
 
 
 _FOLDER_DIALOG_ROWS_SQL = """
-SELECT m.dialog_id, d.archived, d.pinned, d.members, d.created, d.last_message_at, d.snapshot_at,
+SELECT m.dialog_id, d.archived, d.pinned, d.members, d.joined_at, d.created_at, d.last_message_at, d.snapshot_at,
        d.unread_mentions_count, d.unread_reactions_count, d.unread_count,
        CASE tc.applicable WHEN 1 THEN 'supported' WHEN 0 THEN 'unsupported' ELSE 'unknown' END AS topic_capability,
        sd.status AS sync_status, sd.total_messages, sd.last_synced_at, sd.last_event_at,

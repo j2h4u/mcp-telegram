@@ -88,7 +88,14 @@ LIST_DIALOGS_OUTPUT_SCHEMA = {
                     "local_knowledge_age_seconds": {"type": ["integer", "null"]},
                     "access_lost_at": {"type": ["integer", "null"]},
                     "members": {"type": ["integer", "null"]},
-                    "created": {"type": ["integer", "string", "null"]},
+                    "joined_at": {
+                        "type": "integer",
+                        "description": "Telegram-provided time the account joined; omitted when unknown.",
+                    },
+                    "created_at": {
+                        "type": "integer",
+                        "description": "Telegram-provided dialog creation time; omitted when unknown.",
+                    },
                     "unread_in": {"type": ["integer", "null"]},
                     "unread_out": {"type": ["integer", "null"]},
                     "unread_mentions_count": {"type": ["integer", "null"]},
@@ -146,7 +153,6 @@ LIST_DIALOGS_OUTPUT_SCHEMA = {
                     "local_knowledge_age_seconds",
                     "access_lost_at",
                     "members",
-                    "created",
                     "unread_in",
                     "unread_out",
                     "unread_mentions_count",
@@ -325,7 +331,8 @@ class _DialogSurface:
     unread_count: int | None
     access_lost_at: int | None
     members: int | None
-    created: int | str | None
+    joined_at: int | None
+    created_at: int | None
     unread_in: int | None
     unread_out: int | None
     unread_mentions_count: int | None
@@ -530,7 +537,8 @@ def _strict_dialog(value: object, index: int) -> _DialogSurface:
         unread_count=_strict_optional_int(value, "unread_count", context=context),
         access_lost_at=_strict_optional_int(value, "access_lost_at", context=context),
         members=_strict_optional_int(value, "members", context=context),
-        created=_strict_optional_timestamp(value, "created", context=context),
+        joined_at=_strict_optional_int(value, "joined_at", context=context),
+        created_at=_strict_optional_int(value, "created_at", context=context),
         unread_in=_strict_optional_int(value, "unread_in", context=context),
         unread_out=_strict_optional_int(value, "unread_out", context=context),
         unread_mentions_count=_strict_optional_int(value, "unread_mentions_count", context=context),
@@ -966,6 +974,14 @@ def _folder_view_result(args: ListDialogs, response: Mapping[str, object]) -> To
     )
 
 
+def _known_dialog_dates(dialog: _DialogSurface) -> dict[str, int]:
+    return {
+        key: value
+        for key, value in (("joined_at", dialog.joined_at), ("created_at", dialog.created_at))
+        if value is not None
+    }
+
+
 @mcp_tool(
     name="list_dialogs",
     title="List Dialogs",
@@ -1031,7 +1047,7 @@ async def list_dialogs(args: ListDialogs) -> ToolResult:
                 "local_knowledge_age_seconds": wire["local_knowledge_age_seconds"],
                 "access_lost_at": dialog.access_lost_at,
                 "members": dialog.members,
-                "created": dialog.created,
+                **_known_dialog_dates(dialog),
                 "unread_in": dialog.unread_in,
                 "unread_out": dialog.unread_out,
                 "unread_mentions_count": dialog.unread_mentions_count,

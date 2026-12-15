@@ -158,6 +158,7 @@ def test_v107_upgrade_preserves_v106_catalogue_without_inventing_history(
         conn.execute("INSERT INTO entity_profile_field_observations VALUES (42,'name',7,5,124,'rpc')")
         conn.commit()
         before = {table: _fetchall_rows(conn, f"SELECT * FROM {table}") for table in tables}
+        before["dialogs"] = [(*row, None, None) for row in before["dialogs"]]
 
     ensure_sync_schema(db_path)
     with _sqlite_connection(db_path) as conn:
@@ -1399,6 +1400,33 @@ def test_migration_v72_keeps_existing_topic_attribution_unknown(tmp_path: Path) 
             "topic_attribution_observed_at, topic_attribution_completed_at "
             "FROM synced_dialogs WHERE dialog_id=1"
         ).fetchone() == (0, "unknown", None, None)
+
+
+def test_migration_v111_preserves_ambiguous_dialog_dates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import mcp_telegram.sync_db as sync_db_module
+
+    db_path = tmp_path / "v110.db"
+    with monkeypatch.context() as old:
+        old.setattr(sync_db_module, "_CURRENT_SCHEMA_VERSION", 110)
+        ensure_sync_schema(db_path)
+    with _sync_db_connection(db_path) as conn:
+        conn.executemany(
+            "INSERT INTO dialogs(dialog_id,type,created) VALUES (?,?,?)",
+            [(1, "group", 100), (2, "supergroup", 200), (3, "channel", 300)],
+        )
+        conn.commit()
+    ensure_sync_schema(db_path)
+    ensure_sync_schema(db_path)
+    with _sync_db_connection(db_path) as conn:
+        assert conn.execute("SELECT type,created,joined_at,created_at FROM dialogs ORDER BY dialog_id").fetchall() == [
+            ("group", 100, None, None),
+            ("supergroup", 200, None, None),
+            ("channel", 300, None, None),
+        ]
+        for table in ("dialogs", "dialog_directory_staging"):
+            columns = {row[1]: row for row in _table_info(conn, table)}
+            for name in ("joined_at", "created_at"):
+                assert columns[name][2:4] == ("INTEGER", 0)
 
 
 def test_migration_v101_invalidates_only_old_receipt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

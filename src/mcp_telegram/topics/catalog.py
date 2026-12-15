@@ -226,7 +226,7 @@ class TopicCatalogRepository:
                 )
                 return False, False, None
             ids, seen = self._apply_page_topics(scan, page, state)
-            complete = len(seen.union(ids)) == page.count
+            complete = not ids or len(seen.union(ids)) == page.count
             if complete:
                 accepted = self._complete(scan, state[1])
                 return accepted, accepted, self._revision(scan.dialog_id) if accepted else None
@@ -317,7 +317,7 @@ class TopicCatalogRepository:
         TopicCatalogRepository._validate_traversal(state, page)
         if len(set(ids)) != len(ids) or (ids and not set(ids).difference(seen)):
             raise TopicSourceUnavailableError("topic_page_repeated")
-        if len(seen.union(ids)) > page.count or (not ids and len(seen) != page.count):
+        if len(seen.union(ids)) > page.count:
             logger.info(
                 "topic_count_inconsistent dialog_id=%s expected=%s seen=%s page=%s distinct=%s "
                 "deleted=%s general=%s cursor=%s order_by_create_date=%s",
@@ -331,6 +331,7 @@ class TopicCatalogRepository:
                 page.next_cursor is not None,
                 page.order_by_create_date,
             )
+        if not ids and len(seen) < page.count:
             raise TopicSourceUnavailableError("topic_count_inconsistent")
 
     @staticmethod

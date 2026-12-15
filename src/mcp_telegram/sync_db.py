@@ -34,7 +34,8 @@ _RETAINED_PEER_IDENTITY_MIGRATION = 107
 _RICH_CLEANUP_MIGRATION = 108
 _BOT_VERIFICATION_RICH_TEXT_MIGRATION = 109
 _REACTION_PENDING_INDEX_MIGRATION = 110
-_CURRENT_SCHEMA_VERSION = _REACTION_PENDING_INDEX_MIGRATION
+_DIALOG_DATES_MIGRATION = 111
+_CURRENT_SCHEMA_VERSION = _DIALOG_DATES_MIGRATION
 _TODO_MEDIA_MIGRATION = 103
 _RICH_COMPOSITION_MIGRATION = 102
 _TOPIC_ATTRIBUTION_CORRECTION_MIGRATION = 101
@@ -5158,7 +5159,25 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:  # noqa: PLR0915
         current = _apply_migration_108(conn, current)
     current = _apply_migration_109(conn, current)
     current = _apply_migration_110(conn, current)
+    current = _apply_migration_111(conn, current)
     logger.info("sync_db migrations applied through version %d", _CURRENT_SCHEMA_VERSION)
+
+
+def _apply_migration_111(conn: sqlite3.Connection, current: int) -> int:
+    """Add distinct dialog creation and membership dates."""
+    if _CURRENT_SCHEMA_VERSION < _DIALOG_DATES_MIGRATION:
+        return current
+    return _apply_migration(
+        conn,
+        current,
+        _DIALOG_DATES_MIGRATION,
+        [
+            "ALTER TABLE dialogs ADD COLUMN joined_at INTEGER",
+            "ALTER TABLE dialogs ADD COLUMN created_at INTEGER",
+            "ALTER TABLE dialog_directory_staging ADD COLUMN joined_at INTEGER",
+            "ALTER TABLE dialog_directory_staging ADD COLUMN created_at INTEGER",
+        ],
+    )
 
 
 def _apply_migration_110(conn: sqlite3.Connection, current: int) -> int:

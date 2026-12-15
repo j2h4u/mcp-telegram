@@ -2737,3 +2737,34 @@ def test_directory_permissions_do_not_overwrite_denial_after_request_started(tmp
         ).fetchone() == ("admin_required",)
     finally:
         conn.close()
+
+
+def test_directory_publishes_and_preserves_distinct_verified_dates(tmp_path: Path) -> None:
+    path = tmp_path / "dates.db"
+    ensure_sync_schema(path)
+    conn = _open_sync_db(path)
+    directory = CanonicalDialogDirectory(_FakeClient([]), path, asyncio.Event(), writer=_writer(path))
+    date = datetime(2020, 1, 1, tzinfo=UTC)
+    channel = types.Channel(id=90, title="feed", photo=types.ChatPhotoEmpty(), date=date, broadcast=True)
+    dialog_id = -1000000000090
+    try:
+        directory._bind_account(conn, 99)
+        with write_transaction(conn):
+            directory._start_generation(conn, 1)
+            fact = RawDialogFact(dialog_id, channel, _dialog(90, 8), date)
+            directory._stage_facts(conn, 1, (fact,), folder_id=None, account_id=99)
+            channel.left = True
+            directory._stage_facts(conn, 1, (fact,), folder_id=None, account_id=99)
+            channel.min = True
+            directory._stage_facts(conn, 1, (fact,), folder_id=None, account_id=99)
+            conn.execute(
+                "UPDATE dialog_directory_state SET ordinary_status='complete',pinned_main_status='complete',"
+                "pinned_archive_status='complete' WHERE singleton=1"
+            )
+            assert directory._publish_if_complete(conn, 1, 99)
+        assert conn.execute("SELECT joined_at,created_at FROM dialogs WHERE dialog_id=?", (dialog_id,)).fetchone() == (
+            int(date.timestamp()),
+            int(date.timestamp()),
+        )
+    finally:
+        conn.close()
