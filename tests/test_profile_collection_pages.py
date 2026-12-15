@@ -10,7 +10,6 @@ import sqlite3
 import threading
 from collections.abc import Iterator
 from dataclasses import replace
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
 
@@ -106,15 +105,15 @@ def test_more_than_100_pages_reopen_and_exact_count(database: Database) -> None:
 def test_collection_digests_only_after_complete_reopened_scan(database: Database) -> None:
     path, conn, repo = database
     with write_transaction(conn):
-        conn.execute("UPDATE entity_profile_refresh_state SET next_section='pinned_stories'")
-        assert _commit(repo, replace(_page(_item("old"), count=1, terminal=True), section="pinned_stories"))
-    baseline = _summary(repo, "pinned_stories")["published"]
+        conn.execute("UPDATE entity_profile_refresh_state SET next_section='saved_gifts'")
+        assert _commit(repo, replace(_page(_item("old"), count=1, terminal=True), section="saved_gifts"))
+    baseline = _summary(repo, "saved_gifts")["published"]
     statements: list[str] = []
     conn.set_trace_callback(statements.append)
     with write_transaction(conn):
-        assert repo.request_section_refresh(42, ("pinned_stories",), now=200, pair_mode="disabled")
-        assert _commit(repo, replace(_page(_item("a"), count=3, cursor={"offset": 1}), section="pinned_stories"), 201)
-    first = _summary(repo, "pinned_stories")
+        assert repo.request_section_refresh(42, ("saved_gifts",), now=200, pair_mode="disabled")
+        assert _commit(repo, replace(_page(_item("a"), count=3, cursor={"offset": 1}), section="saved_gifts"), 201)
+    first = _summary(repo, "saved_gifts")
     assert first["retained_count"] == 1 and first["published"] == baseline and not first["complete"]
     assert not any("SELECT m.item_key,f.fields_json" in sql for sql in statements)
     conn.set_trace_callback(None)
@@ -125,14 +124,14 @@ def test_collection_digests_only_after_complete_reopened_scan(database: Database
         resumed = EntityProfileRepository(reopened, section_ttl_seconds=300)
         with write_transaction(reopened):
             assert _commit(
-                resumed, replace(_page(_item("b"), count=3, cursor={"offset": 2}), section="pinned_stories"), 202
+                resumed, replace(_page(_item("b"), count=3, cursor={"offset": 2}), section="saved_gifts"), 202
             )
-        second = _summary(resumed, "pinned_stories")
+        second = _summary(resumed, "saved_gifts")
         assert second["retained_count"] == 2 and second["published"] == baseline and not second["complete"]
         assert not any("SELECT m.item_key,f.fields_json" in sql for sql in statements)
         with write_transaction(reopened):
-            assert _commit(resumed, replace(_page(_item("c"), count=3, terminal=True), section="pinned_stories"), 203)
-        final = _summary(resumed, "pinned_stories")
+            assert _commit(resumed, replace(_page(_item("c"), count=3, terminal=True), section="saved_gifts"), 203)
+        final = _summary(resumed, "saved_gifts")
         assert final["complete"] and final["retained_count"] == 3
         assert sum("SELECT m.item_key,f.fields_json" in sql for sql in statements) == 1
         expected_members = json.dumps(["a", "b", "c"], separators=(",", ":"))
@@ -199,26 +198,26 @@ def test_anonymous_gifts_preserve_duplicate_occurrences_and_replay(database: Dat
 def test_completed_scan_then_new_invalidation_isolates_membership_after_reopen(database: Database) -> None:
     path, conn, repo = database
     with write_transaction(conn):
-        conn.execute("UPDATE entity_profile_refresh_state SET next_section='pinned_stories'")
-        assert _commit(repo, replace(_page(_item("1"), _item("2"), count=2, terminal=True), section="pinned_stories"))
-    first = _summary(repo, "pinned_stories")
+        conn.execute("UPDATE entity_profile_refresh_state SET next_section='saved_gifts'")
+        assert _commit(repo, replace(_page(_item("1"), _item("2"), count=2, terminal=True), section="saved_gifts"))
+    first = _summary(repo, "saved_gifts")
     assert conn.execute("SELECT status FROM entity_profile_refresh_state").fetchone()[0] == "complete"
     reopened = sqlite3.connect(path)
     try:
         repo = EntityProfileRepository(reopened, section_ttl_seconds=300)
         with write_transaction(reopened):
-            assert repo.request_section_refresh(42, ("pinned_stories",), now=200, pair_mode="disabled")
+            assert repo.request_section_refresh(42, ("saved_gifts",), now=200, pair_mode="disabled")
             assert _commit(
-                repo, replace(_page(_item("2"), _item("3"), count=2, terminal=True), section="pinned_stories"), 201
+                repo, replace(_page(_item("2"), _item("3"), count=2, terminal=True), section="saved_gifts"), 201
             )
-        second = _summary(repo, "pinned_stories")
+        second = _summary(repo, "saved_gifts")
         assert cast(int, second["generation"]) > cast(int, first["generation"])
         assert second["retained_count"] == second["reported_count"] == 2
         assert second["complete"]
         assert second["comparable_membership"]
         assert reopened.execute(
             "SELECT change_key FROM entity_profile_change_events ORDER BY change_key"
-        ).fetchall() == [("collection.pinned_stories.1",), ("collection.pinned_stories.3",)]
+        ).fetchall() == [("collection.saved_gifts.1",), ("collection.saved_gifts.3",)]
         assert reopened.execute("SELECT count(*) FROM entity_profile_collection_facts").fetchone()[0] == 3
     finally:
         reopened.close()
@@ -575,24 +574,12 @@ class _Client:
         return next(self.results)
 
 
-async def test_gateway_one_request_per_page_and_story_details_next_slice() -> None:
-    client = _Client(
-        types.stories.PeerStories(
-            types.PeerStories(
-                types.PeerUser(42),
-                [types.StoryItemSkipped(7, datetime(2020, 1, 1, tzinfo=UTC), datetime(2020, 1, 2, tzinfo=UTC))],
-            ),
-            [],
-            [],
-        ),
-        types.stories.Stories(1, [types.StoryItemDeleted(7)], [], []),
-    )
-    gateway = TelethonUserProfileGateway(client, now_provider=lambda: 100)
-    page = await gateway.fetch_profile_collection_page(UserReference(42, 1), "current_stories", {})
-    assert page.next_cursor is not None
-    assert len(client.requests) == 1 and page.next_cursor["phase"] == "details" and not page.terminal
-    detail = await gateway.fetch_profile_collection_page(UserReference(42, 1), "current_stories", page.next_cursor)
-    assert len(client.requests) == 2 and detail.terminal and detail.items[0].detail_complete
+@pytest.mark.parametrize("section", ["current_stories", "pinned_stories"])
+async def test_gateway_rejects_story_sections_without_requests(section: str) -> None:
+    client = _Client()
+    with pytest.raises(ValueError):
+        await TelethonUserProfileGateway(client).fetch_profile_collection_page(UserReference(42, 1), section, {})
+    assert client.requests == []
 
 
 async def test_target_user_sidecar_is_typed_and_keeps_private_capabilities_out() -> None:
@@ -700,6 +687,7 @@ async def test_full_user_semantic_fields_use_captured_owner_and_same_commit(tmp_
             notify_settings=types.PeerNotifySettings(),
             common_chats_count=0,
             note=types.TextWithEntities(note, [types.MessageEntityBold(5, 4)]),
+            stories=types.PeerStories(types.PeerUser(7), [types.StoryItemDeleted(9)]),
         ),
     )
 
@@ -732,14 +720,16 @@ async def test_full_user_semantic_fields_use_captured_owner_and_same_commit(tmp_
         coordinator = service.refresh_coordinator
         assert coordinator is not None
         await run_ready_slice(EntityProfileDemandAdapter(coordinator), now=100)
-        owner, target, fields = reader.execute(
-            "SELECT owner_account_id,entity_id,fields_json FROM entity_profile_semantic_snapshots"
+        owner, target, fields, coverage = reader.execute(
+            "SELECT owner_account_id,entity_id,fields_json,coverage_json FROM entity_profile_semantic_snapshots"
         ).fetchone()
         assert (owner, target) == (99, 7)
         decoded = json.loads(fields)
         assert decoded["full_user.note"]["text"] == note
         assert decoded["full_user.note"]["entities"][0]["offset"] == 5
         assert decoded["user.first_name"] == "  exact  "
+        assert "full_user.stories" not in decoded
+        assert "full_user.stories" not in json.loads(coverage)
         assert len(client.requests) == 1
         assert (
             reader.execute("SELECT next_section FROM entity_profile_refresh_state WHERE entity_id=7").fetchone()[0]
@@ -758,7 +748,6 @@ async def test_full_user_semantic_fields_use_captured_owner_and_same_commit(tmp_
         ("common_chats", types.messages.ChatsSlice(1000, [])),
         ("saved_music", types.users.SavedMusic(1000, [])),
         ("saved_gifts", types.payments.SavedStarGifts(1000, [], [], [], next_offset="opaque-next")),
-        ("pinned_stories", types.stories.Stories(1000, [], [], [])),
     ],
 )
 async def test_gateway_counts_and_opaque_cursor(section: str, result: object) -> None:
@@ -886,7 +875,7 @@ def _mapping(value: object) -> dict[str, object]:
 
 @pytest.mark.parametrize(
     "entity_id,kind,section",
-    [(7, "user", "pinned_stories"), (-7, "group", "personal_channel"), (-1000000000007, "channel", "personal_channel")],
+    [(7, "user", "saved_gifts"), (-7, "group", "personal_channel"), (-1000000000007, "channel", "personal_channel")],
 )
 async def test_terminal_owner_releases_completion_admission(
     tmp_path: Path, entity_id: int, kind: str, section: str

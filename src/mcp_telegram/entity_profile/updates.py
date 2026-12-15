@@ -9,7 +9,6 @@ from telethon.tl.tlobject import TLObject  # type: ignore[import-untyped]
 
 from ..identity_observation import USERNAME_UNOBSERVED, observe_username
 from .contracts import (
-    ProfileCollectionItem,
     ProfileFieldClass,
     ProfileFieldCoverage,
     ProfileFieldObservation,
@@ -31,7 +30,6 @@ class ProfilePush:
     authoritative_photo: bool = False
     semantic_fields: Mapping[str, object] = field(default_factory=dict)
     semantic_coverage: Mapping[str, ProfileFieldCoverage] = field(default_factory=dict)
-    story: ProfileCollectionItem | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,9 +164,6 @@ def profile_update_id(update: object) -> int | None:
             types.UpdatePeerHistoryTTL,
             types.UpdatePeerSettings,
             types.UpdatePeerWallpaper,
-            types.UpdateStory,
-            types.UpdateReadStories,
-            types.UpdateSentStoryReaction,
         ),
     ):
         peer = update.peer
@@ -213,9 +208,7 @@ def project_profile_update(update: object) -> ProfilePush | None:
     elif isinstance(update, types.UpdatePeerHistoryTTL):
         fields.update(_ttl_fields(update))
     semantic, coverage = _specific_semantics(update)
-    return ProfilePush(
-        entity_id, fields, semantic_fields=semantic, semantic_coverage=coverage, story=_supplied_story(update)
-    )
+    return ProfilePush(entity_id, fields, semantic_fields=semantic, semantic_coverage=coverage)
 
 
 def _specific_values(update: object) -> dict[str, object]:
@@ -257,11 +250,6 @@ def _specific_settings(update: object) -> dict[str, object]:
 
 
 def _specific_semantics(update: object) -> tuple[dict[str, object], dict[str, ProfileFieldCoverage]]:
-    if isinstance(update, types.UpdateReadStories):
-        root = "full_user.stories"
-        return {root: {"constructor": "PeerStories", "max_read_id": update.max_id}}, {
-            root + ".max_read_id": ProfileFieldCoverage(ProfileFieldClass.PRIVATE_FACT, ProfileFieldState.PRESENT, True)
-        }
     fields: dict[str, object] = {}
     coverage: dict[str, ProfileFieldCoverage] = {}
     for path, value in _specific_values(update).items():
@@ -312,35 +300,3 @@ def _semantic_push_value(path: str, value: object) -> tuple[object, dict[str, Pr
         return fields, coverage
     state = ProfileFieldState.CLEARED if value is None else ProfileFieldState.PRESENT
     return value, {path: ProfileFieldCoverage(ProfileFieldClass.PROFILE, state, True)}
-
-
-def _supplied_story(update: object) -> ProfileCollectionItem | None:
-    if isinstance(update, types.UpdateStory):
-        fields, facts, diagnostics = normalize_collection_item(update.story)
-        coverage = dict(facts)
-        coverage["item"] = ProfileFieldCoverage(
-            ProfileFieldClass.PROFILE,
-            ProfileFieldState.PRESENT,
-            not diagnostics
-            and not bool(getattr(update.story, "min", False))
-            and not isinstance(update.story, types.StoryItemSkipped),
-        )
-        identifier = fields.get("id")
-        if type(identifier) is int and identifier > 0:
-            return ProfileCollectionItem(
-                str(identifier),
-                fields,
-                coverage,
-                detail_complete=not diagnostics
-                and not bool(getattr(update.story, "min", False))
-                and not isinstance(update.story, types.StoryItemSkipped),
-            )
-    if isinstance(update, types.UpdateSentStoryReaction):
-        reaction, coverage = _semantic_push_value("item.sent_reaction", update.reaction)
-        return ProfileCollectionItem(
-            str(update.story_id),
-            {"constructor": "StoryItem", "id": update.story_id, "sent_reaction": reaction},
-            coverage,
-            detail_complete=False,
-        )
-    return None

@@ -60,7 +60,6 @@ from .entity_profile.contracts import (
     ProfileSemanticSnapshot,
     ProjectionOutcome,
     ProjectionStatus,
-    StoryProfileValidationError,
     SuppliedDialogFacts,
     TargetKind,
     UserProfileObservation,
@@ -182,8 +181,6 @@ def _contact_rpc_error(section: str, exc: BaseException) -> bool:
 
 
 def _profile_section_failure_reason(section: str, exc: BaseException) -> str:
-    if section in {"current_stories", "pinned_stories"} and isinstance(exc, StoryProfileValidationError):
-        return exc.reason
     fallback = type(exc).__name__.lower()
     if not _contact_rpc_error(section, exc):
         return fallback
@@ -225,9 +222,7 @@ def _selected_profile_target(selected: WorkRevision) -> int | None:
 
 
 def _scope_bound_profile_failure(section: str, exc: BaseException) -> bool:
-    return _contact_rpc_error(section, exc) or (
-        section in {"current_stories", "pinned_stories"} and isinstance(exc, StoryProfileValidationError)
-    )
+    return _contact_rpc_error(section, exc)
 
 
 def _raw_linked_chat_channel_id(canonical_id: int | None) -> int | None:
@@ -577,24 +572,17 @@ class DaemonEntityInfoService:
 
     async def reconcile_history_profiles(self) -> int:
         """Recover one bounded batch of locally missing DM profile observations."""
-        scope = self._capture_pair_scope()
-        count = await self._write_profiles(lambda profiles: self._reconcile_owned_profiles(profiles, scope))
+        count = await self._write_profiles(self._reconcile_owned_profiles)
         if count:
             offer_durable_demand(self._require_demand_sink(), DemandKind.ENTITY_PROFILE_REFRESH)
         return count
 
-    def _reconcile_owned_profiles(self, profiles: EntityProfileRepository, scope: TelegramAuthScope | None) -> int:
-        owner = (
-            scope.account_id
-            if scope is not None and not self._profile_scope_changed_during_acquisition(scope)
-            else None
-        )
+    def _reconcile_owned_profiles(self, profiles: EntityProfileRepository) -> int:
         return profiles.reconcile_history_profiles(
             now=int(self._deps.now_provider()),
             limit=32,
             pair_mode=self._current_pair_mode(),
             self_id=self._deps.self_id,
-            coverage_owner_account_id=owner,
         )
 
     async def _write_profiles[T](
@@ -1728,10 +1716,10 @@ class DaemonEntityInfoService:
         *,
         now: int,
     ) -> bool:
-        if (
-            cursor.next_section in {"full_profile", "personal_channel"}
-            or (cursor.next_section in {"current_stories", "pinned_stories"} and result.collection_page is not None)
-        ) and self._profile_scope_changed_during_acquisition(context.captured_scope):
+        if cursor.next_section in {
+            "full_profile",
+            "personal_channel",
+        } and self._profile_scope_changed_during_acquisition(context.captured_scope):
             profiles.mark_section_failure(
                 cursor, now=now, reason="auth_scope_changed", retry_at=scope_changed_retry_at(now)
             )
@@ -2837,7 +2825,7 @@ class DaemonEntityInfoService:
     ) -> EntitySectionCommit:
         section = cursor.next_section
         if _uses_profile_collection(section, entity_type):
-            reference = self._collection_user_reference(cursor.entity_id, section)
+            reference = self._collection_user_reference(cursor.entity_id)
             state = json.loads(cursor.page_cursor_json) if cursor.page_cursor_json else {}
             page = await _profile_network_read(
                 cast(ProfileCollectionPort, self._deps.user_profile_port).fetch_profile_collection_page(
@@ -2859,7 +2847,7 @@ class DaemonEntityInfoService:
 
     @staticmethod
     def _section_applies(entity_type: DialogType, section: str) -> bool:
-        if section in {"saved_music", "saved_gifts", "current_stories", "pinned_stories"}:
+        if section in {"saved_music", "saved_gifts"}:
             return entity_type in {DialogType.USER, DialogType.BOT}
         if section in {"full_profile", "avatar_history"}:
             return entity_type is not DialogType.UNKNOWN
@@ -3356,11 +3344,9 @@ class DaemonEntityInfoService:
         reference = self._deps.user_profile_port.get_user_reference(entity_id, is_self=is_self)
         return reference if isinstance(reference, UserReference) else None
 
-    def _collection_user_reference(self, entity_id: int, section: str) -> UserReference:
+    def _collection_user_reference(self, entity_id: int) -> UserReference:
         reference = self._user_reference(entity_id)
         if reference is None:
-            if section in {"current_stories", "pinned_stories"}:
-                raise StoryProfileValidationError("reference_unavailable")
             raise ValueError("collection user reference unavailable")
         return reference
 

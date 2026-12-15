@@ -924,8 +924,6 @@ class GetEntityInfo(ToolArgs):
             "avatar_history",
             "saved_music",
             "saved_gifts",
-            "current_stories",
-            "pinned_stories",
             "history",
         ]
         | None

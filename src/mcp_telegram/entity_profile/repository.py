@@ -51,13 +51,9 @@ from .collection_repository import (
     EffectiveProfileMerge,
     collection_progress,
     encode,
-    patch_embedded_story,
-    reconcile_embedded_stories,
-    refine_published_story_coverage,
     store_collection_page,
     store_semantic_patch,
     store_semantic_snapshot,
-    store_story_update,
 )
 from .contracts import (
     CHANNEL_CONTACT_UNSUPPORTED_REASON,
@@ -71,7 +67,6 @@ from .contracts import (
     PROFILE_SECTIONS,
     ObservationBoundary,
     ProfileAcquisitionEvidence,
-    ProfileCollectionItem,
     ProfileCollectionPage,
     ProfileFieldClass,
     ProfileFieldCoverage,
@@ -86,12 +81,11 @@ from .profile_history import (
     CollectionHistoryMerge,
     HistoryObservation,
     append_collection_history,
-    append_explicit_collection_clear,
     collection_history_watermark,
     effective_collection_membership,
 )
 from .profile_history_store import append_effective_history
-from .supplied_profile import authorized_legacy_user_fields, summary_fingerprint, supplied_current_stories
+from .supplied_profile import authorized_legacy_user_fields, summary_fingerprint
 
 _DETAIL_SCHEMA = 1
 _EVIDENCE_MAX_JSON_BYTES = 4096
@@ -510,24 +504,6 @@ class EntityProfileRepository:
             and any(path == root or path.startswith((root + ".", root + "[")) for path in merged.accepted_paths)
         )
 
-    def apply_story_update(
-        self, entity_id: int, item: ProfileCollectionItem, *, observation: ProfileFieldObservation
-    ) -> frozenset[str]:
-        self._observation_profile_base(entity_id, observation)
-        prior = self._conn.execute(
-            "SELECT MAX(observation_order) FROM entity_profile_collection_facts WHERE owner_account_id=? AND entity_id=? AND item_key=?",
-            (observation.owner_account_id, entity_id, item.key),
-        ).fetchone()
-        if prior is not None and prior[0] is not None and prior[0] >= observation.order:
-            return frozenset()
-        store_story_update(self._conn, entity_id, item, observation)
-        patch_embedded_story(self._conn, entity_id, item, observation)
-        if item.fields.get("constructor") != "StoryItemDeleted":
-            return frozenset({"current_stories", "pinned_stories"})
-        for section in ("current_stories", "pinned_stories"):
-            self._journal_story_deletion(entity_id, section, item.key, observation)
-        return frozenset({"current_stories", "pinned_stories"})
-
     def _published_membership(self, entity_id: int, section: str, published: Mapping[str, object]) -> frozenset[str]:
         return frozenset(
             str(row[0])
@@ -537,26 +513,6 @@ class EntityProfileRepository:
                 (published["owner_account_id"], entity_id, section, published["generation"], published["scan"]),
             )
         )
-
-    def _journal_story_deletion(
-        self, entity_id: int, section: str, key: str, observation: ProfileFieldObservation
-    ) -> None:
-        payload = self.read_section_payload(entity_id, section)
-        published = payload.get("published") if isinstance(payload, dict) else None
-        if (
-            not isinstance(published, dict)
-            or not published.get("identifiable")
-            or published.get("owner_account_id") != observation.owner_account_id
-        ):
-            return
-        context = HistoryObservation(entity_id, observation, ObservationBoundary())
-        members = effective_collection_membership(
-            self._conn, context, section, published, self._published_membership(entity_id, section, published)
-        )
-        if members is not None and key in members:
-            append_explicit_collection_clear(
-                self._conn, HistoryObservation(entity_id, observation, ObservationBoundary()), section, key, published
-            )
 
     def _observation_profile_base(
         self, entity_id: int, observation: ProfileFieldObservation
@@ -666,18 +622,12 @@ class EntityProfileRepository:
         limit: int,
         pair_mode: str,
         self_id: int | None,
-        coverage_owner_account_id: int | None = None,
     ) -> int:
         """Advance the finite personal-peer admission checkpoint."""
         if isinstance(limit, bool) or limit < 1:
             raise ValueError("profile reconciliation limit must be positive")
         if self_id is None:
             return 0
-        if coverage_owner_account_id == self_id:
-            with write_savepoint(self._conn):
-                examined = _refine_story_coverage_pass(self._conn, self_id, limit)
-            if examined:
-                return examined
         return _reconcile_profile_admission(self._conn, self_id, now=now, limit=limit, pair_mode=pair_mode)
 
     def membership_repair_revision(self, owner: int) -> str | None:
@@ -1814,8 +1764,6 @@ class EntityProfileRepository:
             return "unknown"
         if re.fullmatch(r"[a-z][a-z0-9_]{0,63}", reason):
             return reason
-        if re.fullmatch(r"story_validation:[a-z_]+(?::[a-z_]+=[0-9]+)*", reason):
-            return "story_validation"
         if re.fullmatch(r"[a-z][a-z0-9_]{0,63}:[0-9]{3}:[A-Z0-9_]{1,64}", reason):
             return "rpc_error"
         return "unknown"
@@ -2263,8 +2211,6 @@ class EntityProfileRepository:
             if merged is not None:
                 _invalidate_note_merge(merged)
                 self._dirty_summary_sections(merged)
-                if commit.evidence is not None:
-                    merged = self._store_supplied_stories(merged, commit.evidence.generation, observation)
                 append_effective_history(self._conn, merged, observation, legacy_before, legacy_evidence)
                 guard = commit.note_refinement_guard
                 if guard is not None and guard():
@@ -2309,7 +2255,6 @@ class EntityProfileRepository:
             cursor=state,
             order=observation.order,
         )
-        reconcile_embedded_stories(self._conn, page, observation)
         summary["history_order"] = observation.order
         if not self._advance_collection(cursor, page, state, summary, now=now):
             raise sqlite3.OperationalError("entity profile collection cursor advance was rejected")
@@ -2372,52 +2317,6 @@ class EntityProfileRepository:
             == 1
         )
 
-    def _store_supplied_stories(
-        self, merge: EffectiveProfileMerge, generation: int, observation: ProfileFieldObservation
-    ) -> EffectiveProfileMerge:
-        page = supplied_current_stories(merge)
-        if page is None:
-            return merge
-        previous = self.read_section_payload(page.entity_id, page.section)
-        # Use a distinct scan when supplied contents supersede a publication in this generation.
-        scan = (
-            1 + int(previous.get("scan", -1))
-            if isinstance(previous, dict) and previous.get("generation") == generation
-            else 0
-        )
-        state: dict[str, object] = {"scan": scan}
-        summary = store_collection_page(
-            self._conn,
-            page,
-            owner=observation.owner_account_id,
-            generation=generation,
-            cursor=state,
-            order=observation.order,
-        )
-        reconciled = reconcile_embedded_stories(self._conn, page, observation, merge)
-        assert reconciled is not None
-        summary["history_order"] = observation.order
-        progress = collection_progress(self._conn, page, state, summary, previous)
-        payload = {**progress.payload, "supplied_cursor": progress.cursor, "supplied_generation": generation}
-        self._journal_collection(
-            EntityRefreshCursor(page.entity_id, page.section, 0, None, generation=generation), page, payload
-        )
-        self._write_section(
-            page.entity_id,
-            page.section,
-            progress.status,
-            progress.reason,
-            payload,
-            now=observation.observed_at,
-            evidence=ProfileAcquisitionEvidence(
-                generation,
-                "usable" if progress.status == "fresh" else "partial",
-                observation_started_at=int(cast(float, page.observation.started_at)),
-                observation_completed_at=int(cast(float, page.observation.completed_at)),
-            ),
-        )
-        return reconciled
-
     def fence_received_profile_identity(
         self, commit: EntitySectionCommit, observation: ProfileFieldObservation
     ) -> EntitySectionCommit:
@@ -2477,8 +2376,6 @@ class EntityProfileRepository:
             "full_user.saved_music": ("saved_music",),
             "full_user.stargifts_count": ("saved_gifts",),
             "full_user.common_chats_count": ("common_chats",),
-            "full_user.stories": ("current_stories", "pinned_stories"),
-            "full_user.stories_pinned_available": ("pinned_stories",),
             "full_user.personal_channel_id": ("personal_channel",),
             "user.photo": ("avatar_history",),
             "full_user.profile_photo": ("avatar_history",),
@@ -4472,58 +4369,3 @@ def observe_identity_deletions(
             owner, order, identity.observed_at, "update" if identity.source == "realtime" else "rpc"
         )
         profiles.observe_user_deletion(identity, observation)
-
-
-_STORY_COVERAGE_REPAIR_VERSION = 2
-
-
-def _refine_story_coverage_pass(conn: sqlite3.Connection, owner: int, limit: int) -> int:
-    """Examine a finite indexed peer range once, without re-admitting profiles."""
-    require_write_transaction(conn)
-    state = _read_profile_admission_state(conn, owner)
-    repair = state.get("story_coverage_refinement_v2")
-    if repair is None:
-        repair = {
-            "version": _STORY_COVERAGE_REPAIR_VERSION,
-            "last_peer": 0,
-            "completed": False,
-            "items": 0,
-            "slots": 0,
-            "unresolved": 0,
-        }
-    if not _valid_story_repair_checkpoint(repair) or cast(dict[str, object], repair)["completed"]:
-        return 0
-    repair = dict(cast(dict[str, object], repair))
-    examined = 0
-    for _ in range(min(limit, 32)):
-        row = conn.execute(
-            "SELECT entity_id FROM entity_profile_collection_facts WHERE owner_account_id=? AND entity_id>? "
-            "ORDER BY entity_id LIMIT 1",
-            (owner, repair["last_peer"]),
-        ).fetchone()
-        if row is None:
-            repair["completed"] = True
-            break
-        peer = int(row[0])
-        if personal_profile_peer(conn, owner, peer):
-            for section in ("current_stories", "pinned_stories"):
-                items, slots, unresolved = refine_published_story_coverage(conn, owner, peer, section=section)
-                for key, count in (("items", items), ("slots", slots), ("unresolved", unresolved)):
-                    repair[key] = int(cast(int, repair[key])) + count
-        repair["last_peer"] = peer
-        examined += 1
-    state["story_coverage_refinement_v2"] = repair
-    _save_profile_admission_state(conn, state)
-    return examined
-
-
-def _valid_story_repair_checkpoint(value: object) -> bool:
-    if (
-        not isinstance(value, dict)
-        or type(value.get("version")) is not int
-        or value["version"] != _STORY_COVERAGE_REPAIR_VERSION
-    ):
-        return False
-    return type(value.get("completed")) is bool and all(
-        type(value.get(key)) is int and value[key] >= 0 for key in ("last_peer", "items", "slots", "unresolved")
-    )

@@ -14,9 +14,7 @@ from mcp_telegram.entity_profile.profile_history import (
     HistoryObservation,
     ProfileHistoryMerge,
     append_collection_history,
-    append_explicit_collection_clear,
     append_profile_history,
-    collection_history_watermark,
     effective_collection_membership,
 )
 from mcp_telegram.sync_transactions import write_transaction
@@ -434,54 +432,16 @@ def test_stable_contact_and_business_facts_have_observed_history(
     assert json.loads(cast(str, row[6])) == after
 
 
-def test_publication_watermark_folds_delivered_removal_without_duplicate_and_allows_readd(
-    db: sqlite3.Connection,
-) -> None:
-    context = observation()
-    published: dict[str, object] = {"history_event_id": 0}
-    with write_transaction(db):
-        assert append_explicit_collection_clear(db, context, "current_stories", "8", published) == 1
-        effective = effective_collection_membership(db, context, "current_stories", published, frozenset({"8"}))
-        assert effective is not None
-        assert effective == frozenset()
-        assert (
-            append_collection_history(
-                db, CollectionHistoryMerge(observation(3), "current_stories", effective, frozenset(), True, published)
-            )
-            == 0
-        )
-        watermark = collection_history_watermark(db, context)
-        assert (
-            append_collection_history(
-                db,
-                CollectionHistoryMerge(
-                    observation(4),
-                    "current_stories",
-                    frozenset(),
-                    frozenset({"8"}),
-                    True,
-                    {"history_event_id": watermark},
-                ),
-            )
-            == 1
-        )
-        new_publication = {"history_event_id": collection_history_watermark(db, context)}
-        assert append_explicit_collection_clear(db, observation(5), "current_stories", "8", new_publication) == 1
-        assert (
-            effective_collection_membership(db, context, "current_stories", new_publication, frozenset({"8"}))
-            == frozenset()
-        )
-    assert len(rows(db)) == 3
-
-
 def test_unbounded_old_publication_cannot_infer_history_and_other_accounts_do_not_fold(db: sqlite3.Connection) -> None:
     context = observation()
     with write_transaction(db):
-        assert effective_collection_membership(db, context, "current_stories", {}, frozenset({"8"})) is None
+        assert effective_collection_membership(db, context, "avatar_history", {}, frozenset({"8"})) is None
         other = replace(context, field=replace(context.field, owner_account_id=8))
-        append_explicit_collection_clear(db, other, "current_stories", "8", {"history_event_id": 0})
+        append_collection_history(
+            db, CollectionHistoryMerge(other, "avatar_history", frozenset({"8"}), frozenset(), True, {})
+        )
         assert effective_collection_membership(
-            db, context, "current_stories", {"history_event_id": 0}, frozenset({"8"})
+            db, context, "avatar_history", {"history_event_id": 0}, frozenset({"8"})
         ) == frozenset({"8"})
 
 

@@ -25,11 +25,6 @@ from telethon.tl.functions.messages import (
 )
 from telethon.tl.functions.payments import GetSavedStarGiftsRequest  # type: ignore[import-untyped]
 from telethon.tl.functions.photos import GetUserPhotosRequest  # type: ignore[import-untyped]
-from telethon.tl.functions.stories import (  # type: ignore[import-untyped]
-    GetPeerStoriesRequest,
-    GetPinnedStoriesRequest,
-    GetStoriesByIDRequest,
-)
 from telethon.tl.functions.users import (
     GetFullUserRequest,  # type: ignore[import-untyped]
     GetSavedMusicRequest,  # type: ignore[import-untyped]
@@ -61,8 +56,6 @@ from .entity_profile.contracts import (
     ProfileCollectionPage,
     ProfileSemanticSnapshot,
     ProjectionStatus,
-    StoryProfileValidationCategory,
-    StoryProfileValidationError,
     SuppliedDialogFacts,
     SuppliedProfileUser,
     TargetKind,
@@ -90,9 +83,6 @@ from .telegram_rpc_scheduler import RpcAdmissionClosedError, RpcAdmissionError, 
 from .telethon_dialog import classify_dialog_type, observe_dialog_identity, observe_referenced_dialog_identities
 
 CATCHABLE_GATEWAY_FAILURES = (Exception,)
-
-
-_PROFILE_PAGE_LIMIT = 100
 
 
 class ScheduledHistoryClient(Protocol):
@@ -485,40 +475,10 @@ class TelethonUserProfileGateway(UserProfilePort):
                 ObservationBoundary(started, self._now_provider()),
                 reason="access_lost",
             )
-        except StoryProfileValidationError:
-            raise
-        except ValueError:
-            if _story_detail_phase(section, cursor):
-                raise StoryProfileValidationError("transport") from None
-            raise
-        return _collection_page_with_sidecars(
-            reference, section, cursor, result, ObservationBoundary(started, self._now_provider())
+        return _collection_sidecars(
+            _collection_page(reference, section, cursor, result, ObservationBoundary(started, self._now_provider())),
+            result,
         )
-
-
-def _story_detail_phase(section: str, cursor: Mapping[str, object]) -> bool:
-    return section in {"current_stories", "pinned_stories"} and cursor.get("phase") == "details"
-
-
-def _collection_page_with_sidecars(
-    reference: UserReference, section: str, cursor: Mapping[str, object], result: object, boundary: ObservationBoundary
-) -> ProfileCollectionPage:
-    try:
-        page = _collection_page(reference, section, cursor, result, boundary)
-    except StoryProfileValidationError:
-        raise
-    except ValueError:
-        if _story_detail_phase(section, cursor):
-            raise StoryProfileValidationError("normalization") from None
-        raise
-    try:
-        return _collection_sidecars(page, result)
-    except StoryProfileValidationError:
-        raise
-    except ValueError:
-        if _story_detail_phase(section, cursor):
-            raise StoryProfileValidationError("sidecar") from None
-        raise
 
 
 def _cursor_int(cursor: Mapping[str, object], key: str) -> int:
@@ -531,10 +491,6 @@ def _cursor_int(cursor: Mapping[str, object], key: str) -> int:
 def _collection_request(reference: UserReference, section: str, cursor: Mapping[str, object]) -> object:
     user = _input_user(reference)
     peer = types.InputPeerSelf() if reference.is_self else types.InputPeerUser(reference.user_id, reference.access_hash)
-    if cursor.get("phase") == "details":
-        if section not in {"current_stories", "pinned_stories"}:
-            raise ValueError("story detail cursor has wrong collection")
-        return _story_detail_request(peer, cursor)
     if section in {"avatar_history", "common_chats", "saved_music"}:
         return _user_collection_request(user, section, cursor)
     if section == "saved_gifts":
@@ -542,11 +498,7 @@ def _collection_request(reference: UserReference, section: str, cursor: Mapping[
         if not isinstance(offset, str):
             raise ValueError("invalid gift cursor")
         return GetSavedStarGiftsRequest(peer=peer, offset=offset, limit=100)
-    if section == "current_stories":
-        return GetPeerStoriesRequest(peer=peer)
-    if section != "pinned_stories":
-        raise ValueError("unknown profile collection")
-    return GetPinnedStoriesRequest(peer=peer, offset_id=_cursor_int(cursor, "offset_id"), limit=100)
+    raise ValueError("unknown profile collection")
 
 
 def _user_collection_request(user: TypeInputUser, section: str, cursor: Mapping[str, object]) -> object:
@@ -557,34 +509,19 @@ def _user_collection_request(user: TypeInputUser, section: str, cursor: Mapping[
     return GetSavedMusicRequest(user, offset=_cursor_int(cursor, "offset"), limit=100, hash=0)
 
 
-def _story_detail_request(peer: TypeInputPeer, cursor: Mapping[str, object]) -> object:
-    ids = cursor.get("ids")
-    if not isinstance(ids, list) or not ids or any(type(value) is not int or value <= 0 for value in ids):
-        raise StoryProfileValidationError("cursor_invalid")
-    return GetStoriesByIDRequest(peer=peer, id=ids[:100])
-
-
 def _collection_result(section: str, result: object) -> tuple[list[object], int | None, bool]:
     name = type(result).__name__
-    if section == "current_stories" and name == "PeerStories":
-        peer_stories = getattr(result, "stories", None)
-        stories = cast(object, getattr(peer_stories, "stories", None))
-        if not isinstance(stories, list):
-            raise ValueError("current story vector missing")
-        return cast(list[object], stories), None, True
     fields = {
         "avatar_history": "photos",
         "common_chats": "chats",
         "saved_music": "documents",
         "saved_gifts": "gifts",
-        "pinned_stories": "stories",
     }
     allowed = {
         "avatar_history": {"Photos", "PhotosSlice"},
         "common_chats": {"Chats", "ChatsSlice"},
         "saved_music": {"SavedMusic"},
         "saved_gifts": {"SavedStarGifts"},
-        "pinned_stories": {"Stories"},
     }
     if name not in allowed.get(section, set()):
         raise ValueError("unsupported profile collection result")
@@ -617,58 +554,27 @@ def _item_identity(section: str, value: object, index: int) -> tuple[str, str]:
     return str(identifier), "remote"
 
 
-def _collection_items(
-    section: str, values: list[object], *, details: bool
-) -> tuple[tuple[ProfileCollectionItem, ...], tuple[int, ...], tuple[str, ...]]:
+def _collection_items(section: str, values: list[object]) -> tuple[tuple[ProfileCollectionItem, ...], tuple[str, ...]]:
     items: list[ProfileCollectionItem] = []
-    missing: list[int] = []
     diagnostics: list[str] = []
     for index, value in enumerate(values):
         fields, coverage, problems = normalize_collection_item(value)
         key, identity = _item_identity(section, value, index)
-        story_partial = _partial_story(value)
-        deferred = story_partial and section in {"current_stories", "pinned_stories"} and not details
-        if deferred:
-            identifier = getattr(value, "id", None)
-            if type(identifier) is int and identifier > 0:
-                missing.append(identifier)
-            else:
-                diagnostics.append("story_identity_missing")
-        else:
-            diagnostics.extend(problems)
+        diagnostics.extend(problems)
         if identity != "remote" and section != "saved_gifts":
             diagnostics.append("item_identity_missing")
-        items.append(ProfileCollectionItem(key, fields, coverage, identity, not story_partial and not problems))
-    return tuple(items), tuple(missing), tuple(diagnostics)
-
-
-def _partial_story(value: object) -> bool:
-    return type(value).__name__ == "StoryItemSkipped" or bool(getattr(value, "min", False))
+        items.append(ProfileCollectionItem(key, fields, coverage, identity, not problems))
+    return tuple(items), tuple(diagnostics)
 
 
 def _collection_page(
     reference: UserReference, section: str, cursor: Mapping[str, object], result: object, boundary: ObservationBoundary
 ) -> ProfileCollectionPage:
-    if cursor.get("phase") == "details":
-        return _story_detail_page(reference, section, cursor, result, boundary)
     values, count, terminal = _collection_result(section, result)
     if section == "avatar_history":
         _validate_collection_photo_target(reference, result)
-    if section == "current_stories":
-        peer = getattr(getattr(result, "stories", None), "peer", None)
-        if getattr(peer, "user_id", None) != reference.user_id:
-            raise ValueError("story response peer mismatch")
     terminal, next_cursor = _collection_continuation(section, cursor, result, values, terminal)
-    items, missing, diagnostics = _collection_items(section, values, details=False)
-    if missing:
-        next_cursor = {
-            "phase": "details",
-            "ids": list(missing),
-            "after": next_cursor,
-            "reported_count": count,
-            "listing_terminal": terminal,
-        }
-        terminal = False
+    items, diagnostics = _collection_items(section, values)
     return ProfileCollectionPage(
         reference.user_id,
         section,
@@ -692,10 +598,9 @@ def _validate_collection_photo_target(reference: UserReference, result: object) 
 
 
 def _collection_metadata(section: str, result: object) -> Mapping[str, object]:
-    source = getattr(result, "stories", None) if section == "current_stories" else result
     metadata: dict[str, object] = {}
     for name in ("pinned_to_top", "max_read_id", "chat_notifications_enabled"):
-        value = cast(object, getattr(source, name, None))
+        value = cast(object, getattr(result, name, None))
         if value is not None:
             metadata[name] = value
     return metadata
@@ -850,62 +755,6 @@ def _sidecar_legacy_fields(value: types.User | types.UserEmpty, push: ProfilePus
         if not value.min and value.contact and not value.phone:
             legacy.pop("phone", None)
     return legacy
-
-
-def _story_detail_page(
-    reference: UserReference, section: str, cursor: Mapping[str, object], result: object, boundary: ObservationBoundary
-) -> ProfileCollectionPage:
-    if type(result).__name__ != "Stories":
-        raise StoryProfileValidationError("response_type")
-    requested = cast(list[int], cursor["ids"])
-    values = getattr(result, "stories", None)
-    if not isinstance(values, list):
-        raise StoryProfileValidationError("vector_missing")
-    returned = [getattr(value, "id", None) for value in values]
-    identity_diagnostics: tuple[str, ...] = ()
-    if set(returned) != set(requested[:100]):
-        mismatch = _story_identity_mismatch(requested[:100], returned)
-        if mismatch.category != "ids_missing":
-            raise mismatch
-        identity_diagnostics = (mismatch.reason,)
-    items, _missing, diagnostics = _collection_items(section, values, details=True)
-    after = cursor.get("after")
-    next_cursor = cast(Mapping[str, object] | None, after)
-    if len(requested) > _PROFILE_PAGE_LIMIT:
-        next_cursor = {**cursor, "ids": requested[100:]}
-    terminal = next_cursor is None and bool(cursor.get("listing_terminal"))
-    return ProfileCollectionPage(
-        reference.user_id,
-        section,
-        items,
-        boundary,
-        cast(int | None, cursor.get("reported_count")),
-        next_cursor,
-        terminal,
-        diagnostics + identity_diagnostics,
-    )
-
-
-def _story_identity_mismatch(requested: Sequence[int], returned: Sequence[object]) -> StoryProfileValidationError:
-    requested_ids = set(requested)
-    returned_ids = {value for value in returned if type(value) is int and value > 0}
-    missing, unexpected = requested_ids - returned_ids, returned_ids - requested_ids
-    category: StoryProfileValidationCategory
-    if any(type(value) is not int or value <= 0 for value in returned):
-        category = "ids_invalid"
-    elif missing and unexpected:
-        category = "ids_mixed"
-    elif missing:
-        category = "ids_missing"
-    else:
-        category = "ids_unexpected"
-    return StoryProfileValidationError(
-        category,
-        requested=len(requested_ids),
-        returned=len(returned_ids),
-        missing=len(missing),
-        unexpected=len(unexpected),
-    )
 
 
 def _is_canonical_channel_id(channel_id: object) -> bool:

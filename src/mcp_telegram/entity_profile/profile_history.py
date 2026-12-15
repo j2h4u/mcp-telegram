@@ -68,9 +68,7 @@ _PHOTO_ROOTS = {
     "full_user.personal_photo": "personal",
     "full_user.fallback_photo": "fallback",
 }
-_COLLECTIONS = frozenset(
-    {"avatar_history", "common_chats", "saved_music", "saved_gifts", "current_stories", "pinned_stories"}
-)
+_COLLECTIONS = frozenset({"avatar_history", "common_chats", "saved_music", "saved_gifts"})
 _MISSING = object()
 
 
@@ -246,28 +244,6 @@ def append_collection_history(conn: sqlite3.Connection, merge: CollectionHistory
             merge.previous_provenance,
         )
     return inserted
-
-
-def append_explicit_collection_clear(
-    conn: sqlite3.Connection,
-    observation: HistoryObservation,
-    section: str,
-    item_key: str,
-    previous_provenance: Mapping[str, object],
-) -> int:
-    """An accepted explicit deletion of an ID in a known published stable set.
-
-    The caller verifies prior membership; this does not claim a new traversal or
-    infer a removal from partial scans, unknown baselines, or anonymous items.
-    """
-    require_write_transaction(conn)
-    if observation.field.source == "min" or section not in _COLLECTIONS:
-        return 0
-    if not item_key:
-        raise ValueError("explicit collection deletion requires a stable item key")
-    return _append(
-        conn, observation, (f"collection.{section}.{item_key}", "collection", item_key, None), previous_provenance
-    )
 
 
 def effective_collection_membership(

@@ -145,8 +145,6 @@ async def test_unattributed_profile_delivery_preserves_note_and_requests_refresh
         "common_chats",
         "saved_music",
         "saved_gifts",
-        "current_stories",
-        "pinned_stories",
     }
     assert delivery.reader.execute("SELECT enabled FROM full_history_enrollment WHERE dialog_id=55").fetchone()[0] == 0
     assert delivery.reader.execute("SELECT pending FROM update_delivery WHERE singleton=1").fetchone()[0] is None

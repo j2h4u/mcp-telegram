@@ -352,8 +352,8 @@ def test_settings_prices_ratings_bot_music_gift_and_story_summaries_roundtrip() 
         cast(dict[str, object], snapshot.fields["full_user.bot_info"])["privacy_policy_url"]
         == "https://example.test/privacy"
     )
-    stories = cast(dict[str, object], snapshot.fields["full_user.stories"])
-    assert cast(list[dict[str, object]], stories["stories"])[0]["close_friends"] is True
+    assert "full_user.stories" not in snapshot.fields
+    assert "full_user.stories" not in snapshot.coverage
     assert json.loads(json.dumps(snapshot.fields)) == snapshot.fields
     assert snapshot.coverage["full_user.notify_settings.silent"].state is ProfileFieldState.API_NOT_RETURNED
     assert not snapshot.coverage["full_user.settings"].authoritative
@@ -423,30 +423,3 @@ def test_partial_user_cannot_replace_legacy_name_membership_or_published_identit
         "Ada Lovelace",
         "retained",
     )
-
-
-def test_nested_story_min_does_not_authorize_absence_or_complete() -> None:
-    from mcp_telegram.entity_profile.field_manifest import PARTIAL_PROFILE_CONSTRUCTORS
-
-    story = types.StoryItem(
-        id=7,
-        date=datetime(2025, 1, 1, tzinfo=UTC),
-        expire_date=datetime(2025, 1, 2, tzinfo=UTC),
-        media=types.MessageMediaEmpty(),
-        min=True,
-        caption="known",
-        public=False,
-    )
-    snapshot = _snapshot(full=_full(stories=types.PeerStories(peer=types.PeerUser(42), stories=[story])))
-    assert not snapshot.complete
-    path = "full_user.stories.stories[0]"
-    assert f"{path}:partial_constructor" in snapshot.diagnostics
-    stories = cast(dict[str, object], snapshot.fields["full_user.stories"])
-    normalized = cast(list[dict[str, object]], stories["stories"])[0]
-    assert normalized["id"] == 7 and normalized["caption"] == "known"
-    assert "pinned" not in normalized and "public" not in normalized
-    assert not snapshot.coverage[f"{path}.public"].authoritative
-    assert snapshot.coverage[f"{path}.public"].state is ProfileFieldState.UNKNOWN
-    assert {"User", "StoryItem", "Channel", "Community", "PollResults"} == PARTIAL_PROFILE_CONSTRUCTORS
-    for constructor in PARTIAL_PROFILE_CONSTRUCTORS:
-        assert PROFILE_FIELD_MANIFEST[constructor].fields["min"].classification is ProfileFieldClass.CAPABILITY

@@ -366,16 +366,12 @@ def _publish(  # noqa: PLR0913
         )
 
 
-@pytest.mark.parametrize(
-    "section", ["common_chats", "avatar_history", "saved_music", "saved_gifts", "current_stories", "pinned_stories"]
-)
+@pytest.mark.parametrize("section", ["common_chats", "avatar_history", "saved_music", "saved_gifts"])
 async def test_registered_default_and_collection_outputs_are_closed_and_lossless(
     conn: sqlite3.Connection,
     monkeypatch: pytest.MonkeyPatch,
     registered_validator: Draft202012Validator,
-    section: Literal[
-        "common_chats", "avatar_history", "saved_music", "saved_gifts", "current_stories", "pinned_stories"
-    ],
+    section: Literal["common_chats", "avatar_history", "saved_music", "saved_gifts"],
 ) -> None:
     date = datetime(2025, 1, 1, tzinfo=UTC)
     music = types.Document(
@@ -398,22 +394,11 @@ async def test_registered_default_and_collection_outputs_are_closed_and_lossless
         video_sizes=[types.VideoSize("v", 300, 400, 99, 1.25)],
     )
     gift = types.StarGift(9, music, 5, 3, title=" gift ")
-    story = types.StoryItem(
-        10,
-        date,
-        date,
-        types.MessageMediaPhoto(photo=photo),
-        caption=" 💬 story ",
-        entities=[types.MessageEntityBold(1, 2)],
-        pinned=False,
-    )
     values = {
         "common_chats": types.Chat(10, " Chat💬 ", types.ChatPhotoEmpty(), 0, date, 1),
         "avatar_history": photo,
         "saved_music": music,
         "saved_gifts": types.SavedStarGift(date=date, gift=gift),
-        "current_stories": types.StoryItemDeleted(10),
-        "pinned_stories": story,
     }
     _publish(conn, section, [values[section]])
     service = _test_service(conn, limits=RefreshLimits(), account_id=77)
@@ -451,10 +436,8 @@ async def test_registered_default_and_collection_outputs_are_closed_and_lossless
         registered_validator.validate(result)
         if selected:
             item = result["page"]["items"][0]
-            assert item["state"] == ("deleted" if section == "current_stories" else "retained")
+            assert item["state"] == "retained"
             _assert_rich_item(section, item, date)
-            if section == "current_stories":
-                assert result["page"]["returned_active_count"] == 0
     assert conn.total_changes == before
     await service.shutdown()
 
@@ -464,9 +447,6 @@ def _assert_rich_item(section: str, item: dict, date: datetime) -> None:
         assert item["value"]["sizes"][0]["w"] == 100
         assert item["value"]["video_sizes"][0]["video_start_ts"] == 1.25
         assert item["value"]["date"] == date.isoformat()
-    elif section == "pinned_stories":
-        assert item["value"]["media"]["photo"]["id"] == 10
-        assert item["value"]["caption"]["text"] == " 💬 story "
     elif section == "saved_music":
         assert item["value"]["attributes"][0]["waveform"] == {"encoding": "base64", "data": "AP8="}
     elif section == "common_chats":

@@ -73,7 +73,17 @@ def _constructor_schema(name: str) -> dict[str, object]:
 
 
 def _reachable_constructors() -> list[str]:
-    pending = ["User", "UserFull", "SavedStarGift", "Chat", "ChatForbidden", "ChatEmpty", "Channel", "ChannelForbidden"]
+    pending = [
+        "User",
+        "UserFull",
+        "SavedStarGift",
+        "Chat",
+        "ChatForbidden",
+        "ChatEmpty",
+        "Channel",
+        "ChannelForbidden",
+        *TYPES_RICH_TEXT,
+    ]
     visited: set[str] = set()
     while pending:
         name = pending.pop()
@@ -175,8 +185,6 @@ COLLECTION_CONSTRUCTORS: dict[str, tuple[str, ...]] = {
     "avatar_history": ("Photo", "PhotoEmpty"),
     "saved_music": ("Document", "DocumentEmpty"),
     "saved_gifts": ("SavedStarGift",),
-    "current_stories": ("StoryItem", "StoryItemSkipped", "StoryItemDeleted"),
-    "pinned_stories": ("StoryItem", "StoryItemSkipped", "StoryItemDeleted"),
 }
 
 

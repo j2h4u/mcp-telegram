@@ -2649,7 +2649,7 @@ class EventHandlerManager:
         push: ProfilePush,
         observation: ProfileFieldObservation,
     ) -> frozenset[str]:
-        changed = profiles.apply_supplied_user(
+        return profiles.apply_supplied_user(
             SuppliedProfileUser(
                 push.entity_id,
                 push.semantic_fields,
@@ -2660,9 +2660,6 @@ class EventHandlerManager:
             ),
             observation=observation,
         )
-        if push.story is not None:
-            changed |= profiles.apply_story_update(push.entity_id, push.story, observation=observation)
-        return changed
 
     def _write_profile_pushes(
         self, conn: sqlite3.Connection, update: object, users: Sequence[object], topic_entities: Sequence[object]
@@ -2844,18 +2841,12 @@ class EventHandlerManager:
                 "common_chats",
                 "saved_music",
                 "saved_gifts",
-                "current_stories",
-                "pinned_stories",
             )
-        if type(source).__name__ == "UpdateStory":
-            return tuple(sorted(changed & {"current_stories", "pinned_stories"}))
         sections: set[str] = set()
         if "current_photo" in changed or "photo" in changed:
             sections.update(("avatar_history", "full_profile"))
         if "bot_info_version" in changed:
             sections.add("full_profile")
-        if changed & {"stories_max_id", "stories_unavailable"}:
-            sections.add("current_stories")
         return tuple(sorted(sections))
 
     def _owned_profile_push_sections(
