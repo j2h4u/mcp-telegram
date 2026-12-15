@@ -317,7 +317,7 @@ class TopicCatalogRepository:
     @staticmethod
     def _validate_page(dialog_id: int, state: _PageState, page: TopicPage, ids: list[int], seen: set[int]) -> None:
         try:
-            TopicCatalogRepository._validate_traversal(state, page)
+            TopicCatalogRepository._validate_traversal(state, page, seen)
         except TopicSourceUnavailableError as exc:
             logger.info(
                 "topic_traversal_invalid dialog_id=%s reason=%s expected=%s seen=%s page=%s cursor=%s",
@@ -360,14 +360,24 @@ class TopicCatalogRepository:
             raise TopicSourceUnavailableError("topic_count_inconsistent")
 
     @staticmethod
-    def _validate_traversal(state: _PageState, page: TopicPage) -> None:
-        if page.count < 0 or (state[2] is not None and state[2] != page.count):
+    def _validate_traversal(state: _PageState, page: TopicPage, seen: set[int]) -> None:
+        if page.count < 0 or (
+            state[2] is not None
+            and state[2] != page.count
+            and not TopicCatalogRepository._corrected_terminal_count(state[2], page, seen)
+        ):
             raise TopicSourceUnavailableError("topic_count_changed")
         if state[3] is not None and bool(state[3]) != page.order_by_create_date:
             raise TopicSourceUnavailableError("topic_order_changed")
         cursor = page.next_cursor
         if cursor is not None and [cursor.offset_date, cursor.offset_id, cursor.offset_topic] in json.loads(state[4]):
             raise TopicSourceUnavailableError("topic_cursor_repeated")
+
+    @staticmethod
+    def _corrected_terminal_count(expected: int, page: TopicPage, seen: set[int]) -> bool:
+        return (
+            expected < len(seen) == page.count and not page.topics and not page.deleted_ids and page.next_cursor is None
+        )
 
     def _complete(self, scan: TopicScan, revision: int) -> bool:
         if revision == scan.revision:

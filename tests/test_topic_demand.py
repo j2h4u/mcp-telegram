@@ -224,6 +224,30 @@ async def test_all_nested_rpc_attempts_count_and_successive_slices_advance(db: s
 
 
 @pytest.mark.asyncio
+async def test_bot_undercount_corrected_on_empty_terminal_wire_page(db: sqlite3.Connection) -> None:
+    class Client(_CountingClient):
+        async def __call__(self, request: object) -> object:
+            assert isinstance(request, GetForumTopicsRequest)
+            self._attempt("topic_page")
+            self.page_offsets.append(request.offset_topic)
+            return SimpleNamespace(
+                topics=[_topic(7)] if request.offset_topic == 0 else [],
+                count=0 if request.offset_topic == 0 else 1,
+                messages=[],
+                order_by_create_date=True,
+            )
+
+    client = Client()
+    adapter = _adapter(db, client)
+    await _run_selected(adapter, 4)
+    assert TopicCatalogRepository(db).coverage(42)["coverage"] == "partial"
+    await _run_selected(adapter, 4)
+    assert client.page_offsets == [0, 7]
+    assert TopicCatalogRepository(db).coverage(42)["coverage"] == "complete"
+    assert db.execute("SELECT topic_id FROM topic_metadata WHERE dialog_id=42").fetchall() == [(7,)]
+
+
+@pytest.mark.asyncio
 async def test_selected_topic_sibling_progresses_and_stale_revision_is_rejected(db: sqlite3.Connection) -> None:
     db.execute("INSERT INTO full_history_enrollment(dialog_id,enabled,updated_at) VALUES (43,1,100)")
     db.commit()

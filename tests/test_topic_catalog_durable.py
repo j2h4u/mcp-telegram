@@ -280,6 +280,30 @@ def test_undercount_without_cursor_does_not_publish_or_complete(db: sqlite3.Conn
     assert _row(db, "SELECT COUNT(*) FROM topic_metadata WHERE topic_id=1") == (0,)
 
 
+@pytest.mark.parametrize(
+    ("page", "reason"),
+    [
+        (TopicPage((), 2, False, None), "topic_count_changed"),
+        (TopicPage((), 1, True, None), "topic_order_changed"),
+        (TopicPage((), 1, False, TopicCursor(100, 10, 7)), "topic_count_changed"),
+        (TopicPage((TopicFact(7, "Repeated"),), 1, False, None), "topic_count_changed"),
+        (TopicPage((), 1, False, None, deleted_ids=(8,)), "topic_count_changed"),
+    ],
+)
+def test_corrected_count_requires_empty_consistent_terminal_page(
+    db: sqlite3.Connection, page: TopicPage, reason: str
+) -> None:
+    repository = _enroll(db)
+    repository.request(42, "explicit_enable")
+    assert not repository.apply_page(
+        _begin(repository), TopicPage((TopicFact(7, "First"),), 0, False, TopicCursor(100, 10, 7))
+    )
+
+    with pytest.raises(TopicSourceUnavailableError, match=reason):
+        repository.apply_page(_begin(repository), page)
+    assert repository.coverage(42)["completed_at"] is None
+
+
 @pytest.mark.parametrize("failure", ["repeated_topic", "repeated_cursor", "changed_order", "premature_empty"])
 def test_invalid_page_does_not_advance_or_publish(db: sqlite3.Connection, failure: str) -> None:
     repository = _enroll(db)
