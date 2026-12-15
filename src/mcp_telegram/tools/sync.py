@@ -176,9 +176,15 @@ GET_SYNC_STATUS_OUTPUT_SCHEMA = {
         },
         "sync_progress": {"type": ["integer", "null"]},
         "sync_progress_message_id": {"type": ["integer", "null"]},
-        "total_messages": {"type": ["integer", "null"]},
+        "total_messages": {
+            "type": ["integer", "null"],
+            "description": "Last retained Telegram count estimate; it may be stale. local_knowledge_at is not its observation time.",
+        },
         "delete_detection": {"type": "string"},
-        "sync_coverage_pct": {"type": ["integer", "null"]},
+        "sync_coverage_pct": {
+            "type": ["integer", "null"],
+            "description": "Approximate local count compared with the last retained Telegram estimate, which may be stale; not a completeness guarantee.",
+        },
         "access_lost_at": {"type": ["integer", "null"]},
         "access_last_revalidated_at": {"type": ["integer", "null"]},
         "access_next_revalidate_at": {"type": ["integer", "null"]},

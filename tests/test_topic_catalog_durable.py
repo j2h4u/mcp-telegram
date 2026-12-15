@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 from collections.abc import Iterator
 from contextlib import closing
@@ -246,6 +247,21 @@ def test_count_drift_cannot_confirm_complete_or_remove_omitted_rows(db: sqlite3.
     assert _row(db, "SELECT catalog_present FROM topic_metadata WHERE topic_id=99") == (1,)
     assert _row(db, "SELECT offset_date,offset_id,offset_topic FROM topic_catalog_state WHERE dialog_id=42") == before
     assert _row(db, "SELECT COUNT(*) FROM topic_metadata WHERE topic_id=2") == (0,)
+
+
+def test_inconsistent_count_logs_safe_evidence_without_completing(
+    db: sqlite3.Connection, caplog: pytest.LogCaptureFixture
+) -> None:
+    repository = _enroll(db)
+    repository.request(42, "explicit_enable")
+    caplog.set_level(logging.INFO, logger="mcp_telegram.topics.catalog")
+
+    with pytest.raises(TopicSourceUnavailableError, match="topic_count_inconsistent"):
+        repository.apply_page(_begin(repository), TopicPage((TopicFact(1, "Private title"),), 0, False, None))
+
+    assert "dialog_id=42 expected=0 seen=0 page=1 distinct=1 deleted=0 general=True cursor=False" in caplog.text
+    assert "Private title" not in caplog.text
+    assert repository.coverage(42)["completed_at"] is None
 
 
 @pytest.mark.parametrize("failure", ["repeated_topic", "repeated_cursor", "changed_order", "premature_empty"])

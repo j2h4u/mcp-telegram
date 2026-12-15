@@ -44,6 +44,7 @@ def test_event_after_horizon_uses_offset_aware_observation_times() -> None:
             "history_complete_at": "2026-01-01T10:00:00+02:00",
             "last_event_at": "2026-01-01T09:30:00+00:00",
             "coverage_state": "telegram_total_comparable",
+            "total_messages": 5085,
             "delete_detection": "paused (DM; older deletions may be stale)",
         },
         {},
@@ -52,6 +53,7 @@ def test_event_after_horizon_uses_offset_aware_observation_times() -> None:
     assert "event was observed after" in summary
     assert "continuous coverage" in summary
     assert "approximate" in summary and "paused" in summary
+    assert "count estimate may be stale; local_knowledge_at is not its observation time" in summary
     assert result["background_acquisition"] == "no_account_hold_observed"
     read = build_sync_assessment("list_messages", _read(interval="beyond_horizon"), {})
     assert "Retained local results" in cast(str, read["summary"]) and "unverified" in cast(str, read["summary"])

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import time
 from dataclasses import dataclass
@@ -15,6 +16,8 @@ from ..reactions.persistence import allocate_observation_boundary
 from ..sync_transactions import write_savepoint
 from .contracts import TopicCursor, TopicPage, TopicSourceUnavailableError
 from .sqlite_repository import SQLiteTopicSnapshotRepository
+
+logger = logging.getLogger(__name__)
 
 type _PageState = tuple[int, int, int | None, int | None, str, int | None, int, int]
 type _ScanRow = tuple[int | None, int | None, int, int | None, int, int, int]
@@ -264,7 +267,7 @@ class TopicCatalogRepository:
                 ).fetchall(),
             )
         }
-        self._validate_page(state, page, ids, seen)
+        self._validate_page(scan.dialog_id, state, page, ids, seen)
         repository = SQLiteTopicSnapshotRepository(self._conn)
         repository.upsert_topics(scan.dialog_id, page.topics, observation_order=scan.observation_order)
         self._conn.executemany(
@@ -310,11 +313,24 @@ class TopicCatalogRepository:
         return None if row is None else repr(tuple(row))
 
     @staticmethod
-    def _validate_page(state: _PageState, page: TopicPage, ids: list[int], seen: set[int]) -> None:
+    def _validate_page(dialog_id: int, state: _PageState, page: TopicPage, ids: list[int], seen: set[int]) -> None:
         TopicCatalogRepository._validate_traversal(state, page)
         if len(set(ids)) != len(ids) or (ids and not set(ids).difference(seen)):
             raise TopicSourceUnavailableError("topic_page_repeated")
         if len(seen.union(ids)) > page.count or (not ids and len(seen) != page.count):
+            logger.info(
+                "topic_count_inconsistent dialog_id=%s expected=%s seen=%s page=%s distinct=%s "
+                "deleted=%s general=%s cursor=%s order_by_create_date=%s",
+                dialog_id,
+                page.count,
+                len(seen),
+                len(ids),
+                len(seen.union(ids)),
+                len(page.deleted_ids),
+                1 in ids,
+                page.next_cursor is not None,
+                page.order_by_create_date,
+            )
             raise TopicSourceUnavailableError("topic_count_inconsistent")
 
     @staticmethod

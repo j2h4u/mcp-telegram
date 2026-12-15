@@ -893,6 +893,7 @@ class DaemonAPIServer:
         channel_profile_port: ChannelProfilePort,
         policy: DaemonApiPolicy,
         health_status: Callable[[], DaemonHealthStatus] = _healthy_daemon_status,
+        transport_connected: Callable[[], bool] | None = None,
         account_safety_status: Callable[[], dict[str, object] | None] | None = None,
         message_delivery_snapshot: Callable[[int | None], dict[str, object]] | None = None,
         account_recovery: Callable[[str, bool], Awaitable[None]] | None = None,
@@ -940,6 +941,7 @@ class DaemonAPIServer:
         self._hydration_requester = hydration_requester
         self._policy = policy
         self._health_status = health_status
+        self._transport_connected = transport_connected
         self._account_safety_status = account_safety_status
         self._message_delivery_snapshot = message_delivery_snapshot
         self._account_recovery = account_recovery
@@ -2238,7 +2240,7 @@ class DaemonAPIServer:
         status = self._health_status()
         safety = self._account_safety_status() if self._account_safety_status is not None else None
         if not status.open and safety is None:
-            return {"ok": True, "data": {"account_protection": None}}
+            return {"ok": True, "data": {"account_protection": None, "telegram_connected": self._telegram_connected()}}
         protection: dict[str, object] = {
             "status": "active",
             "outbound_acquisition": "blocked",
@@ -2258,7 +2260,13 @@ class DaemonAPIServer:
             protection["recovery"], protection["notice"] = _account_recovery_notice(
                 safety.get("automatic_resume"), safety.get("reason"), safety.get("historical_unknown_request_count")
             )
-        return {"ok": True, "data": {"account_protection": protection}}
+        return {
+            "ok": True,
+            "data": {"account_protection": protection, "telegram_connected": self._telegram_connected()},
+        }
+
+    def _telegram_connected(self) -> bool:
+        return self._transport_connected() if self._transport_connected is not None else True
 
     async def _recover_account(self, req: dict[str, object]) -> dict[str, object]:
         generation = req.get("expected_generation")

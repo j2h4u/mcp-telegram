@@ -1595,6 +1595,7 @@ async def _compose_sync_main_context(  # noqa: PLR0913, PLR0914, PLR0915 - compo
         policy=api_policy,
         profile_owner=profile_owner,
         health_status=health_status,
+        transport_connected=client.is_connected,
         account_safety_status=client.account_safety_status,
         account_recovery=client.authorize_account_recovery,
         account_logout=logout_account,

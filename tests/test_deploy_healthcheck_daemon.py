@@ -36,7 +36,11 @@ async def test_daemon_health_requires_acquisition_not_protected(
         method = request["method"]
         assert isinstance(method, str)
         methods.append(method)
-        data = {} if request["method"] == "get_sync_status" else {"account_protection": protection}
+        data = (
+            {}
+            if request["method"] == "get_sync_status"
+            else {"account_protection": protection, "telegram_connected": True}
+        )
         writer.write(json.dumps({"ok": True, "data": data}).encode() + b"\n")
         await writer.drain()
         writer.close()
@@ -49,6 +53,17 @@ async def test_daemon_health_requires_acquisition_not_protected(
     assert methods == ["get_sync_status", "get_account_protection"]
     if not expected:
         assert result.get("error") == "account_protection_active"
+
+
+@pytest.mark.asyncio
+async def test_daemon_health_reports_disconnected_telegram(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def request(_socket: Path, method: str) -> healthcheck_daemon._HealthcheckResponse:
+        if method == "get_sync_status":
+            return {"ok": True}
+        return {"ok": True, "data": {"account_protection": None, "telegram_connected": False}}
+
+    monkeypatch.setattr(healthcheck_daemon, "_request", request)
+    assert await healthcheck_daemon._probe(Path("/unused.sock")) == {"ok": False, "error": "telegram_disconnected"}
 
 
 def test_daemon_health_prints_specific_protection_diagnostics(

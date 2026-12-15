@@ -27,7 +27,7 @@ ENV HOME="/home/mcp-telegram" \
     XDG_CONFIG_HOME="/home/mcp-telegram/.config" \
     PATH="/opt/venv/bin:$PATH"
 
-RUN --network=none python -c 'import sqlite3, ssl, sys; assert sys.version_info[:3] == (3, 15, 2), sys.version; print(sys.version, ssl.OPENSSL_VERSION, sqlite3.sqlite_version); connection = sqlite3.connect(":memory:"); connection.execute("CREATE VIRTUAL TABLE smoke USING fts5(value)"); import _cffi_backend, cryptography.hazmat.bindings._rust, pydantic_core, ijson.backends.yajl2_c, rapidfuzz, rpds, mcp, jwt, starlette, uvicorn, telethon' \
+RUN --network=none python -c 'import sqlite3, ssl, sys; assert sys.version_info[:3] == (3, 15, 3), sys.version; print(sys.version, ssl.OPENSSL_VERSION, sqlite3.sqlite_version); connection = sqlite3.connect(":memory:"); connection.execute("CREATE VIRTUAL TABLE smoke USING fts5(value)"); import _cffi_backend, cryptography.hazmat.bindings._rust, pydantic_core, ijson.backends.yajl2_c, rapidfuzz, rpds, mcp, jwt, starlette, uvicorn, telethon' \
     && mcp-telegram --help
 
 COPY --chmod=755 deploy/scripts/healthcheck_daemon.py /usr/local/bin/healthcheck_daemon.py
