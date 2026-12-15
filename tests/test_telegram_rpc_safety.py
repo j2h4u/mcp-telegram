@@ -244,6 +244,33 @@ async def test_restart_cannot_assume_unsettled_intent_was_never_written(clock: C
     assert set(intents(store)) == {"interrupted"}
 
 
+@pytest.mark.parametrize(
+    "method",
+    [
+        "telethon.tl.functions.stories.GetPeerStoriesRequest:2c4ada50",
+        "telethon.tl.functions.stories.GetPinnedStoriesRequest:5821a5dc",
+        "telethon.tl.functions.stories.GetStoriesByIDRequest:5774ca74",
+    ],
+)
+async def test_restart_accepts_historical_story_read_receipt(clock: Clock, method: str) -> None:
+    store = Store()
+    ledger = store.ledger()
+    await ledger.verify_account(42)
+    store.owners = (42, 42)
+    await ledger.prepare("historical", method)
+    ledger.mark_claimed("historical")
+    await ledger.complete("historical", known_outcome=False)
+    saved = record(store)
+    historical = cast(dict[str, dict[str, object]], saved["intents"])["historical"]
+    historical["read_retry"] = {"reason": "clean_shutdown"}
+    store.raw = json.dumps(saved)
+
+    restarted = store.ledger()
+    assert restarted.protection_reason != "invalid_safety_receipt"
+    assert telegram_rpc._validate_safety_record(record(store))
+    assert intents(store)["historical"] == historical
+
+
 @pytest.mark.parametrize("known_outcome", [False, True])
 async def test_old_run_unknown_cannot_be_erased_as_current_unclaimed_work(clock: Clock, known_outcome: bool) -> None:
     store = Store()

@@ -62,6 +62,10 @@ _READ_METHODS = frozenset(
         "telethon.tl.functions.help.GetConfigRequest:c4f9186b",
         "telethon.tl.functions.help.GetAppConfigRequest:61e3f854",
         "telethon.tl.functions.payments.GetSavedStarGiftsRequest:a319e569",
+        # Retained safety receipts may contain historical reads; no consumer schedules them.
+        "telethon.tl.functions.stories.GetPeerStoriesRequest:2c4ada50",
+        "telethon.tl.functions.stories.GetPinnedStoriesRequest:5821a5dc",
+        "telethon.tl.functions.stories.GetStoriesByIDRequest:5774ca74",
     }
 )
 _MUTATION_METHODS = frozenset(
