@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 type _PageState = tuple[int, int, int | None, int | None, str, int | None, int, int]
 type _ScanRow = tuple[int | None, int | None, int, int | None, int, int, int]
 type _CoverageRow = tuple[int | None, int, int | None, str | None, int | None]
-_RESTART_SCAN_REASONS = frozenset(
+RESTART_SCAN_REASONS = frozenset(
     {
         "topic_count_changed",
         "topic_order_changed",
@@ -30,6 +30,8 @@ _RESTART_SCAN_REASONS = frozenset(
         "topic_count_inconsistent",
         "topic_cursor_repeated",
         "topic_cursor_missing",
+        "topic_page_invalid",
+        "topic_constructor_unknown",
     }
 )
 _PENDING_ROWS_SQL = (
@@ -239,7 +241,7 @@ class TopicCatalogRepository:
                 """UPDATE topic_catalog_state SET expected_count=?,order_by_create_date=?,
                 offset_date=?,offset_id=?,offset_topic=?,cursors=?,
                 applicable=CASE WHEN capability_observation_order<? THEN 1 ELSE applicable END,
-                capability_observation_order=MAX(capability_observation_order,?),retry_at=NULL
+                capability_observation_order=MAX(capability_observation_order,?)
                 WHERE dialog_id=?""",
                 (
                     page.count,
@@ -314,8 +316,31 @@ class TopicCatalogRepository:
 
     @staticmethod
     def _validate_page(dialog_id: int, state: _PageState, page: TopicPage, ids: list[int], seen: set[int]) -> None:
-        TopicCatalogRepository._validate_traversal(state, page)
+        try:
+            TopicCatalogRepository._validate_traversal(state, page)
+        except TopicSourceUnavailableError as exc:
+            logger.info(
+                "topic_traversal_invalid dialog_id=%s reason=%s expected=%s seen=%s page=%s cursor=%s",
+                dialog_id,
+                str(exc),
+                page.count,
+                len(seen),
+                len(ids),
+                page.next_cursor is not None,
+            )
+            raise
         if len(set(ids)) != len(ids) or (ids and not set(ids).difference(seen)):
+            logger.info(
+                "topic_page_repeated dialog_id=%s expected=%s seen=%s page=%s distinct=%s deleted=%s general=%s cursor=%s",
+                dialog_id,
+                page.count,
+                len(seen),
+                len(ids),
+                len(seen.union(ids)),
+                len(page.deleted_ids),
+                1 in ids,
+                page.next_cursor is not None,
+            )
             raise TopicSourceUnavailableError("topic_page_repeated")
         if len(seen.union(ids)) > page.count:
             logger.info(
@@ -352,7 +377,7 @@ class TopicCatalogRepository:
                 (scan.observation_order, scan.dialog_id, scan.generation, scan.observation_order),
             )
             self._conn.execute(
-                "UPDATE topic_catalog_state SET completed_at=?,pending=0,reason=NULL,applicable=1, "
+                "UPDATE topic_catalog_state SET completed_at=?,pending=0,reason=NULL,retry_at=NULL,applicable=1, "
                 "capability_observation_order=MAX(capability_observation_order,?) "
                 "WHERE dialog_id=? AND revision=?",
                 (int(time.time()), scan.observation_order, scan.dialog_id, scan.revision),
@@ -405,7 +430,7 @@ class TopicCatalogRepository:
                     scan.cursor.offset_topic,
                 ),
             ).rowcount
-            if changed and reason in _RESTART_SCAN_REASONS:
+            if changed and reason in RESTART_SCAN_REASONS:
                 self._reset_scan(scan.dialog_id)
 
     def mark_not_applicable(self, scan: TopicScan) -> bool:

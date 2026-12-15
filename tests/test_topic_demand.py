@@ -255,6 +255,50 @@ async def test_selected_topic_sibling_progresses_and_stale_revision_is_rejected(
 
 
 @pytest.mark.asyncio
+async def test_repeated_page_delays_restart_without_starving_other_dialogs(
+    db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = 1000.0
+    monkeypatch.setattr("mcp_telegram.topics.demand.time.time", lambda: now)
+    db.execute("INSERT INTO full_history_enrollment(dialog_id,enabled,updated_at) VALUES (43,1,100)")
+    db.commit()
+
+    class Client(_CountingClient):
+        async def get_entity(self, entity: object) -> object:
+            self._attempt("entity_lookup")
+            return User(id=int(cast(int, entity)), bot=True, bot_forum_view=True)
+
+        async def get_input_entity(self, entity: object) -> object:
+            self._attempt("input_peer_lookup")
+            return InputPeerUser(int(cast(User, entity).id), 0)
+
+        async def __call__(self, request: object) -> object:
+            assert isinstance(request, GetForumTopicsRequest)
+            self._attempt("topic_page")
+            peer = cast(InputPeerUser, request.peer)
+            return SimpleNamespace(
+                topics=[_topic(7)], count=0 if peer.user_id == 42 else 1, messages=[], order_by_create_date=True
+            )
+
+    adapter = _adapter(db, Client())
+    await _run_selected(adapter, 4)
+    await _run_selected(adapter, 4)
+    repository = TopicCatalogRepository(db)
+    assert repository.coverage(42)["retry_at"] == 1900
+    assert repository.coverage(42)["coverage"] == "partial"
+    status = adapter.status(now)
+    assert status is not None and status.selected is not None and status.selected.key.target == "43"
+    await _run_selected(adapter, 4)
+    assert repository.coverage(43)["coverage"] == "complete"
+    now = 1900.0
+    await _run_selected(adapter, 4)
+    assert repository.coverage(42)["retry_at"] == 1900
+    repository.request(43, "new evidence")
+    status = adapter.status(now)
+    assert status is not None and status.selected is not None and status.selected.key.target == "43"
+
+
+@pytest.mark.asyncio
 async def test_new_request_before_start_keeps_its_budget_and_reason(db: sqlite3.Connection) -> None:
     client = _CountingClient()
     adapter = _adapter(db, client)

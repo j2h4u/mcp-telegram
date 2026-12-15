@@ -22,14 +22,14 @@ from ..telegram_demand import (
     durable_demand_context,
 )
 from ..telegram_demand_progress import SliceOutcome, SliceOutcomeKind, WorkKey, WorkRevision
-from ..telegram_rpc_consumers import DemandKind, TelegramRpcSource
+from ..telegram_rpc_consumers import DemandKind, TelegramRpcSource, demand_freshness_seconds
 from ..telegram_rpc_scheduler import (
     TelegramRpcAdmissionDeferred,
     TelegramRpcMethodRecoveryPending,
     rpc_attempt_budget,
     rpc_scope,
 )
-from .catalog import TopicCatalogRepository, TopicScan
+from .catalog import RESTART_SCAN_REASONS, TopicCatalogRepository, TopicScan
 from .contracts import TopicSourceUnavailableError, is_topic_capable
 from .ports import TelegramTopicPageGateway
 
@@ -128,8 +128,15 @@ class TopicSnapshotDemandAdapter:
             raise
         except TopicSourceUnavailableError as exc:
             reason = str(exc)
+            retry_at = (
+                int(time.time()) + demand_freshness_seconds(self.demand_kind)
+                if reason in RESTART_SCAN_REASONS
+                else None
+            )
             await self._writer.run(
-                lambda conn: TopicCatalogRepository(conn).fail(scan, reason, None) if self._claim_scope(token) else None
+                lambda conn: (
+                    TopicCatalogRepository(conn).fail(scan, reason, retry_at) if self._claim_scope(token) else None
+                )
             )
         if accepted:
             return SliceOutcome(selected, SliceOutcomeKind.PROGRESSED, committed_revision)
