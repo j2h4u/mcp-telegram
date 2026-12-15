@@ -109,10 +109,10 @@ async def test_existing_profile_owner_settles_or_acquires_after_terminal(  # noq
                 )
         # Finish the active generation, which must retain the newly queued follow-up.
         conn.execute(
-            "UPDATE entity_profile_refresh_state SET next_section='pinned_stories',acquisition_cursor=0 WHERE entity_id=7"
+            "UPDATE entity_profile_refresh_state SET next_section='saved_gifts',acquisition_cursor=0 WHERE entity_id=7"
         )
         conn.execute(
-            "UPDATE entity_detail_sections SET status='not_applicable',retry_at=NULL WHERE entity_id=7 AND section='pinned_stories'"
+            "UPDATE entity_detail_sections SET status='not_applicable',retry_at=NULL WHERE entity_id=7 AND section='saved_gifts'"
         )
         conn.commit()
         await run_ready_slice(adapter, now=100)

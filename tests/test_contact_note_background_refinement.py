@@ -237,7 +237,7 @@ async def test_repeated_reconciliation_coalesces_and_eventually_observes_fresh_n
         service._profiles.save_core({"id": 7, "type": "user", "name": "target"}, now=100)
         service._profiles.mark_pending(7, now=100)
         conn.execute(
-            "UPDATE entity_profile_refresh_state SET status=?,retry_at=?,next_section='pinned_stories',"
+            "UPDATE entity_profile_refresh_state SET status=?,retry_at=?,next_section='saved_gifts',"
             "acquisition_cursor=5 WHERE entity_id=7",
             (status, 150 if status == "failed" else None),
         )
@@ -261,7 +261,7 @@ async def test_repeated_reconciliation_coalesces_and_eventually_observes_fresh_n
         )
         conn.execute(
             "UPDATE entity_detail_sections SET status='not_applicable',retry_at=NULL "
-            "WHERE entity_id=7 AND section='pinned_stories'"
+            "WHERE entity_id=7 AND section='saved_gifts'"
         )
         conn.commit()
         cursor = service._profiles.next_due_refresh(now=100, entity_id=7)

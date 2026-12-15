@@ -3103,7 +3103,7 @@ async def test_daemon_shutdown_settles_retained_profile_before_cancelling_caller
     kind = DemandKind.ENTITY_PROFILE_REFRESH
     conn, raw_service = _prepare(tmp_path / "profile.db")
     conn.execute("UPDATE dialog_directory_state SET account_id=42 WHERE singleton=1")
-    conn.execute("UPDATE entity_profile_refresh_state SET next_section='pinned_stories'")
+    conn.execute("UPDATE entity_profile_refresh_state SET next_section='avatar_history'")
     conn.commit()
     await cast(DaemonEntityInfoService, raw_service).shutdown()
     client = _PairClient(account_id=42)
@@ -3112,7 +3112,7 @@ async def test_daemon_shutdown_settles_retained_profile_before_cancelling_caller
     class Collection:
         async def fetch_profile_collection_page(self, _reference: object, _section: str, _cursor: object) -> object:
             return await _AdmissionAwareSender(gate, current_rpc_scope()).send(
-                functions.stories.GetPinnedStoriesRequest(peer=types.InputPeerUser(11, 1), offset_id=0, limit=1)
+                functions.photos.GetUserPhotosRequest(user_id=types.InputUser(11, 1), offset=0, max_id=0, limit=1)
             )
 
     client.collection_port = cast(ProfileCollectionPort, Collection())

@@ -3598,9 +3598,6 @@ def _request_peer_values(request: TLRequest) -> list[object]:
         functions.messages.DeleteScheduledMessagesRequest,
         functions.messages.TranscribeAudioRequest,
         functions.payments.GetSavedStarGiftsRequest,
-        functions.stories.GetPeerStoriesRequest,
-        functions.stories.GetPinnedStoriesRequest,
-        functions.stories.GetStoriesByIDRequest,
     )
     channel_methods = (
         functions.channels.GetFullChannelRequest,

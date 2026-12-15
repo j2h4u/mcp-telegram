@@ -5,7 +5,6 @@ import json
 import sqlite3
 from collections.abc import Iterator, Mapping
 from dataclasses import replace
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
 from unittest.mock import MagicMock
@@ -13,11 +12,9 @@ from unittest.mock import MagicMock
 import pytest
 from telethon.tl import types  # type: ignore[import-untyped]
 
-from mcp_telegram.entity_profile.collection_repository import store_collection_page, store_story_update
 from mcp_telegram.entity_profile.contracts import (
     ObservationBoundary,
     ProfileAcquisitionEvidence,
-    ProfileCollectionItem,
     ProfileCollectionPage,
     ProfileFieldClass,
     ProfileFieldCoverage,
@@ -29,9 +26,7 @@ from mcp_telegram.entity_profile.contracts import (
 )
 from mcp_telegram.entity_profile.full_user_normalization import normalize_full_user_response
 from mcp_telegram.entity_profile.repository import EntityProfileRepository, EntitySectionCommit
-from mcp_telegram.entity_profile.semantic_normalization import normalize_semantic_profile
 from mcp_telegram.entity_profile.updates import project_user_profile
-from mcp_telegram.observation_order import allocate_observation_order
 from mcp_telegram.sync_db import _CURRENT_SCHEMA_VERSION, ensure_sync_schema
 from mcp_telegram.sync_transactions import write_transaction
 from sqlite_writer_helpers import event_manager
@@ -220,12 +215,6 @@ async def test_supplied_user_establishes_exact_missing_type_before_profile_inval
     user = types.User(42, bot=bot, first_name="After", stories_unavailable=True)
     await manager._persist_profile_pushes(sender=user)
     assert db.execute("SELECT type FROM entities WHERE id=42").fetchone()[0] == ("bot" if bot else "user")
-    assert (
-        db.execute(
-            "SELECT status FROM entity_detail_sections WHERE entity_id=42 AND section='current_stories'"
-        ).fetchone()
-        is not None
-    )
     fields = cast(
         dict[str, object],
         json.loads(cast(str, one(db, "SELECT fields_json FROM entity_profile_semantic_snapshots")[0])),
@@ -309,13 +298,8 @@ async def test_specific_settings_and_story_updates_store_facts_without_whole_pee
     await manager.on_raw_identity_or_notify(types.UpdateReadStories(types.PeerUser(42), 8))
     assert db.execute("SELECT COUNT(*) FROM entity_profile_refresh_state").fetchone()[0] == 0
     await manager.on_raw_identity_or_notify(types.UpdateStory(types.PeerUser(42), types.StoryItemDeleted(8)))
-    facts = one(db, "SELECT fields_json FROM entity_profile_collection_facts WHERE section='current_stories'")[0]
-    assert json.loads(cast(str, facts))["constructor"] == "StoryItemDeleted"
-    sections = {
-        row[0]
-        for row in cast(list[tuple[object, ...]], db.execute("SELECT section FROM entity_detail_sections").fetchall())
-    }
-    assert sections == {"current_stories", "pinned_stories"}
+    assert db.execute("SELECT count(*) FROM entity_profile_collection_facts").fetchone()[0] == 0
+    assert db.execute("SELECT count(*) FROM entity_detail_sections").fetchone()[0] == 0
     assert not events(db)
     client.assert_not_called()
 
@@ -355,50 +339,6 @@ def test_fulluser_effective_summary_changes_dirty_only_dependents(db: sqlite3.Co
 def test_legacy_whitespace_repair_is_not_a_remote_rename(db: sqlite3.Connection) -> None:
     assert commit_snapshot(db, {"user.first_name": " Before ", "user.last_name": None}, 10)
     assert not events(db)
-
-
-@pytest.mark.parametrize("skipped", [False, True])
-def test_fulluser_supplied_stories_fill_or_queue_existing_detail_owner(db: sqlite3.Connection, skipped: bool) -> None:
-    date = datetime(2026, 1, 1, tzinfo=UTC)
-    stories: list[types.TypeStoryItem] = [types.StoryItemSkipped(9, date, date)] if skipped else []
-    full = types.UserFull(
-        42, types.PeerSettings(), types.PeerNotifySettings(), 0, stories=types.PeerStories(types.PeerUser(42), stories)
-    )
-    normalized = normalize_semantic_profile(
-        types.User(42, first_name="Before"),
-        full,
-        target_id=42,
-        owner_account_id=7,
-        observation=ObservationBoundary(10, 11),
-    )
-    repo = EntityProfileRepository(db, section_ttl_seconds=300)
-    with write_transaction(db):
-        repo.request_section_refresh(42, ("full_profile",), now=10, pair_mode="disabled")
-        cursor = repo.next_due_refresh(now=10)
-        assert cursor is not None
-        assert repo.commit_section(
-            cursor,
-            EntitySectionCommit(
-                {},
-                semantic_snapshot=normalized,
-                field_observation=ProfileFieldObservation(7, 10, 10, "rpc"),
-                evidence=ProfileAcquisitionEvidence(cursor.generation, "usable"),
-            ),
-            now=10,
-        )
-    payload = repo.read_section_payload(42, "current_stories")
-    assert isinstance(payload, dict)
-    if skipped:
-        assert payload["supplied_cursor"]["request"] == {
-            "phase": "details",
-            "ids": [9],
-            "after": None,
-            "reported_count": None,
-            "listing_terminal": True,
-        }
-    else:
-        assert payload["complete"] is True
-        assert payload["retained_count"] == 0
 
 
 @pytest.mark.asyncio
@@ -467,46 +407,6 @@ def test_unknown_child_enrichment_is_not_an_edit_but_known_sibling_change_is(db:
     assert not events(db)
     acquire("changed", 20)
     assert [row[0] for row in events(db)] == [root]
-
-
-def test_newer_reaction_preserves_original_evidence_without_starving_story_content(db: sqlite3.Connection) -> None:
-    known = ProfileFieldCoverage(ProfileFieldClass.PROFILE, ProfileFieldState.PRESENT, True)
-    coverage: dict[str, ProfileFieldCoverage] = dict.fromkeys(
-        ("item", "item.id", "item.caption", "item.sent_reaction"), known
-    )
-
-    def page(caption: str) -> ProfileCollectionPage:
-        item = ProfileCollectionItem(
-            "8", {"constructor": "StoryItem", "id": 8, "caption": caption, "sent_reaction": "old"}, coverage
-        )
-        return ProfileCollectionPage(42, "current_stories", (item,), ObservationBoundary(10, 11), terminal=True)
-
-    with write_transaction(db):
-        store_collection_page(db, page("old content"), owner=7, generation=1, cursor={}, order=10)
-        reaction = ProfileCollectionItem(
-            "8", {"constructor": "StoryItem", "id": 8, "sent_reaction": "new"}, {"item.sent_reaction": known}
-        )
-        store_story_update(db, 42, reaction, ProfileFieldObservation(7, 30, 30, "update"))
-        store_collection_page(db, page("new content"), owner=7, generation=1, cursor={}, order=20)
-    fields, evidence = one(
-        db, "SELECT fields_json,provenance_json FROM entity_profile_collection_facts WHERE section='current_stories'"
-    )
-    assert json.loads(cast(str, fields))["caption"] == "new content"
-    assert json.loads(cast(str, fields))["sent_reaction"] == "new"
-    assert json.loads(cast(str, evidence))["item.sent_reaction"]["order"] == 30
-    assert json.loads(cast(str, evidence))["item.caption"]["order"] == 20
-    with write_transaction(db):
-        tombstone = ProfileCollectionItem(
-            "8", {"constructor": "StoryItemDeleted", "id": 8}, {"item": known, "item.id": known}
-        )
-        store_story_update(db, 42, tombstone, ProfileFieldObservation(7, 40, 40, "update"))
-        store_collection_page(db, page("stale"), owner=7, generation=1, cursor={}, order=35)
-    facts, evidence = one(
-        db, "SELECT fields_json,provenance_json FROM entity_profile_collection_facts WHERE section='current_stories'"
-    )
-    assert json.loads(cast(str, facts)) == {"constructor": "StoryItemDeleted", "id": 8}
-    assert "item.caption" not in json.loads(cast(str, evidence))
-    assert not events(db)
 
 
 @pytest.mark.asyncio
@@ -578,89 +478,6 @@ async def test_fulluser_nonreturn_preserves_known_phone_value_and_age_until_expl
     assert json.loads(cast(str, semantic))["user.phone"] is None
 
 
-def publish_story_sections(
-    db: sqlite3.Connection, repo: EntityProfileRepository, items: tuple[ProfileCollectionItem, ...], now: int
-) -> None:
-    for section in ("current_stories", "pinned_stories"):
-        cursor = repo.next_due_refresh(now=now)
-        assert cursor is not None and cursor.next_section == section
-        page = ProfileCollectionPage(42, section, items, ObservationBoundary(now, now + 1), terminal=True)
-        assert repo.commit_section(
-            cursor,
-            EntitySectionCommit(
-                {},
-                collection_page=page,
-                field_observation=ProfileFieldObservation(7, allocate_observation_order(db), now, "rpc"),
-            ),
-            now=now,
-        )
-
-
-@pytest.mark.asyncio
-async def test_known_delivered_story_delete_keeps_traversal_receipt_and_fences_old_page(db: sqlite3.Connection) -> None:
-    repo = EntityProfileRepository(db, section_ttl_seconds=300)
-    known = ProfileFieldCoverage(ProfileFieldClass.PROFILE, ProfileFieldState.PRESENT, True)
-    item = ProfileCollectionItem("8", {"constructor": "StoryItem", "id": 8}, {"item": known, "item.id": known})
-    with write_transaction(db):
-        repo.request_section_refresh(42, ("current_stories", "pinned_stories"), now=10, pair_mode="disabled")
-        db.execute("UPDATE entity_profile_refresh_state SET next_section='current_stories'")
-        publish_story_sections(db, repo, (item,), 10)
-        before = repo.read_section_payload(42, "current_stories")
-        assert isinstance(before, dict)
-        repo.request_section_refresh(42, ("current_stories",), now=20, pair_mode="disabled")
-        older = repo.next_due_refresh(now=20)
-        assert older is not None
-        older_order = allocate_observation_order(db)
-    manager = event_manager(MagicMock(), db, asyncio.Event())
-    manager.set_self_id(7)
-    manager.bind_demand_sink(MagicMock())
-    update = types.UpdateStory(types.PeerUser(42), types.StoryItemDeleted(8))
-    await manager.on_raw_identity_or_notify(update)
-    after = repo.read_section_payload(42, "current_stories")
-    assert isinstance(after, dict)
-    assert after["published"] == before["published"]
-    assert after["retained_count"] == before["retained_count"]
-    assert after["observation_started_at"] == before["observation_started_at"]
-    assert len(events(db)) == 2
-    assert all(row[3] == "update" for row in events(db))
-    generation = one(db, "SELECT generation FROM entity_profile_refresh_state")
-    await manager.on_raw_identity_or_notify(update)
-    assert one(db, "SELECT generation FROM entity_profile_refresh_state") == generation
-    with write_transaction(db):
-        old_page = ProfileCollectionPage(42, "current_stories", (item,), ObservationBoundary(20, 21), terminal=True)
-        assert not repo.commit_section(
-            older,
-            EntitySectionCommit(
-                {}, collection_page=old_page, field_observation=ProfileFieldObservation(7, older_order, 20, "rpc")
-            ),
-            now=30,
-        )
-    fields = one(db, "SELECT fields_json FROM entity_profile_collection_facts WHERE section='current_stories'")[0]
-    assert json.loads(cast(str, fields))["constructor"] == "StoryItemDeleted"
-    # A later real complete traversal sees the already-delivered removal, not a second edit.
-    with write_transaction(db):
-        publish_story_sections(db, repo, (), 30)
-    assert len(events(db)) == 2
-    # A genuinely observed re-add establishes a new baseline; a later delete is distinct.
-    with write_transaction(db):
-        repo.request_section_refresh(42, ("current_stories",), now=40, pair_mode="disabled")
-        fresh = repo.next_due_refresh(now=40)
-        assert fresh is not None
-        added = ProfileCollectionPage(42, "current_stories", (item,), ObservationBoundary(40, 41), terminal=True)
-        assert repo.commit_section(
-            fresh,
-            EntitySectionCommit(
-                {},
-                collection_page=added,
-                field_observation=ProfileFieldObservation(7, allocate_observation_order(db), 40, "rpc"),
-            ),
-            now=40,
-        )
-    assert len(events(db)) == 3
-    await manager.on_raw_identity_or_notify(types.UpdateStory(types.PeerUser(42), types.StoryItemDeleted(8)))
-    assert len(events(db)) == 4
-
-
 def test_reserved_invalidation_fence_is_account_bound_and_never_a_projected_fact(db: sqlite3.Connection) -> None:
     repo = EntityProfileRepository(db, section_ttl_seconds=300)
     with write_transaction(db):
@@ -729,38 +546,6 @@ def test_supplied_user_does_not_satisfy_fulluser_acquisition_or_hide_unknown_map
         json.loads(cast(str, provenance))["supplied_observation"]["coverage"]["user.new_layer_field"]["state"]
         == "unknown"
     )
-
-
-def test_publication_history_and_watermark_rollback_with_section_failure(db: sqlite3.Connection) -> None:
-    repo = EntityProfileRepository(db, section_ttl_seconds=300)
-    known = ProfileFieldCoverage(ProfileFieldClass.PROFILE, ProfileFieldState.PRESENT, True)
-    item = ProfileCollectionItem("8", {"constructor": "StoryItem", "id": 8}, {"item": known, "item.id": known})
-    with write_transaction(db):
-        repo.request_section_refresh(42, ("current_stories", "pinned_stories"), now=10, pair_mode="disabled")
-        db.execute("UPDATE entity_profile_refresh_state SET next_section='current_stories'")
-        publish_story_sections(db, repo, (item,), 10)
-        repo.request_section_refresh(42, ("current_stories",), now=20, pair_mode="disabled")
-    original = repo.read_section_payload(42, "current_stories")
-    cursor = repo.next_due_refresh(now=20)
-    assert cursor is not None
-    db.execute(
-        "CREATE TRIGGER reject_publication BEFORE UPDATE OF payload_json ON entity_detail_sections "
-        "WHEN NEW.section='current_stories' BEGIN SELECT RAISE(ABORT,'injected'); END"
-    )
-    with pytest.raises(sqlite3.IntegrityError):
-        with write_transaction(db):
-            page = ProfileCollectionPage(42, "current_stories", (), ObservationBoundary(20, 21), terminal=True)
-            repo.commit_section(
-                cursor,
-                EntitySectionCommit(
-                    {},
-                    collection_page=page,
-                    field_observation=ProfileFieldObservation(7, allocate_observation_order(db), 20, "rpc"),
-                ),
-                now=20,
-            )
-    assert not events(db)
-    assert repo.read_section_payload(42, "current_stories") == original
 
 
 def test_min_photo_hint_is_not_a_known_current_role_history_baseline(db: sqlite3.Connection) -> None:

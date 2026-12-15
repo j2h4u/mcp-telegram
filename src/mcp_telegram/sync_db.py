@@ -35,7 +35,8 @@ _RICH_CLEANUP_MIGRATION = 108
 _BOT_VERIFICATION_RICH_TEXT_MIGRATION = 109
 _REACTION_PENDING_INDEX_MIGRATION = 110
 _DIALOG_DATES_MIGRATION = 111
-_CURRENT_SCHEMA_VERSION = _DIALOG_DATES_MIGRATION
+_REMOVE_PROFILE_STORIES_MIGRATION = 112
+_CURRENT_SCHEMA_VERSION = _REMOVE_PROFILE_STORIES_MIGRATION
 _TODO_MEDIA_MIGRATION = 103
 _RICH_COMPOSITION_MIGRATION = 102
 _TOPIC_ATTRIBUTION_CORRECTION_MIGRATION = 101
@@ -5160,7 +5161,44 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:  # noqa: PLR0915
     current = _apply_migration_109(conn, current)
     current = _apply_migration_110(conn, current)
     current = _apply_migration_111(conn, current)
+    current = _apply_migration_112(conn, current)
     logger.info("sync_db migrations applied through version %d", _CURRENT_SCHEMA_VERSION)
+
+
+def _apply_migration_112(conn: sqlite3.Connection, current: int) -> int:
+    """Remove third-party profile story collections and finish obsolete cursors."""
+    if _CURRENT_SCHEMA_VERSION < _REMOVE_PROFILE_STORIES_MIGRATION:
+        return current
+    users = "SELECT id FROM entities WHERE id>0 AND lower(type) IN ('user','bot','unknown','')"
+    account = "(SELECT account_id FROM dialog_directory_state WHERE singleton=1)"
+    third_party = (
+        f"entity_id IN ({users}) AND entity_id != owner_account_id AND ({account} IS NULL OR entity_id != {account})"
+    )
+    bound_peer = f"entity_id IN ({users}) AND entity_id != {account}"
+    statements = [
+        f"DELETE FROM entity_profile_collection_membership WHERE {third_party} AND section IN ('current_stories','pinned_stories')",
+        f"DELETE FROM entity_profile_collection_facts WHERE {third_party} AND section IN ('current_stories','pinned_stories')",
+        f"DELETE FROM entity_detail_sections WHERE {bound_peer} AND section IN ('current_stories','pinned_stories')",
+        f"DELETE FROM entity_profile_change_events WHERE {third_party} AND (change_key GLOB 'collection.current_stories.*' OR change_key GLOB 'collection.pinned_stories.*' OR change_key='full_user.stories' OR change_key GLOB 'full_user.stories.*' OR change_key GLOB 'full_user.stories[[]*')",
+        f"DELETE FROM entity_profile_field_observations WHERE {third_party} AND (field='full_user.stories' OR field GLOB 'full_user.stories.*' OR field GLOB 'full_user.stories[[]*')",
+        f"UPDATE entity_details SET detail_json=json_remove(detail_json, '$.\"full_user.stories\"', '$.full_user.stories') WHERE {bound_peer} AND json_valid(detail_json) AND detail_json LIKE '%stories%'",
+        f"UPDATE entity_detail_sections SET payload_json=json_remove(payload_json, '$.\"full_user.stories\"', '$.full_user.stories') WHERE {bound_peer} AND section='full_profile' AND json_valid(payload_json) AND payload_json LIKE '%stories%'",
+        f"UPDATE entity_profile_semantic_snapshots SET fields_json=json_remove(fields_json, '$.\"full_user.stories\"') WHERE {third_party} AND json_valid(fields_json) AND fields_json LIKE '%full_user.stories%'",
+        f"UPDATE entity_profile_refresh_state SET next_section='full_profile', page_cursor_json=NULL, acquisition_cursor=0, status=CASE WHEN status='rejected' THEN status WHEN follow_up_required=1 THEN 'pending' ELSE 'complete' END, retry_at=NULL, reason=CASE WHEN status='rejected' THEN reason WHEN follow_up_required=1 THEN 'refresh_queued' ELSE 'refresh_complete' END WHERE {bound_peer} AND next_section IN ('current_stories','pinned_stories')",
+    ]
+    statements.append(
+        f"UPDATE entity_profile_semantic_snapshots SET coverage_json=(SELECT json_group_object(key,json(CASE type WHEN 'true' THEN 'true' WHEN 'false' THEN 'false' WHEN 'object' THEN value WHEN 'array' THEN value ELSE json_quote(value) END)) FROM json_each(coverage_json) "
+        "WHERE key!='full_user.stories' AND key NOT GLOB 'full_user.stories.*' AND key NOT GLOB 'full_user.stories[[]*') "
+        f"WHERE {third_party} AND coverage_json LIKE '%full_user.stories%' AND json_valid(coverage_json) AND json_type(coverage_json)='object'"
+    )
+    # Remove per-leaf provenance without touching unrelated profile evidence.
+    statements.append(
+        f"UPDATE entity_profile_semantic_snapshots SET provenance_json=json_set(provenance_json, '$.fields', "
+        "json(COALESCE((SELECT json_group_object(key,json(CASE type WHEN 'true' THEN 'true' WHEN 'false' THEN 'false' WHEN 'object' THEN value WHEN 'array' THEN value ELSE json_quote(value) END)) FROM json_each(provenance_json,'$.fields') "
+        "WHERE key!='full_user.stories' AND key NOT GLOB 'full_user.stories.*' AND key NOT GLOB 'full_user.stories[[]*'), '{}'))) "
+        f"WHERE {third_party} AND provenance_json LIKE '%full_user.stories%' AND json_valid(provenance_json) AND json_type(provenance_json,'$.fields')='object'"
+    )
+    return _apply_migration(conn, current, _REMOVE_PROFILE_STORIES_MIGRATION, statements)
 
 
 def _apply_migration_111(conn: sqlite3.Connection, current: int) -> int:

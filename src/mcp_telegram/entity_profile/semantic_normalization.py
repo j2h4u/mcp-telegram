@@ -170,6 +170,8 @@ class _SemanticNormalizer:
     ) -> dict[str, object]:
         output: dict[str, object] = {}
         for name, original_rule in schema.fields.items():
+            if path == "full_user" and name == "stories":
+                continue
             rule = original_rule
             if rule.classification is ProfileFieldClass.CAPABILITY:
                 self.coverage[f"{path}.{name}"] = ProfileFieldCoverage(

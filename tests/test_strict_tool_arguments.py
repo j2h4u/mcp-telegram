@@ -214,3 +214,10 @@ def test_invalid_dynamic_mapping_keys_are_not_echoed(monkeypatch: pytest.MonkeyP
         tool_args(tool, metadata={"private-key": "private-value"})
     assert "private-key" not in str(caught.value)
     assert "private-value" not in str(caught.value)
+
+
+@pytest.mark.parametrize("section", ["current_stories", "pinned_stories"])
+async def test_get_entity_info_rejects_removed_story_sections(section: str, handler: AsyncMock) -> None:
+    result = await server.call_tool("get_entity_info", {"entity": "123", "section": section})
+    assert result.is_error is True
+    handler.assert_not_awaited()

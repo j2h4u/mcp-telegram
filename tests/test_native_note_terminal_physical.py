@@ -58,10 +58,10 @@ async def test_late_note_terminal_rearms_existing_durable_profile_owner(  # noqa
         repo.mark_pending(43, now=100)
         with write_transaction(conn):
             conn.execute(
-                "UPDATE entity_profile_refresh_state SET next_section='pinned_stories', acquisition_cursor=0 WHERE entity_id=43"
+                "UPDATE entity_profile_refresh_state SET next_section='saved_gifts', acquisition_cursor=0 WHERE entity_id=43"
             )
             conn.execute(
-                "UPDATE entity_detail_sections SET status='not_applicable',retry_at=NULL WHERE entity_id=43 AND section='pinned_stories'"
+                "UPDATE entity_detail_sections SET status='not_applicable',retry_at=NULL WHERE entity_id=43 AND section='saved_gifts'"
             )
         cursor = repo.next_due_refresh(now=100, entity_id=43)
         assert cursor is not None and repo.complete_unchanged_section(cursor, now=100)
@@ -156,10 +156,10 @@ async def test_late_note_terminal_rearms_existing_durable_profile_owner(  # noqa
             repo = EntityProfileRepository(conn, section_ttl_seconds=300)
             with write_transaction(conn):
                 conn.execute(
-                    "UPDATE entity_profile_refresh_state SET next_section='pinned_stories', acquisition_cursor=0 WHERE entity_id=43"
+                    "UPDATE entity_profile_refresh_state SET next_section='saved_gifts', acquisition_cursor=0 WHERE entity_id=43"
                 )
                 conn.execute(
-                    "UPDATE entity_detail_sections SET status='not_applicable',retry_at=NULL WHERE entity_id=43 AND section='pinned_stories'"
+                    "UPDATE entity_detail_sections SET status='not_applicable',retry_at=NULL WHERE entity_id=43 AND section='saved_gifts'"
                 )
             cursor = repo.next_due_refresh(now=int(time.time()) + 1, entity_id=43)
             assert cursor is not None and repo.complete_unchanged_section(cursor, now=int(time.time()) + 1)

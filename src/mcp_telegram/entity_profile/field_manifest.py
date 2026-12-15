@@ -2753,7 +2753,7 @@ PROFILE_FIELD_MANIFEST: Mapping[str, ProfileConstructorRule] = {
             "bot_group_admin_rights": ProfileFieldRule(("ChatAdminRights",), optional=True),
             "bot_broadcast_admin_rights": ProfileFieldRule(("ChatAdminRights",), optional=True),
             "wallpaper": ProfileFieldRule(TYPES_WALL_PAPER, optional=True),
-            "stories": ProfileFieldRule(("PeerStories",), optional=True),
+            "stories": ProfileFieldRule(("PeerStories",), classification=ProfileFieldClass.CAPABILITY, optional=True),
             "business_work_hours": ProfileFieldRule(("BusinessWorkHours",), optional=True),
             "business_location": ProfileFieldRule(("BusinessLocation",), optional=True),
             "business_greeting_message": ProfileFieldRule(

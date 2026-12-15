@@ -64,7 +64,7 @@ def _collected(conn: sqlite3.Connection, entity_id: int, *, owner: int = 7) -> N
         if personal:
             conn.execute(
                 "UPDATE entity_detail_sections SET payload_json=? WHERE entity_id=? AND section IN "
-                "('common_chats','avatar_history','saved_music','saved_gifts','current_stories','pinned_stories')",
+                "('common_chats','avatar_history','saved_music','saved_gifts')",
                 (json.dumps({"complete": True, "reported_count": 0, "retained_count": 0}), entity_id),
             )
             response = SimpleNamespace(

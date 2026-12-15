@@ -61,11 +61,11 @@ async def test_late_terminal_schedules_new_generation_and_replay_is_local(tmp_pa
         repo.mark_pending(7, now=100)
         with write_transaction(conn):
             conn.execute(
-                "UPDATE entity_profile_refresh_state SET next_section='pinned_stories', acquisition_cursor=0 WHERE entity_id=7"
+                "UPDATE entity_profile_refresh_state SET next_section='saved_gifts', acquisition_cursor=0 WHERE entity_id=7"
             )
             conn.execute(
                 "UPDATE entity_detail_sections SET status='not_applicable',retry_at=NULL "
-                "WHERE entity_id=7 AND section='pinned_stories'"
+                "WHERE entity_id=7 AND section='saved_gifts'"
             )
         reserve_operation(conn, binding, _parse(request, 42).fingerprint(42), 100, expected_version="v" * 64)
         bind_attempt(conn, binding, "attempt")

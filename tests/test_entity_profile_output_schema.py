@@ -121,7 +121,7 @@ def test_schema_is_closed_finite_and_imports_the_isolated_source(schema: dict[st
     assert Path(semantic_normalization.__file__).resolve() == source / "semantic_normalization.py"
     Draft202012Validator.check_schema(schema)
     definitions = _mapping(schema["$defs"])
-    assert 300 < len(definitions) <= len(PROFILE_FIELD_MANIFEST) + 3
+    assert 100 < len(definitions) <= len(PROFILE_FIELD_MANIFEST) + 3
     assert len(json.dumps(schema, separators=(",", ":"))) < 230_000
     from mcp_telegram.entity_profile.field_manifest import TYPES_RICH_TEXT
 
@@ -171,11 +171,7 @@ def test_real_rich_profile_keeps_facts_and_marks_text_untrusted(
     assert _mapping(_mapping(wire["user.photo"])["stripped_thumb"]) == {"encoding": "base64", "data": "AP8="}
     assert _mapping(wire["full_user.saved_music"])["id"] == 8
     assert _mapping(wire["full_user.business_work_hours"])["open_now"] is True
-    story = _mapping(_items(_mapping(wire["full_user.stories"])["stories"])[0])
-    webpage = _mapping(_mapping(story["media"])["webpage"])
-    gift = _mapping(_mapping(_items(webpage["attributes"])[0])["gift"])
-    assert gift["constructor"] == "StarGift"
-    assert _mapping(gift["title"])["text"] == "gift"
+    assert "full_user.stories" not in wire
     assert "private-ref" not in json.dumps(wire) and "987654321" not in json.dumps(wire)
 
 

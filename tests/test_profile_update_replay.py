@@ -48,8 +48,6 @@ async def test_retained_generic_user_update_replays_with_thin_peer(tmp_path: Pat
             "common_chats",
             "saved_music",
             "saved_gifts",
-            "current_stories",
-            "pinned_stories",
         }
     finally:
         cast(SQLiteSession, client.session).close()

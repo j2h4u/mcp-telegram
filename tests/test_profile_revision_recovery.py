@@ -27,9 +27,9 @@ from mcp_telegram.telegram_demand_coordinator import TelegramDemandCoordinator
 from mcp_telegram.telegram_gateway import _supplied_profile_user
 from mcp_telegram.telegram_rpc_consumers import DemandKind
 from tests.demand_adapter_helpers import run_ready_slice
+from tests.test_channel_contact_failure_identity import _QueuedWriter
 from tests.test_dm_profile_repository import _peer, _repository
 from tests.test_entity_profile_full_user_pair import _pair_service, _PairClient
-from tests.test_story_profile_diagnostics import _QueuedWriter
 from tests.test_telegram_demand_coordinator import _adapters, _Clock
 
 

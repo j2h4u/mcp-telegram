@@ -341,8 +341,6 @@ async def test_generic_user_change_requests_targeted_acquisition_without_rpc(dat
                 "common_chats",
                 "saved_music",
                 "saved_gifts",
-                "current_stories",
-                "pinned_stories",
             )
         )
     ]

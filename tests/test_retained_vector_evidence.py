@@ -15,52 +15,8 @@ from mcp_telegram.entity_profile.contracts import (
 )
 from mcp_telegram.entity_profile.semantic_normalization import normalize_semantic_profile
 from mcp_telegram.sync_transactions import write_transaction
-from tests.test_channel_contact_failure_identity import _run
 from tests.test_profile_collection_pages import Database
 from tests.test_profile_collection_pages import database as database
-from tests.test_story_profile_diagnostics import _IDS
-from tests.test_story_profile_recovery import Recovery, _fact, _story
-from tests.test_story_profile_recovery import recovery as recovery
-
-
-async def test_skipped_retains_all_vector_evidence_and_equal_full_response_renews_it(recovery: Recovery) -> None:
-    _conn, service, client, _clock = recovery
-    row = _fact(_conn, _IDS[1])
-    previous_value = cast(object, json.loads(row[0])["media_areas"])
-    coverage = cast(dict[str, dict[str, object]], json.loads(row[1]))
-    provenance = cast(dict[str, dict[str, object]], json.loads(row[2]))
-    present = {
-        key: value
-        for key, value in coverage.items()
-        if key.startswith("item.media_areas") and value["state"] == "present"
-    }
-    observations = {key: value for key, value in provenance.items() if key.startswith("item.media_areas")}
-    assert len(present) == len(observations) == 9
-    assert set(present) == set(observations)
-    assert all(value["observed_at"] == 100 for value in observations.values())
-
-    local = await service.get_entity_info({"entity_id": 42, "section": "current_stories"})
-    local = cast(dict[str, object], cast(dict[str, object], local["data"])["page"])
-    item = next(value for value in cast(list[dict[str, object]], local["items"]) if value["item_key"] == str(_IDS[1]))
-    dated = [
-        cast(dict[str, object], value["value"])["observed_at"]
-        for value in cast(list[dict[str, object]], item["field_evidence"])
-        if str(value["path"]).startswith("item.media_areas")
-        and cast(dict[str, object], value["value"])["state"] == "present"
-    ]
-    assert len(dated) == 9 and all(value == 100 for value in dated)
-
-    client.result = types.stories.Stories(2, [_story(value, "Observed again") for value in _IDS], [], [])
-    await _run(service)
-    row = _fact(_conn, _IDS[1])
-    assert json.loads(row[0])["media_areas"] == previous_value
-    observations = {
-        key: value
-        for key, value in cast(dict[str, dict[str, object]], json.loads(row[2])).items()
-        if key.startswith("item.media_areas")
-    }
-    assert len(observations) == 9
-    assert all(value["observed_at"] == 300 for value in observations.values())
 
 
 def test_semantic_snapshot_retains_omitted_unchanged_vector_evidence(database: Database) -> None:

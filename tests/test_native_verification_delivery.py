@@ -82,10 +82,10 @@ async def test_delivered_delete_settles_receipt_without_another_rpc(tmp_path: Pa
         admitted = await gate._preprocess_updates(processed, users, chats)
         await asyncio.gather(*(gate._dispatch_update(update) for update in admitted))
         profile_conn.execute(
-            "UPDATE entity_profile_refresh_state SET next_section='pinned_stories',acquisition_cursor=0 WHERE entity_id=55"
+            "UPDATE entity_profile_refresh_state SET next_section='saved_gifts',acquisition_cursor=0 WHERE entity_id=55"
         )
         profile_conn.execute(
-            "UPDATE entity_detail_sections SET status='not_applicable',retry_at=NULL WHERE entity_id=55 AND section='pinned_stories'"
+            "UPDATE entity_detail_sections SET status='not_applicable',retry_at=NULL WHERE entity_id=55 AND section='saved_gifts'"
         )
         profile_conn.commit()
         await run_ready_slice(adapter, now=100)

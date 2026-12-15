@@ -4,74 +4,23 @@
 # pyright: reportAny=false
 import json
 from dataclasses import replace
-from datetime import UTC, datetime
-from typing import cast
 
 import pytest
-from telethon.tl import types
 
 from mcp_telegram.entity_profile.collection_repository import (
     encode,
-    store_collection_page,
     store_semantic_snapshot,
-    store_story_update,
 )
 from mcp_telegram.entity_profile.contracts import (
     ObservationBoundary,
-    ProfileCollectionItem,
-    ProfileCollectionPage,
     ProfileFieldClass,
     ProfileFieldCoverage,
-    ProfileFieldObservation,
     ProfileFieldState,
     ProfileSemanticSnapshot,
 )
-from mcp_telegram.entity_profile.semantic_normalization import normalize_collection_item
 from mcp_telegram.sync_transactions import write_transaction
 from tests.test_profile_collection_pages import Database
 from tests.test_profile_collection_pages import database as database
-
-_DATE = datetime(2025, 1, 1, tzinfo=UTC)
-_END = datetime(2030, 1, 1, tzinfo=UTC)
-
-
-def story(*, minimal: bool, caption: str | None = None) -> types.StoryItem:
-    photo = types.Photo(10, 20, b"private reference", _DATE, [], 2, has_stickers=False)
-    return types.StoryItem(
-        1, _DATE, _END, types.MessageMediaPhoto(photo=photo), pinned=True, min=minimal, caption=caption
-    )
-
-
-def page(raw: types.StoryItem, at: int) -> ProfileCollectionPage:
-    fields, coverage, diagnostics = normalize_collection_item(raw)
-    return ProfileCollectionPage(
-        42,
-        "pinned_stories",
-        (ProfileCollectionItem("1", fields, coverage, detail_complete=not diagnostics),),
-        ObservationBoundary(at, at + 1),
-        1,
-        terminal=True,
-        diagnostics=diagnostics,
-    )
-
-
-def test_full_nonmin_receipt_refines_prior_unknown_absence(database: Database) -> None:
-    _path, conn, _repo = database
-    with write_transaction(conn):
-        store_collection_page(conn, page(story(minimal=True), 100), owner=77, generation=1, cursor={}, order=1)
-        store_collection_page(conn, page(story(minimal=False), 200), owner=77, generation=1, cursor={}, order=2)
-    row = conn.execute(
-        "SELECT fields_json,coverage_json,provenance_json FROM entity_profile_collection_facts"
-    ).fetchone()
-    fields, coverage, provenance = (json.loads(value) for value in row)
-    assert "caption" not in fields and "item.caption" not in provenance
-    assert coverage["item.caption"] == {
-        "classification": "profile",
-        "state": "api_not_returned",
-        "authoritative": False,
-        "reason": "endpoint_did_not_return_value",
-    }
-    assert cast(dict[str, object], provenance["item.id"])["order"] == 2
 
 
 @pytest.mark.parametrize("value", [None, "", False, 0, [], {}, {"constructor": "Opaque", "retained": "value"}])
@@ -199,17 +148,3 @@ def test_complete_snapshot_refines_unknown_without_a_value_or_observation(databa
     )
     assert path not in fields and path not in provenance["fields"]
     assert coverage[path]["state"] == "api_not_returned"
-
-
-def test_delivered_story_nonreturn_does_not_masquerade_as_rpc_refinement(database: Database) -> None:
-    _path, conn, _repo = database
-    with write_transaction(conn):
-        store_collection_page(conn, page(story(minimal=True), 100), owner=77, generation=1, cursor={}, order=1)
-        full = page(story(minimal=False), 200).items[0]
-        store_story_update(conn, 42, full, ProfileFieldObservation(77, 2, 200, "update"))
-    coverage = json.loads(
-        conn.execute(
-            "SELECT coverage_json FROM entity_profile_collection_facts WHERE section='pinned_stories'"
-        ).fetchone()[0]
-    )
-    assert coverage["item.caption"]["state"] == "unknown"
