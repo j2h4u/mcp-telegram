@@ -6,6 +6,7 @@ tool maps daemon data into the structured MCP response.
 """
 
 import asyncio
+from collections.abc import Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -231,7 +232,7 @@ class _EntityIdentity:
     username: str | None
 
 
-def _entity_identity(data: dict, entity_id: int) -> _EntityIdentity:
+def _entity_identity(data: Mapping[str, object], entity_id: int) -> _EntityIdentity:
     raw_id = data.get("id", entity_id)
     name = data.get("name")
     username = data.get("username")
@@ -535,7 +536,7 @@ class _UserProfileScalars:
     restricted: bool | None
 
 
-def _user_profile_scalars(data: dict) -> _UserProfileScalars:
+def _user_profile_scalars(data: Mapping[str, object]) -> _UserProfileScalars:
     return _UserProfileScalars(
         first_name=_wire_str(data.get("first_name")),
         last_name=_wire_str(data.get("last_name")),
@@ -629,7 +630,7 @@ class _CommunityScalars:
     invite_link: str | None
 
 
-def _community_scalars(data: dict) -> _CommunityScalars:
+def _community_scalars(data: Mapping[str, object]) -> _CommunityScalars:
     return _CommunityScalars(
         subscribers_count=_wire_int(data.get("subscribers_count")),
         linked_chat_id=_wire_int(data.get("linked_chat_id")),
@@ -716,7 +717,7 @@ class _DecodedEntity:
     details: _UserProfileScalars | _CommunityScalars | None
 
 
-def _decode_entity(data: dict, entity_id: int) -> _DecodedEntity:
+def _decode_entity(data: Mapping[str, object], entity_id: int) -> _DecodedEntity:
     raw_kind = _wire_str(data.get("type"))
     kind = "unknown" if raw_kind is None else raw_kind
     dialog_type = DialogType.parse(kind)
