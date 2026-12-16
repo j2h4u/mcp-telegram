@@ -696,7 +696,7 @@ def test_transcription_repair_plan_uses_partial_voice_index(conn: sqlite3.Connec
             "ORDER BY m.sent_at DESC, m.dialog_id, m.message_id LIMIT 300"
         ).fetchall(),
     )
-    details = " ".join(str(row[3]) for row in plan)
+    details = " ".join(str(row[3]).replace("USING COVERING INDEX", "USING INDEX") for row in plan)
     assert "USING INDEX idx_messages_transcribable_undeleted_sent" in details
     assert "USE TEMP B-TREE" not in details
     assert "SCAN messages" not in details
@@ -877,7 +877,7 @@ def test_repository_writes_rollback_with_caller_transaction(conn: sqlite3.Connec
         ("video", _REPAIR_MEDIA_METADATA_VIDEO_SQL, "idx_messages_media_unresolved_video"),
     ],
 )
-def test_hydration_repair_bounds_terminal_prefix_and_later_equal_time_seek(
+def test_hydration_repair_bounds_terminal_prefix_and_later_equal_time_seek(  # noqa: PLR0915
     conn: sqlite3.Connection, media_kind: str, candidates_sql: str, index_name: str
 ) -> None:
     _make_hydration_eligible(conn)
@@ -929,14 +929,21 @@ def test_hydration_repair_bounds_terminal_prefix_and_later_equal_time_seek(
         assert next_cursor == HydrationRepairCursor(10, 42, 64 if incoming is None else total)
         assert has_more is (incoming is None)
         if incoming is not None:
-            selections = [statement for statement in statements if statement.startswith("SELECT m.sent_at")]
+            selections = [s for s in statements if s.startswith("SELECT m.sent_at") and index_name in s]
+            bounded_seek = False
             for selection in selections:
-                if index_name not in selection:
-                    continue
                 plan = cast(list[tuple[object, ...]], conn.execute("EXPLAIN QUERY PLAN " + selection).fetchall())
-                details = " ".join(str(row[3]) for row in plan)
+                details = " ".join(str(row[3]).replace("USING COVERING INDEX", "USING INDEX") for row in plan)
                 assert "SEARCH m USING INDEX " + index_name in details
                 assert "USE TEMP B-TREE" not in details
+                bounded_seek |= any(
+                    all(
+                        term in str(row[3])
+                        for term in (index_name, "SEARCH m", "sent_at=?", "dialog_id=?", "message_id>?")
+                    )
+                    for row in plan
+                )
+            assert bounded_seek, "expected bounded seek using the partial index"
 
     # Even a page containing only terminal jobs must advance until older missing work is reached.
     cursor = None
