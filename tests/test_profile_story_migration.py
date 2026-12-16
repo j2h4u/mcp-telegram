@@ -18,6 +18,8 @@ def test_story_cleanup_preserves_other_facts_and_resumes_jobs(tmp_path: Path) ->
         conn.execute("DROP TRIGGER history_receipts_dialog_delete")
         conn.execute("DROP TRIGGER history_receipts_dialog_update")
         conn.execute("DROP TABLE history_receipts")
+        conn.execute("DROP TABLE recent_history_windows")
+        conn.execute("ALTER TABLE dialogs DROP COLUMN top_message_id")
         conn.execute("DELETE FROM schema_version WHERE version>=112")
         conn.execute("UPDATE dialog_directory_state SET account_id=7 WHERE singleton=1")
         conn.executemany(

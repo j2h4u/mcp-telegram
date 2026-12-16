@@ -16,7 +16,7 @@ import pytest
 
 import mcp_telegram.daemon as daemon
 from mcp_telegram.auth_scope import TelegramAuthScope
-from mcp_telegram.config import AutomaticGroupHistoryConfig, RuntimeObservationConfig, load_config
+from mcp_telegram.config import AutomaticGroupHistoryConfig, RecentHistoryConfig, RuntimeObservationConfig, load_config
 from mcp_telegram.daemon import (
     _acquire_startup_identity_before_updates,
     _connect_telegram,
@@ -807,6 +807,9 @@ async def test_sync_main_wires_draft_owner_recovery_and_always_cleans_up(  # noq
             draft_recovery=object(),
             reconnect_catch_up_interval_seconds=5.0,
             automatic_group_history=AutomaticGroupHistoryConfig(),
+            recent_history=RecentHistoryConfig(),
+            access_probe_enabled=True,
+            access_probe_cooldown_seconds=604_800,
             activity_hot_sweep=SimpleNamespace(base_due_seconds=3600),
         ),
         api_server=SimpleNamespace(

@@ -182,6 +182,7 @@ from .realtime_history_policy import (
     allows_new_message,
     realtime_history_coverage,
 )
+from .recent_history import is_window_dialog
 from .runtime_observations import RuntimeObservationSink
 from .scheduled_messages import (
     mark_scheduled_messages_removed,
@@ -634,6 +635,13 @@ class _SQLiteRealtimeHistoryStatusReader:
         return cast(str | None, row[0]), bool(row[1])
 
 
+def _event_history_coverage(conn: sqlite3.Connection, dialog_id: int) -> RealtimeHistoryCoverage:
+    status, enabled = _SQLiteRealtimeHistoryStatusReader(conn).read_status(dialog_id)
+    if is_window_dialog(conn, dialog_id):
+        return RealtimeHistoryCoverage.RECENT
+    return realtime_history_coverage(status, enabled)
+
+
 def _newer_dialog_identity_fields(conn: sqlite3.Connection, dialog_id: int, order: int) -> frozenset[str]:
     rows = cast(
         list[tuple[str]],
@@ -993,10 +1001,7 @@ class EventHandlerManager:
 
     async def _realtime_coverage(self, dialog_id: int) -> RealtimeHistoryCoverage:
         """Resolve current DB status before a message-body event."""
-        status, enabled = await self._writer.run(
-            lambda conn: _SQLiteRealtimeHistoryStatusReader(conn).read_status(dialog_id)
-        )
-        return realtime_history_coverage(status, enabled)
+        return await self._writer.run(lambda conn: _event_history_coverage(conn, dialog_id))
 
     @staticmethod
     def _metadata_realtime_allowed(coverage: RealtimeHistoryCoverage) -> bool:
@@ -1307,7 +1312,7 @@ class EventHandlerManager:
                     dialog_id, msg, coverage, observation_order=observation_order
                 )
                 return
-            entity_name_map = await self._forward_entity_name_map(msg)
+            entity_name_map = await self._event_forward_entity_name_map(coverage, msg)
             extracted = replace(
                 extract_message_row(dialog_id, msg, entity_name_map=entity_name_map),
                 observation_order=observation_order,
@@ -1325,7 +1330,7 @@ class EventHandlerManager:
             def _persist_event_0(conn: sqlite3.Connection) -> tuple[bool, bool, MembershipSignalCounts | None, bool]:
                 with write_transaction(conn):
                     if not allows_new_message(
-                        realtime_history_coverage(*_SQLiteRealtimeHistoryStatusReader(conn).read_status(dialog_id)),
+                        _event_history_coverage(conn, dialog_id),
                         outgoing=bool(getattr(msg, "out", False)),
                     ):
                         return False, False, None, False
@@ -1358,7 +1363,13 @@ class EventHandlerManager:
             accepted, needs_scheduled_work, membership_counts, rearmed = await self._writer.run(_persist_event_0)
             if accepted:
                 observe_current("committed", int(time.time() * 1000))
-            self._finish_new_message(dialog_id, msg, accepted, needs_scheduled_work, membership_counts)
+            self._finish_new_message(
+                dialog_id,
+                msg,
+                coverage if accepted else None,
+                needs_scheduled_work,
+                membership_counts,
+            )
             if rearmed:
                 self._offer(DemandKind.HOT_ACTIVITY_PAGE)
         except RpcAdmissionClosedError:
@@ -1373,17 +1384,27 @@ class EventHandlerManager:
             )
 
     def _finish_new_message(
-        self, dialog_id: int, msg: _MessageLike, accepted: bool, scheduled: bool, counts: MembershipSignalCounts | None
+        self,
+        dialog_id: int,
+        msg: _MessageLike,
+        coverage: RealtimeHistoryCoverage | None,
+        scheduled: bool,
+        counts: MembershipSignalCounts | None,
     ) -> None:
         self._observe_membership(counts)
-        if not accepted:
+        if coverage is None:
             return
-        self._offer_message_ingestion()
-        if counts is not None and (counts.queued or counts.coalesced):
-            self._offer(DemandKind.ENTITY_PROFILE_REFRESH)
-        if bool(getattr(msg, "from_scheduled", False)) and scheduled:
-            self._offer(DemandKind.SCHEDULED_REPAIR, DemandKind.SCHEDULED_DISCOVERY)
+        if self._offer_for_new_message(coverage, msg):
+            self._offer_message_ingestion()
+            if counts is not None and (counts.queued or counts.coalesced):
+                self._offer(DemandKind.ENTITY_PROFILE_REFRESH)
+            if bool(getattr(msg, "from_scheduled", False)) and scheduled:
+                self._offer(DemandKind.SCHEDULED_REPAIR, DemandKind.SCHEDULED_DISCOVERY)
         logger.debug("event_new dialog_id=%d message_id=%d", dialog_id, msg.id)
+
+    @staticmethod
+    def _offer_for_new_message(coverage: RealtimeHistoryCoverage, msg: _MessageLike) -> bool:
+        return coverage is not RealtimeHistoryCoverage.RECENT or bool(getattr(msg, "out", False))
 
     async def _new_message_coverage(
         self,
@@ -1473,6 +1494,13 @@ class EventHandlerManager:
             self._offer(DemandKind.ENTITY_PROFILE_REFRESH)
         return {peer_id: name} if name else {}
 
+    async def _event_forward_entity_name_map(
+        self, coverage: RealtimeHistoryCoverage, message: object
+    ) -> dict[int, str]:
+        if coverage is RealtimeHistoryCoverage.RECENT:
+            return {}
+        return await self._forward_entity_name_map(message)
+
     async def _project_denied_new_message_metadata(
         self,
         dialog_id: int,
@@ -1549,13 +1577,11 @@ class EventHandlerManager:
             def _persist_event_0(conn: sqlite3.Connection) -> None:
                 with write_transaction(conn):
                     observation_order = delivered_observation_order(conn)
-                    if not self._metadata_realtime_allowed(
-                        realtime_history_coverage(*_SQLiteRealtimeHistoryStatusReader(conn).read_status(dialog_id))
-                    ):
+                    if not self._metadata_realtime_allowed(_event_history_coverage(conn, dialog_id)):
                         return
                     if isinstance(action, (MessageActionTodoAppendTasks, MessageActionTodoCompletions)):
                         if not self._delivery_auth_available() or not allows_new_message(
-                            realtime_history_coverage(*_SQLiteRealtimeHistoryStatusReader(conn).read_status(dialog_id)),
+                            _event_history_coverage(conn, dialog_id),
                             outgoing=bool(getattr(msg, "out", False)),
                         ):
                             return
@@ -1773,7 +1799,7 @@ class EventHandlerManager:
         outgoing = bool(getattr(msg, "out", False))
         if not allows_missing_body_insert(coverage, RealtimeBodyEvent.EDIT, outgoing=outgoing):
             return False
-        entity_name_map = await self._forward_entity_name_map(msg)
+        entity_name_map = await self._event_forward_entity_name_map(coverage, msg)
         extracted = replace(
             extract_message_row(dialog_id, msg, entity_name_map=entity_name_map), observation_order=observation_order
         )
@@ -1784,7 +1810,7 @@ class EventHandlerManager:
         def _persist_event_0(conn: sqlite3.Connection) -> tuple[bool, MembershipSignalCounts | None]:
             with write_transaction(conn):
                 if not allows_missing_body_insert(
-                    realtime_history_coverage(*_SQLiteRealtimeHistoryStatusReader(conn).read_status(dialog_id)),
+                    _event_history_coverage(conn, dialog_id),
                     RealtimeBodyEvent.EDIT,
                     outgoing=outgoing,
                 ):
@@ -1830,7 +1856,7 @@ class EventHandlerManager:
         coverage = await self._realtime_coverage(dialog_id)
         if not allows_existing_body_update(coverage, RealtimeBodyEvent.EDIT, outgoing=outgoing):
             return None
-        if coverage is RealtimeHistoryCoverage.OWN_OUTGOING and outgoing:
+        if coverage in (RealtimeHistoryCoverage.OWN_OUTGOING, RealtimeHistoryCoverage.RECENT) and outgoing:
             # The incoming edit object may omit Telethon's ``out`` flag;
             # preserve the canonical outgoing classification of the row.
             extracted = replace(extracted, message=replace(extracted.message, out=1))
@@ -1840,7 +1866,7 @@ class EventHandlerManager:
                 outgoing = read_message_out(conn, dialog_id, int(msg.id)).outgoing
                 current_text = read_message_text(conn, dialog_id, int(msg.id)).text
                 if not allows_existing_body_update(
-                    realtime_history_coverage(*_SQLiteRealtimeHistoryStatusReader(conn).read_status(dialog_id)),
+                    _event_history_coverage(conn, dialog_id),
                     RealtimeBodyEvent.EDIT,
                     outgoing=outgoing,
                 ):
@@ -1859,11 +1885,11 @@ class EventHandlerManager:
 
         next_ver, membership_counts = await self._writer.run(_persist_event_0)
         self._observe_membership(membership_counts)
-        if membership_counts is not None and (membership_counts.queued or membership_counts.coalesced):
-            self._offer(DemandKind.ENTITY_PROFILE_REFRESH)
+        self._offer_edit_membership(coverage, membership_counts)
         if next_ver is None:
             return None
-        self._offer_message_ingestion()
+        if coverage is not RealtimeHistoryCoverage.RECENT:
+            self._offer_message_ingestion()
         self._log_edit_reactions(dialog_id, msg, old_text, extracted.message.text, len(extracted.reactions))
         return next_ver
 
@@ -1873,6 +1899,14 @@ class EventHandlerManager:
     ) -> None:
         if msg.reactions is not None and old_text == new_text:
             logger.debug("event_edit_reactions dialog_id=%d message_id=%d count=%d", dialog_id, int(msg.id), count)
+
+    def _offer_edit_membership(self, coverage: RealtimeHistoryCoverage, counts: MembershipSignalCounts | None) -> None:
+        if (
+            coverage is not RealtimeHistoryCoverage.RECENT
+            and counts is not None
+            and (counts.queued or counts.coalesced)
+        ):
+            self._offer(DemandKind.ENTITY_PROFILE_REFRESH)
 
     @_demand_root(DemandKind.REALTIME_EVENT_ACQUISITION)
     async def on_message_deleted(self, event: _DeletedMessagesEvent) -> None:
@@ -1899,9 +1933,7 @@ class EventHandlerManager:
             def _persist_event_0(conn: sqlite3.Connection) -> None:
                 with write_transaction(conn):
                     allowed_ids = record_message_deletions(conn, dialog_id, event.deleted_ids)
-                    coverage = realtime_history_coverage(
-                        *_SQLiteRealtimeHistoryStatusReader(conn).read_status(dialog_id)
-                    )
+                    coverage = _event_history_coverage(conn, dialog_id)
                     if coverage is RealtimeHistoryCoverage.NO_REALTIME_HISTORY:
                         return
                     if coverage is not RealtimeHistoryCoverage.FULL_HISTORY:
@@ -2206,7 +2238,7 @@ class EventHandlerManager:
         with write_transaction(conn):
             if not hydration_observation_current(conn, dialog_id, msg_id, None):
                 return False
-            coverage = realtime_history_coverage(*_SQLiteRealtimeHistoryStatusReader(conn).read_status(dialog_id))
+            coverage = _event_history_coverage(conn, dialog_id)
             existing_out = read_message_out(conn, dialog_id, msg_id)
             if not allows_existing_body_update(coverage, RealtimeBodyEvent.REACTION, outgoing=existing_out.outgoing):
                 return False
@@ -2296,10 +2328,7 @@ class EventHandlerManager:
     ) -> None:
         """Store a FULL_HISTORY fact only while capture authorization remains."""
         with write_transaction(conn):
-            if (
-                realtime_history_coverage(*_SQLiteRealtimeHistoryStatusReader(conn).read_status(event.dialog_id))
-                is not RealtimeHistoryCoverage.FULL_HISTORY
-            ):
+            if _event_history_coverage(conn, event.dialog_id) is not RealtimeHistoryCoverage.FULL_HISTORY:
                 return
             if read_message_text(conn, event.dialog_id, event.message_id).found:
                 return
@@ -2333,7 +2362,7 @@ class EventHandlerManager:
                 return
             old_text = read_message_text(conn, event.dialog_id, event.message_id).text
             if not allows_existing_body_update(
-                realtime_history_coverage(*_SQLiteRealtimeHistoryStatusReader(conn).read_status(event.dialog_id)),
+                _event_history_coverage(conn, event.dialog_id),
                 RealtimeBodyEvent.TRANSCRIPTION,
                 outgoing=existing_out.outgoing,
             ):
@@ -3420,7 +3449,7 @@ class EventHandlerManager:
             def _persist_event_0(conn: sqlite3.Connection) -> None:
                 with write_transaction(conn):
                     if not self._delivery_auth_available() or not self._metadata_realtime_allowed(
-                        realtime_history_coverage(*_SQLiteRealtimeHistoryStatusReader(conn).read_status(dialog_id))
+                        _event_history_coverage(conn, dialog_id)
                     ):
                         return
                     observation_order = delivered_observation_order(conn)
@@ -3469,7 +3498,7 @@ class EventHandlerManager:
             def _persist_event_0(conn: sqlite3.Connection) -> None:
                 with write_transaction(conn):
                     if not self._delivery_auth_available() or not self._metadata_realtime_allowed(
-                        realtime_history_coverage(*_SQLiteRealtimeHistoryStatusReader(conn).read_status(dialog_id))
+                        _event_history_coverage(conn, dialog_id)
                     ):
                         return
                     observation_order = delivered_observation_order(conn)

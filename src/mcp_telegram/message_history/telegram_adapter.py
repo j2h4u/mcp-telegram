@@ -121,9 +121,11 @@ class TelethonFullHistoryPageAdapter(FullHistoryPagePort):
         client: object,
         *,
         entity_lookup_context: Callable[[], AbstractContextManager[object]] | None = None,
+        resolve_forward_names: bool = True,
     ) -> None:
         self._client = cast(_TelegramHistoryClient, client)
         self._entity_lookup_context = entity_lookup_context or _empty_context
+        self._resolve_forward_names = resolve_forward_names
 
     def capture_scope(self) -> ScopeToken | None:
         return self._client.capture_image_scope()
@@ -142,9 +144,14 @@ class TelethonFullHistoryPageAdapter(FullHistoryPagePort):
         raw_messages = tuple(response.messages)
         raw_count = len(raw_messages)
         next_cursor = _history_cursor(raw_messages)
-        messages = await _normalize_full_history_messages(
-            dialog_id, response, self._client, input_entity, self._entity_lookup_context
-        )
+        if self._resolve_forward_names:
+            messages = await _normalize_full_history_messages(
+                dialog_id, response, self._client, input_entity, self._entity_lookup_context
+            )
+        else:
+            _, raw, entities = _forward_raw_messages(self._client, input_entity, response)
+            names = {peer_id: name for peer_id, entity in entities.items() if (name := resolved_peer_name(entity))}
+            messages = tuple(extract_message_row(dialog_id, message, entity_name_map=names) for message in raw)
         raw_total = cast(object, getattr(response, "count", getattr(response, "total", None)))
         total_messages = raw_count if raw_total is None else _optional_nonnegative_int(raw_total)
         return FullHistoryPage(

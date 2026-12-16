@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import sqlite3
 import threading
+import time
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -47,6 +48,7 @@ from mcp_telegram.sync_db import _open_sync_db, ensure_sync_schema
 from mcp_telegram.sync_transactions import write_transaction
 from mcp_telegram.telegram_demand import RpcAttemptBudget
 from mcp_telegram.telegram_demand_progress import SliceOutcomeKind
+from mcp_telegram.telegram_rpc_consumers import DemandKind
 
 
 class _DirectoryWriter:
@@ -87,7 +89,7 @@ async def test_directory_owner_publishes_and_notifies_on_loop_thread(tmp_path: P
         conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
         try:
             assert conn.execute("SELECT status FROM dialog_directory_state").fetchone() == ("complete",)
-            assert conn.execute("SELECT name FROM dialogs WHERE dialog_id=1").fetchone() == ("User 1",)
+            assert conn.execute("SELECT name,top_message_id FROM dialogs WHERE dialog_id=1").fetchone() == ("User 1", 8)
             admission = _read_profile_admission_state(conn, 100)
             assert admission["pending_directory_generation"] == 1
             assert admission["completed"] is False
@@ -2081,6 +2083,7 @@ async def test_directory_publication_merges_eligibility_for_unchanged_existing_d
         assert conn.execute(
             "SELECT category,archived,unread,observed_at FROM dialog_directory_facts WHERE dialog_id=1"
         ).fetchone() == ("bot", 0, 0, 10)
+        assert conn.execute("SELECT top_message_id FROM dialogs WHERE dialog_id=1").fetchone() == (8,)
         assert conn.execute("SELECT revision FROM dialogs WHERE dialog_id=1").fetchone()[0] > 0
     finally:
         conn.close()
@@ -2802,5 +2805,32 @@ def test_directory_dates_do_not_overwrite_newer_identity(tmp_path: Path) -> None
         assert conn.execute("SELECT joined_at FROM dialogs WHERE dialog_id=?", (dialog_id,)).fetchone() == (
             1_700_000_000,
         )
+    finally:
+        conn.close()
+
+
+async def test_directory_publication_offers_full_sync_only_after_completion(tmp_path: Path) -> None:
+    db_path = tmp_path / "sync.db"
+    ensure_sync_schema(db_path)
+    client = _FakeClient([_pinned_response(), _pinned_response(), _response([_dialog(1, 8)])], account_id=123)
+    directory = CanonicalDialogDirectory(client, db_path, asyncio.Event(), writer=_writer(db_path))
+    await directory.bind_account_id(123)
+    conn = _open_sync_db(db_path)
+    offered: list[DemandKind] = []
+
+    class Sink:
+        def offer(self, kind: DemandKind) -> bool:
+            assert conn.execute("SELECT status FROM dialog_directory_state").fetchone() == ("complete",)
+            offered.append(kind)
+            return True
+
+    try:
+        adapter = CanonicalDialogDirectoryDemandAdapter(directory, conn)
+        adapter.bind_demand_sink(Sink())
+        for index in range(3):
+            status = adapter.status(time.time())
+            assert status is not None and status.selected is not None
+            await adapter.run_slice(RpcAttemptBudget(limit=1, selected=status.selected))
+            assert offered == ([DemandKind.FULL_SYNC_PAGE] if index == 2 else [])
     finally:
         conn.close()

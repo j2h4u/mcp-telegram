@@ -262,6 +262,8 @@ def _dependencies(tmp_path: Path) -> tuple[DemandCompositionDependencies, dict[s
         "linked_chat_refresh": _LinkedChatRefresher(),
     }
 
+    cast(MagicMock, objects["full"])._recent_history = None
+
     async def read_receipt_batch(_selected: WorkRevision) -> SliceOutcome:
         raise AssertionError("read receipt batch is not called by adapter-map tests")
 

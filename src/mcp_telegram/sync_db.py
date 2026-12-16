@@ -37,7 +37,8 @@ _REACTION_PENDING_INDEX_MIGRATION = 110
 _DIALOG_DATES_MIGRATION = 111
 _REMOVE_PROFILE_STORIES_MIGRATION = 112
 _HISTORY_RECEIPTS_MIGRATION = 113
-_CURRENT_SCHEMA_VERSION = _HISTORY_RECEIPTS_MIGRATION
+_RECENT_HISTORY_MIGRATION = 114
+_CURRENT_SCHEMA_VERSION = _RECENT_HISTORY_MIGRATION
 _TODO_MEDIA_MIGRATION = 103
 _RICH_COMPOSITION_MIGRATION = 102
 _TOPIC_ATTRIBUTION_CORRECTION_MIGRATION = 101
@@ -5164,7 +5165,22 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:  # noqa: PLR0915
     current = _apply_migration_111(conn, current)
     current = _apply_migration_112(conn, current)
     current = _apply_migration_113(conn, current)
+    current = _apply_migration_114(conn, current)
     logger.info("sync_db migrations applied through version %d", _CURRENT_SCHEMA_VERSION)
+
+
+def _apply_migration_114(conn: sqlite3.Connection, current: int) -> int:
+    if _CURRENT_SCHEMA_VERSION < _RECENT_HISTORY_MIGRATION:
+        return current
+    return _apply_migration(
+        conn,
+        current,
+        _RECENT_HISTORY_MIGRATION,
+        [
+            "ALTER TABLE dialogs ADD COLUMN top_message_id INTEGER",
+            "CREATE TABLE recent_history_windows (account_id INTEGER NOT NULL, dialog_id INTEGER NOT NULL, last_message_at INTEGER, min_messages INTEGER NOT NULL, days INTEGER NOT NULL, cutoff INTEGER NOT NULL, cursor INTEGER NOT NULL, message_count INTEGER NOT NULL, oldest_at INTEGER, complete INTEGER NOT NULL, retry_at INTEGER NOT NULL, served INTEGER NOT NULL, revision INTEGER NOT NULL, head INTEGER, stop_at INTEGER, resume_cursor INTEGER, resume_complete INTEGER, failure_stage INTEGER NOT NULL DEFAULT 0, checked_top_id INTEGER, PRIMARY KEY(account_id,dialog_id)) WITHOUT ROWID",
+        ],
+    )
 
 
 def _apply_migration_113(conn: sqlite3.Connection, current: int) -> int:

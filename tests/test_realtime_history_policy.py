@@ -277,6 +277,35 @@ async def test_fragment_new_messages_do_not_project_metadata_or_fetch(sync_db: s
     client.get_messages.assert_not_called()
 
 
+@pytest.mark.parametrize("status", [None, "fragment", "own_only", "access_lost"])
+async def test_recent_window_delivered_message_edit_and_delete(sync_db: sqlite3.Connection, status: str | None) -> None:
+    client = MagicMock()
+    manager = event_manager(client, sync_db, asyncio.Event())
+    sink = MagicMock()
+    manager.bind_demand_sink(sink)
+    sync_db.execute("UPDATE dialog_directory_state SET account_id=42 WHERE singleton=1")
+    sync_db.execute("INSERT INTO dialogs(dialog_id,type) VALUES (42,'supergroup')")
+    sync_db.execute("INSERT INTO dialog_listing_observations VALUES (42,42,'returned','completed_directory',1,1)")
+    if status is not None:
+        sync_db.execute("INSERT INTO synced_dialogs(dialog_id,status) VALUES (42,?)", (status,))
+    sync_db.commit()
+    message = build_mock_message(id=7, text="recent")
+    message.out = False
+    await manager.on_new_message(SimpleNamespace(chat_id=42, is_private=False, message=message))
+    if status == "access_lost":
+        assert sync_db.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 0
+        return
+    assert sync_db.execute("SELECT text FROM messages WHERE message_id=7").fetchone() == ("recent",)
+    assert sync_db.execute("SELECT COUNT(*) FROM messages_fts").fetchone()[0] == 1
+    sink.offer.assert_not_called()
+    message.message = "edited"
+    await manager.on_message_edited(SimpleNamespace(chat_id=42, message=message))
+    sink.offer.assert_not_called()
+    await manager.on_message_deleted(SimpleNamespace(chat_id=42, deleted_ids=[7]))
+    assert sync_db.execute("SELECT text,is_deleted FROM messages WHERE message_id=7").fetchone() == ("edited", 1)
+    client.get_messages.assert_not_called()
+
+
 @pytest.mark.asyncio
 async def test_new_message_status_race_fails_closed_after_fetch(
     sync_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch

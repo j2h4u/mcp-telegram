@@ -362,6 +362,14 @@ class AutomaticGroupHistoryConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class RecentHistoryConfig:
+    """Bounds for collecting recent message history."""
+
+    min_messages: int = 100
+    days: int = 7
+
+
+@dataclass(frozen=True, slots=True)
 class SchedulingConfig:
     """Intervals for local daemon maintenance loops."""
 
@@ -391,6 +399,7 @@ class SchedulingConfig:
     folder_projection: FolderProjectionConfig = field(default_factory=FolderProjectionConfig)
     activity_hot_sweep: ActivityHotSweepConfig = field(default_factory=ActivityHotSweepConfig)
     automatic_group_history: AutomaticGroupHistoryConfig = field(default_factory=AutomaticGroupHistoryConfig)
+    recent_history: RecentHistoryConfig = field(default_factory=RecentHistoryConfig)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1479,6 +1488,15 @@ def _parse_automatic_group_history(
     )
 
 
+def _parse_recent_history(data: dict[str, object], path: Path, defaults: RecentHistoryConfig) -> RecentHistoryConfig:
+    section = _nested_table(data, "recent_history", "scheduling.recent_history", path) or {}
+    _reject_unknown_keys(section, {"min_messages", "days"}, "scheduling.recent_history", path)
+    return RecentHistoryConfig(
+        min_messages=_positive_int(section, "min_messages", "scheduling.recent_history", path, defaults.min_messages),
+        days=_positive_int(section, "days", "scheduling.recent_history", path, defaults.days),
+    )
+
+
 def _non_negative_float(data: dict[str, object], key: str, section: str, path: Path, default: float) -> float:
     value = data.get(key, default)
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)) or value < 0:
@@ -1515,6 +1533,7 @@ def _parse_scheduling(data: dict[str, object], path: Path) -> SchedulingConfig:
         "fact_hydration",
         "folder_projection",
         "automatic_group_history",
+        "recent_history",
     }
     scheduling_data = _optional_section(data, "scheduling", allowed, path)
     fact_hydration = _parse_fact_hydration(scheduling_data, path, defaults)
@@ -1671,6 +1690,7 @@ def _parse_scheduling(data: dict[str, object], path: Path) -> SchedulingConfig:
         folder_projection=folder_projection,
         activity_hot_sweep=activity_hot_sweep,
         automatic_group_history=automatic_group_history,
+        recent_history=_parse_recent_history(scheduling_data, path, defaults.recent_history),
     )
 
 

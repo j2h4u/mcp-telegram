@@ -97,6 +97,7 @@ ALLOWED_IMPORTER_PATHS: Mapping[str, frozenset[str]] = {
             "history_enrollment.py",
             "history_request.py",  # Explicit history acquisition and writer coordination.
             "history_receipts.py",  # Durable acquisition receipts.
+            "recent_history.py",  # Bounded automatic history progress.
             "hydration_queue.py",
             "observation_order.py",  # SQLite observation fence.
             "retained_peer_identity.py",  # Account-scoped last observed peer identity persistence.
