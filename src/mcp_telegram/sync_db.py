@@ -36,7 +36,8 @@ _BOT_VERIFICATION_RICH_TEXT_MIGRATION = 109
 _REACTION_PENDING_INDEX_MIGRATION = 110
 _DIALOG_DATES_MIGRATION = 111
 _REMOVE_PROFILE_STORIES_MIGRATION = 112
-_CURRENT_SCHEMA_VERSION = _REMOVE_PROFILE_STORIES_MIGRATION
+_HISTORY_RECEIPTS_MIGRATION = 113
+_CURRENT_SCHEMA_VERSION = _HISTORY_RECEIPTS_MIGRATION
 _TODO_MEDIA_MIGRATION = 103
 _RICH_COMPOSITION_MIGRATION = 102
 _TOPIC_ATTRIBUTION_CORRECTION_MIGRATION = 101
@@ -5162,7 +5163,25 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:  # noqa: PLR0915
     current = _apply_migration_110(conn, current)
     current = _apply_migration_111(conn, current)
     current = _apply_migration_112(conn, current)
+    current = _apply_migration_113(conn, current)
     logger.info("sync_db migrations applied through version %d", _CURRENT_SCHEMA_VERSION)
+
+
+def _apply_migration_113(conn: sqlite3.Connection, current: int) -> int:
+    if _CURRENT_SCHEMA_VERSION < _HISTORY_RECEIPTS_MIGRATION:
+        return current
+    return _apply_migration(
+        conn,
+        current,
+        _HISTORY_RECEIPTS_MIGRATION,
+        [
+            "CREATE TABLE history_receipts (dialog_id INTEGER NOT NULL, request_key TEXT NOT NULL, count INTEGER NOT NULL, next_before_message_id INTEGER, depends_on_last_message INTEGER NOT NULL, last_message_at INTEGER, PRIMARY KEY(dialog_id, request_key)) WITHOUT ROWID",
+            "CREATE TRIGGER history_receipts_message_delete AFTER DELETE ON messages BEGIN DELETE FROM history_receipts WHERE dialog_id=OLD.dialog_id; END",
+            "CREATE TRIGGER history_receipts_message_deleted AFTER UPDATE OF is_deleted ON messages WHEN OLD.is_deleted IS NOT NEW.is_deleted BEGIN DELETE FROM history_receipts WHERE dialog_id=OLD.dialog_id; END",
+            "CREATE TRIGGER history_receipts_dialog_delete AFTER DELETE ON dialogs BEGIN DELETE FROM history_receipts WHERE dialog_id=OLD.dialog_id; END",
+            "CREATE TRIGGER history_receipts_dialog_update AFTER UPDATE OF last_message_at ON dialogs WHEN OLD.last_message_at IS NOT NEW.last_message_at BEGIN DELETE FROM history_receipts WHERE dialog_id=OLD.dialog_id AND depends_on_last_message=1; END",
+        ],
+    )
 
 
 def _apply_migration_112(conn: sqlite3.Connection, current: int) -> int:

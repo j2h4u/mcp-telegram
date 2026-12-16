@@ -894,6 +894,7 @@ def test_list_tools_exposes_snake_case_names_titles_and_annotations() -> None:
         "get_usage_stats": "Usage Stats",
         "get_dialog_stats": "Dialog Stats",
         "mark_dialog_for_sync": "Mark Sync",
+        "request_message_history": "Request Message History",
         "get_sync_status": "Sync Status",
         "get_message_image": "Get Message Image",
         "prepare_message_image": "Prepare Message Image",

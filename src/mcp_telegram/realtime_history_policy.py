@@ -15,6 +15,7 @@ class RealtimeHistoryCoverage(StrEnum):
 
     FULL_HISTORY = "full_history"
     OWN_OUTGOING = "own_outgoing"
+    RETAINED = "retained"
     NO_REALTIME_HISTORY = "no_realtime_history"
 
 
@@ -41,6 +42,8 @@ def realtime_history_coverage(status: str | None, enrollment_enabled: bool) -> R
         return RealtimeHistoryCoverage.FULL_HISTORY
     if status == "own_only":
         return RealtimeHistoryCoverage.OWN_OUTGOING
+    if status == "fragment":
+        return RealtimeHistoryCoverage.RETAINED
     return RealtimeHistoryCoverage.NO_REALTIME_HISTORY
 
 
@@ -77,11 +80,7 @@ def allows_existing_body_update(
 
     if coverage is RealtimeHistoryCoverage.FULL_HISTORY:
         return True
-    if coverage is not RealtimeHistoryCoverage.OWN_OUTGOING:
-        return False
-    # Existing own-only rows are canonical: the event payload's ``out`` flag
-    # is not trusted to reclassify a row that was already stored as outgoing.
-    return outgoing
+    return coverage in (RealtimeHistoryCoverage.OWN_OUTGOING, RealtimeHistoryCoverage.RETAINED)
 
 
 __all__ = [

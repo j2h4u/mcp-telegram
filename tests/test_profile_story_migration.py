@@ -13,7 +13,12 @@ def test_story_cleanup_preserves_other_facts_and_resumes_jobs(tmp_path: Path) ->
     path = tmp_path / "sync.db"
     ensure_sync_schema(path)
     with closing(sqlite3.connect(path)) as conn, conn:
-        conn.execute("DELETE FROM schema_version WHERE version=112")
+        conn.execute("DROP TRIGGER history_receipts_message_delete")
+        conn.execute("DROP TRIGGER history_receipts_message_deleted")
+        conn.execute("DROP TRIGGER history_receipts_dialog_delete")
+        conn.execute("DROP TRIGGER history_receipts_dialog_update")
+        conn.execute("DROP TABLE history_receipts")
+        conn.execute("DELETE FROM schema_version WHERE version>=112")
         conn.execute("UPDATE dialog_directory_state SET account_id=7 WHERE singleton=1")
         conn.executemany(
             "INSERT INTO entities(id,type,updated_at) VALUES(?,?,1)",

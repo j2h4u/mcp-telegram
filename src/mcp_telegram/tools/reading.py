@@ -538,7 +538,9 @@ def _list_messages_warnings(data: dict) -> list[StructuredWarning]:
                 "local_history_incomplete",
                 "This local read cannot establish complete published history; results contain only records available in this projection.",
                 severity="warning",
-                action=("Use mark_dialog_for_sync to request history acquisition; reads return retained local facts."),
+                action=(
+                    "Use request_message_history to acquire a bounded fragment; reads return retained local facts."
+                ),
             )
         )
     return warnings

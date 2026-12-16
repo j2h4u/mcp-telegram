@@ -101,6 +101,7 @@ Workflows:
 - FIND DIALOGS: Prefer a name, @username, or Telegram link when the caller has not already obtained an id from mcp-telegram. Use list_dialogs to discover exact ids before direct reads. Never treat identifiers from another API as mcp-telegram dialog ids.
 - TOPICS: Use list_topics for forum/topic-capable dialogs, then pass exact_topic_id to scoped reads when needed.
 - SYNC STATE: Use get_sync_status when a result looks stale, incomplete, or surprising. history_complete_at is the recorded history/reconciliation boundary; local_knowledge_at is the latest local observation, not proof of ongoing freshness.
+- BOUNDED HISTORY: Use request_message_history to acquire a fragment without ongoing sync, then read it with list_messages.
 - ENROLL SYNC: Use mark_dialog_for_sync to request authorized background history/topic sync; enabled personal-dialog sync also maintains counterpart profiles. Reads never enroll or fetch. This mutates local MCP sync scope, not Telegram.
 - ACCOUNT TRACE: Use trace_account_messages when you need observable messages authored by one account. Treat best_effort_visible as bounded visible sampling, not completeness.
 - FEEDBACK: Use submit_feedback when a tool response is wrong, confusing, or missing a useful capability.

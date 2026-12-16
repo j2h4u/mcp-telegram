@@ -1794,7 +1794,7 @@ class ReadingService:
                 "error": "local_context_unavailable",
                 "message": "The requested anchor is unavailable in the retained local selection.",
                 "context_availability": unavailable,
-                "required_action": "Choose a retained, non-deleted anchor within the UTC bounds, or mark the dialog for sync to acquire history.",
+                "required_action": "Choose a retained anchor or call request_message_history with the dialog and anchor_message_id.",
             }
         assert anchor is not None
         return anchor[0]

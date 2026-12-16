@@ -31,7 +31,7 @@ partial.
 History, bounded context and topic reads also project retained local facts,
 including partially synchronized or disabled dialogs. Missing data does not
 start acquisition. Enabled synchronization owns history and topic collection;
-`mark_dialog_for_sync` is the explicit ingestion command. Startup readiness and
+`mark_dialog_for_sync` enables ongoing ingestion; `request_message_history` acquires a bounded fragment without enrollment. Startup readiness and
 never-collected non-DM profiles remain separate limitations. See
 [the architecture contract and current exceptions](docs/architecture-proposal.md#durable-facts-and-acquisition-evidence).
 
@@ -174,7 +174,7 @@ this work themselves: they return the facts already persisted by the daemon.
 
 ## MCP Tools
 
-There are 25 MCP tools. Successful calls are machine-oriented: agents should
+There are 26 MCP tools. Successful calls are machine-oriented: agents should
 read `structuredContent` for IDs, counts, navigation tokens, coverage, warnings,
 and Telegram-originated content. `get_message_image` additionally returns one native JPEG image when available.
 
@@ -196,6 +196,7 @@ and Telegram-originated content. `get_message_image` additionally returns one na
 | `manage_contact` | Create, rename or delete one contact using its observed version. |
 | `get_my_recent_activity` | Show messages you sent recently; defaults to group/forum chats and includes dialog kind, reactions, and reply counts. |
 | `trace_account_messages` | Find observable messages authored by one account with explicit coverage and gap reporting. |
+| `request_message_history` | Acquire a bounded history fragment without enabling persistent sync. |
 | `mark_dialog_for_sync` | Enable or disable persistent sync for a dialog. |
 | `get_sync_status` | Inspect sync progress, coverage, access state, and local message counts. |
 | `get_draft` | Read the locally retained native draft, current version and temporary undo history. |

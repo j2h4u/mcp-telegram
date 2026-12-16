@@ -36,7 +36,7 @@ from sqlite_writer_helpers import event_manager
         ("syncing", RealtimeHistoryCoverage.FULL_HISTORY),
         ("own_only", RealtimeHistoryCoverage.OWN_OUTGOING),
         ("not_synced", RealtimeHistoryCoverage.NO_REALTIME_HISTORY),
-        ("fragment", RealtimeHistoryCoverage.NO_REALTIME_HISTORY),
+        ("fragment", RealtimeHistoryCoverage.RETAINED),
         ("access_lost", RealtimeHistoryCoverage.NO_REALTIME_HISTORY),
         (None, RealtimeHistoryCoverage.NO_REALTIME_HISTORY),
         ("future_status", RealtimeHistoryCoverage.NO_REALTIME_HISTORY),
@@ -46,13 +46,13 @@ def test_realtime_history_status_matrix(status: str | None, expected: RealtimeHi
     assert realtime_history_coverage(status, status in {"synced", "syncing"}) is expected
 
 
-def test_own_only_requires_canonical_outgoing_for_all_body_families() -> None:
+def test_own_only_restricts_new_bodies_but_updates_retained_bodies() -> None:
     coverage = RealtimeHistoryCoverage.OWN_OUTGOING
     assert allows_new_message(coverage, outgoing=True)
     assert not allows_new_message(coverage, outgoing=False)
     for event in RealtimeBodyEvent:
         assert allows_existing_body_update(coverage, event, outgoing=True)
-        assert not allows_existing_body_update(coverage, event, outgoing=False)
+        assert allows_existing_body_update(coverage, event, outgoing=False)
         assert allows_missing_body_insert(coverage, event, outgoing=True) is (
             event not in (RealtimeBodyEvent.REACTION, RealtimeBodyEvent.DELETE)
         )
@@ -111,7 +111,7 @@ async def test_own_only_rejects_inbound_new_edit_reaction_transcription_delete(
     inbound.out = False
     await manager.on_new_message(SimpleNamespace(chat_id=42, is_private=False, message=inbound))
     await manager.on_message_edited(SimpleNamespace(chat_id=42, message=inbound))
-    await manager.on_raw_reaction_update(SimpleNamespace(peer=PeerUser(user_id=42), msg_id=1))
+    await manager.on_raw_reaction_update(SimpleNamespace(peer=PeerUser(user_id=42), msg_id=1, reactions=None))
     await manager.on_raw_transcribed_audio(
         SimpleNamespace(peer=PeerUser(user_id=42), msg_id=1, text="speech", transcription_id=1)
     )
@@ -232,16 +232,49 @@ async def test_own_only_allows_existing_outgoing_updates(sync_db: sqlite3.Connec
 
 
 @pytest.mark.asyncio
-async def test_own_only_delete_filters_mixed_outgoing_and_inbound_rows(sync_db: sqlite3.Connection) -> None:
+async def test_own_only_delete_applies_to_retained_outgoing_and_inbound_rows(sync_db: sqlite3.Connection) -> None:
     _insert_message(sync_db, out=1, message_id=10)
     _insert_message(sync_db, out=0, message_id=11)
     manager = _manager(sync_db, MagicMock())
     await manager.on_message_deleted(SimpleNamespace(chat_id=42, deleted_ids=[10, 11]))
     assert sync_db.execute("SELECT message_id, is_deleted FROM messages ORDER BY message_id").fetchall() == [
         (10, 1),
-        (11, 0),
+        (11, 1),
     ]
     assert sync_db.execute("SELECT last_event_at FROM synced_dialogs WHERE dialog_id=42").fetchone()[0] is not None
+
+
+@pytest.mark.parametrize("status", ["own_only", "fragment", "access_lost"])
+async def test_retained_incoming_edit_and_delete(sync_db: sqlite3.Connection, status: str) -> None:
+    _insert_message(sync_db, out=0)
+    manager = _manager(sync_db, MagicMock())
+    sync_db.execute("UPDATE synced_dialogs SET status=? WHERE dialog_id=42", (status,))
+    sync_db.commit()
+    edited = build_mock_message(id=1, text="updated")
+    edited.out = False
+    await manager.on_message_edited(SimpleNamespace(chat_id=42, message=edited))
+    await manager.on_message_deleted(SimpleNamespace(chat_id=42, deleted_ids=[1]))
+    expected = ("old", 0) if status == "access_lost" else ("updated", 1)
+    assert sync_db.execute("SELECT text, is_deleted FROM messages WHERE message_id=1").fetchone() == expected
+
+
+async def test_fragment_new_messages_do_not_project_metadata_or_fetch(sync_db: sqlite3.Connection) -> None:
+    client = MagicMock()
+    manager = _manager(sync_db, client)
+    sync_db.execute("UPDATE synced_dialogs SET status='fragment' WHERE dialog_id=42")
+    sync_db.execute("INSERT INTO dialogs(dialog_id, snapshot_at) VALUES (42, 1)")
+    sync_db.commit()
+    message = build_mock_message(id=1, text="incoming")
+    message.out = False
+    for message_id in range(20):
+        message.id = message_id + 1
+        await manager.on_new_message(SimpleNamespace(chat_id=42, is_private=False, message=message))
+    assert sync_db.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 0
+    assert sync_db.execute("SELECT last_message_at, snapshot_at FROM dialogs WHERE dialog_id=42").fetchone() == (
+        None,
+        1,
+    )
+    client.get_messages.assert_not_called()
 
 
 @pytest.mark.asyncio
