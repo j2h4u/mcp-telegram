@@ -364,18 +364,23 @@ class FolderReceiptOwner:
 
 def folder_catalog_version(conn: sqlite3.Connection, account_id: int) -> str | None:
     """Return the account-bound durable semantic revision for a complete catalog."""
-    from .sqlite_repository import SQLiteFolderSnapshotRepository
-
-    owner, revision, token, complete = SQLiteFolderSnapshotRepository(conn).read_catalog_version()
-    if owner != account_id or token is None or not complete:
-        return None
-    return f"folder-v1:{account_id}:{revision}:{token}"
+    return folder_catalog_identity(conn, account_id)[1]
 
 
 def folder_catalog_owner(conn: sqlite3.Connection) -> int | None:
     from .sqlite_repository import SQLiteFolderSnapshotRepository
 
-    return SQLiteFolderSnapshotRepository(conn).read_catalog_version()[0]
+    revision = SQLiteFolderSnapshotRepository(conn).read_snapshot_revision()
+    return None if revision is None else revision[0]
+
+
+def folder_catalog_identity(conn: sqlite3.Connection, account_id: int) -> tuple[int | None, str | None]:
+    from .sqlite_repository import SQLiteFolderSnapshotRepository
+
+    owner, revision, token, complete = SQLiteFolderSnapshotRepository(conn).read_catalog_version()
+    if owner != account_id or token is None or not complete:
+        return owner, None
+    return owner, f"folder-v1:{account_id}:{revision}:{token}"
 
 
 def read_folder(conn: sqlite3.Connection, account_id: int, folder_id: int) -> dict[str, object]:

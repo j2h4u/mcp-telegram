@@ -490,3 +490,29 @@ async def test_light_snapshot_exclusion_and_writer_revalidation(
     outcome = await adapter.run_slice(RpcAttemptBudget(limit=1, selected=first.selected))
     assert outcome.kind.value == "stale"
     mock_client.get_entity.assert_not_awaited()
+
+
+def test_light_snapshot_stops_after_first_eligible_dialog(
+    sync_db: sqlite3.Connection, mock_client: _MockClient, shutdown_event: asyncio.Event
+) -> None:
+    sync_db.executemany("INSERT INTO dialogs(dialog_id, needs_refresh) VALUES (?, 1)", ((i,) for i in range(1, 1001)))
+    adapter = DialogLightReconciliationDemandAdapter(
+        DialogReconciliationWorker(mock_client, sync_db, shutdown_event, writer=inline_writer(sync_db)), account_id=123
+    )
+    steps = 0
+
+    def count_step() -> int:
+        nonlocal steps
+        steps += 1
+        return 0
+
+    sync_db.set_progress_handler(count_step, 1)
+    try:
+        first = adapter.status(0)
+        assert first is not None and first.selected is not None
+        second = adapter.snapshot_status(sync_db, 0, frozenset({first.selected}))
+    finally:
+        sync_db.set_progress_handler(None, 0)
+    assert second is not None and second.selected is not None
+    assert second.selected.key.target == "2"
+    assert steps < 200
