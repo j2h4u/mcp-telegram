@@ -196,7 +196,7 @@ and Telegram-originated content. `get_message_image` additionally returns one na
 | `manage_contact` | Create, rename or delete one contact using its observed version. |
 | `get_my_recent_activity` | Show messages you sent recently; defaults to group/forum chats and includes dialog kind, reactions, and reply counts. |
 | `trace_account_messages` | Find observable messages authored by one account with explicit coverage and gap reporting. |
-| `request_message_history` | Acquire a bounded history fragment without enabling persistent sync. |
+| `request_message_history` | Acquire a bounded history fragment without enabling persistent sync. For an anchor, `neighbors_per_side` counts messages on each side, excluding the anchor. |
 | `mark_dialog_for_sync` | Enable or disable persistent sync for a dialog. |
 | `get_sync_status` | Inspect sync progress, coverage, access state, and local message counts. |
 | `get_draft` | Read the locally retained native draft, current version and temporary undo history. |

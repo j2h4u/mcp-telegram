@@ -712,7 +712,7 @@ STRUCTURED_TOOL_CASES = {
     "request_message_history": (
         request_message_history,
         RequestMessageHistory(dialog_id=123, latest_n=10),
-        {"ok": True, "dialog_id": 123, "status": "fetched", "count": 10},
+        {"ok": True, "dialog_id": 123, "status": "fetched", "count": 10, "request_id": "internal"},
     ),
     "mark_dialog_for_sync": (
         mark_dialog_for_sync,
@@ -4576,12 +4576,19 @@ async def test_get_folder_preserves_unknown_position_at_mcp_boundary() -> None:
 
 
 async def test_request_history_routes_and_validates_selectors():
-    response = {"ok": True, "dialog_id": -42, "status": "partial", "count": 100, "next_before_message_id": 20}
+    response = {
+        "ok": True,
+        "dialog_id": -42,
+        "status": "partial",
+        "count": 100,
+        "next_before_message_id": 20,
+        "request_id": "internal",
+    }
     conn = _make_daemon_conn(response)
     with _patch_daemon(conn):
         result = await request_message_history(RequestMessageHistory(dialog_id=-42, since_utc=10, until_utc=20))
         invalid = await request_message_history(RequestMessageHistory(dialog_id=-42, since_utc=20, until_utc=10))
-    assert result.structured_content == response
+    assert result.structured_content == {key: value for key, value in response.items() if key != "request_id"}
     assert invalid.is_error
     conn.request_message_history.assert_awaited_once_with(dialog_id=-42, since_utc=10, until_utc=20, refresh=False)
 
@@ -4603,3 +4610,15 @@ async def test_request_history_rejects_invalid_selector(arguments: dict[str, int
     assert "Action:" in _result_text(result)
     assert "selector" in _result_text(result)
     conn.request_message_history.assert_not_called()
+
+
+async def test_request_history_anchor_routes_neighbors_per_side():
+    conn = _make_daemon_conn({"ok": True, "dialog_id": -42, "status": "fetched", "count": 5})
+    with _patch_daemon(conn):
+        result = await request_message_history(
+            RequestMessageHistory(dialog_id=-42, anchor_message_id=20, neighbors_per_side=2)
+        )
+    assert not result.is_error
+    conn.request_message_history.assert_awaited_once_with(
+        dialog_id=-42, anchor_message_id=20, context_size=2, refresh=False
+    )

@@ -32,7 +32,12 @@ class RequestMessageHistory(ToolArgs):
     since_utc: int | None = Field(default=None, description="Inclusive interval start, Unix seconds UTC")
     until_utc: int | None = Field(default=None, description="Exclusive interval end, Unix seconds UTC")
     anchor_message_id: int | None = Field(default=None, gt=0, description="Message ID around which to acquire context")
-    context_size: int = Field(default=4, ge=0, le=40, description="Number of neighboring messages on each side")
+    neighbors_per_side: int = Field(
+        default=4,
+        ge=0,
+        le=40,
+        description="For an anchor, number of neighboring messages on each side, excluding the anchor",
+    )
     before_message_id: int | None = Field(
         default=None, gt=0, description="Exclusive continuation cursor for latest or interval"
     )
@@ -77,13 +82,16 @@ async def request_message_history(args: RequestMessageHistory) -> ToolResult:
         )
     try:
         async with daemon_connection() as conn:
-            excluded = {"timezone"}
-            if args.anchor_message_id is None:
-                excluded.add("context_size")
+            excluded = {"timezone", "neighbors_per_side"}
             payload = cast(dict[str, object], args.model_dump(exclude_none=True, exclude=excluded))
+            if args.anchor_message_id is not None:
+                payload["context_size"] = args.neighbors_per_side
             response = await conn.request_message_history(**payload)
     except DaemonNotRunningError as exc:
         return error_result(_daemon_not_running_text(exc), error_code=f"daemon_{exc.kind}")
     if err := _check_daemon_response(response):
         return err
-    return structured_result(response, result_count=1)
+    result = {key: response[key] for key in ("ok", "dialog_id", "status", "count")}
+    if "next_before_message_id" in response:
+        result["next_before_message_id"] = response["next_before_message_id"]
+    return structured_result(result, result_count=1)
