@@ -510,13 +510,22 @@ def _business_structured(data: dict) -> dict[str, object]:
     }
 
 
+def _wire_str(value: object) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _wire_bool(value: object) -> bool | None:
+    return value if isinstance(value, bool) else None
+
+
+def _wire_int(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
 @dataclass(frozen=True)
 class _UserProfileScalars:
-    kind: str | None
     first_name: str | None
     last_name: str | None
-    username: str | None
-    name: str | None
     lang_code: str | None
     verified: bool | None
     premium: bool | None
@@ -528,32 +537,30 @@ class _UserProfileScalars:
 
 def _user_profile_scalars(data: dict) -> _UserProfileScalars:
     return _UserProfileScalars(
-        kind=cast(str | None, data.get("type")),
-        first_name=cast(str | None, data.get("first_name")),
-        last_name=cast(str | None, data.get("last_name")),
-        username=cast(str | None, data.get("username")),
-        name=cast(str | None, data.get("name")),
-        lang_code=cast(str | None, data.get("lang_code")),
-        verified=cast(bool | None, data.get("verified")),
-        premium=cast(bool | None, data.get("premium")),
-        bot=cast(bool | None, data.get("bot")),
-        scam=cast(bool | None, data.get("scam")),
-        fake=cast(bool | None, data.get("fake")),
-        restricted=cast(bool | None, data.get("restricted")),
+        first_name=_wire_str(data.get("first_name")),
+        last_name=_wire_str(data.get("last_name")),
+        lang_code=_wire_str(data.get("lang_code")),
+        verified=_wire_bool(data.get("verified")),
+        premium=_wire_bool(data.get("premium")),
+        bot=_wire_bool(data.get("bot")),
+        scam=_wire_bool(data.get("scam")),
+        fake=_wire_bool(data.get("fake")),
+        restricted=_wire_bool(data.get("restricted")),
     )
 
 
-def _user_or_bot_structured(data: dict) -> dict[str, object]:
-    scalars = _user_profile_scalars(data)
+def _user_or_bot_structured(
+    data: dict, identity: _EntityIdentity, scalars: _UserProfileScalars, kind: str
+) -> dict[str, object]:
     phone = data.get("phone")
     payload: dict[str, object] = {
-        "kind": scalars.kind,
+        "kind": kind,
         "identity": {
             "first_name": scalars.first_name,
             "last_name": scalars.last_name,
-            "username": scalars.username,
+            "username": identity.username,
             "extra_usernames": data.get("extra_usernames") or [],
-            "display_name": scalars.name,
+            "display_name": identity.name,
             "lang_code": scalars.lang_code,
             "status": data.get("status"),
             "emoji_status_id": data.get("emoji_status_id"),
@@ -611,8 +618,6 @@ def _contacts_subscribed_structured(data: dict) -> dict[str, object]:
 
 @dataclass(frozen=True)
 class _CommunityScalars:
-    name: str | None
-    username: str | None
     subscribers_count: int | None
     linked_chat_id: int | None
     pinned_msg_id: int | None
@@ -626,39 +631,36 @@ class _CommunityScalars:
 
 def _community_scalars(data: dict) -> _CommunityScalars:
     return _CommunityScalars(
-        name=cast(str | None, data.get("name")),
-        username=cast(str | None, data.get("username")),
-        subscribers_count=cast(int | None, data.get("subscribers_count")),
-        linked_chat_id=cast(int | None, data.get("linked_chat_id")),
-        pinned_msg_id=cast(int | None, data.get("pinned_msg_id")),
-        slow_mode_seconds=cast(int | None, data.get("slow_mode_seconds")),
-        members_count=cast(int | None, data.get("members_count")),
-        linked_broadcast_id=cast(int | None, data.get("linked_broadcast_id")),
-        has_topics=cast(bool | None, data.get("has_topics")),
-        migrated_to=cast(int | None, data.get("migrated_to")),
-        invite_link=cast(str | None, data.get("invite_link")),
+        subscribers_count=_wire_int(data.get("subscribers_count")),
+        linked_chat_id=_wire_int(data.get("linked_chat_id")),
+        pinned_msg_id=_wire_int(data.get("pinned_msg_id")),
+        slow_mode_seconds=_wire_int(data.get("slow_mode_seconds")),
+        members_count=_wire_int(data.get("members_count")),
+        linked_broadcast_id=_wire_int(data.get("linked_broadcast_id")),
+        has_topics=_wire_bool(data.get("has_topics")),
+        migrated_to=_wire_int(data.get("migrated_to")),
+        invite_link=_wire_str(data.get("invite_link")),
     )
 
 
-def _community_common_structured(data: dict, scalars: _CommunityScalars) -> dict[str, object]:
+def _community_common_structured(data: dict, identity: _EntityIdentity) -> dict[str, object]:
     return {
-        "title": scalars.name,
+        "title": identity.name,
         "restrictions": _restriction_payloads(data.get("restrictions"), base_path="type_specific.restrictions"),
         "contacts_subscribed": _contacts_subscribed_structured(data),
         "membership": data.get("my_membership") or {},
     }
 
 
-def _channel_structured(data: dict) -> dict[str, object]:
-    scalars = _community_scalars(data)
+def _channel_structured(data: dict, identity: _EntityIdentity, scalars: _CommunityScalars) -> dict[str, object]:
     return {
         "kind": "channel",
         "classification": {
             "broadcast": True,
             "megagroup": False,
         },
-        **_community_common_structured(data, scalars),
-        "username": scalars.username,
+        **_community_common_structured(data, identity),
+        "username": identity.username,
         "subscribers_count": scalars.subscribers_count,
         "linked_chat_id": scalars.linked_chat_id,
         "pinned_msg_id": scalars.pinned_msg_id,
@@ -667,8 +669,7 @@ def _channel_structured(data: dict) -> dict[str, object]:
     }
 
 
-def _supergroup_structured(data: dict) -> dict[str, object]:
-    scalars = _community_scalars(data)
+def _supergroup_structured(data: dict, identity: _EntityIdentity, scalars: _CommunityScalars) -> dict[str, object]:
     return {
         "kind": "supergroup",
         "classification": {
@@ -676,8 +677,8 @@ def _supergroup_structured(data: dict) -> dict[str, object]:
             "megagroup": True,
             "forum": scalars.has_topics,
         },
-        **_community_common_structured(data, scalars),
-        "username": scalars.username,
+        **_community_common_structured(data, identity),
+        "username": identity.username,
         "members_count": scalars.members_count,
         "linked_broadcast_id": scalars.linked_broadcast_id,
         "slow_mode_seconds": scalars.slow_mode_seconds,
@@ -685,15 +686,14 @@ def _supergroup_structured(data: dict) -> dict[str, object]:
     }
 
 
-def _group_structured(data: dict) -> dict[str, object]:
-    scalars = _community_scalars(data)
+def _group_structured(data: dict, identity: _EntityIdentity, scalars: _CommunityScalars) -> dict[str, object]:
     return {
         "kind": "group",
         "classification": {
             "broadcast": False,
             "megagroup": False,
         },
-        **_community_common_structured(data, scalars),
+        **_community_common_structured(data, identity),
         "members_count": scalars.members_count,
         "migrated_to": scalars.migrated_to,
         "invite_link": scalars.invite_link,
@@ -708,18 +708,37 @@ def _group_structured(data: dict) -> dict[str, object]:
     }
 
 
-def _type_specific_structured(data: dict) -> dict[str, object]:
-    entity_type = data.get("type", "unknown")
-    dt = DialogType.parse(entity_type)
-    if dt in (DialogType.USER, DialogType.BOT, DialogType.SERVICE):
-        return _user_or_bot_structured(data)
-    if dt == DialogType.CHANNEL:
-        return _channel_structured(data)
-    if dt in (DialogType.SUPERGROUP, DialogType.FORUM):
-        return _supergroup_structured(data)
-    if dt == DialogType.GROUP:
-        return _group_structured(data)
-    return {"kind": entity_type}
+@dataclass(frozen=True)
+class _DecodedEntity:
+    identity: _EntityIdentity
+    kind: str
+    dialog_type: DialogType
+    details: _UserProfileScalars | _CommunityScalars | None
+
+
+def _decode_entity(data: dict, entity_id: int) -> _DecodedEntity:
+    raw_kind = _wire_str(data.get("type"))
+    kind = "unknown" if raw_kind is None else raw_kind
+    dialog_type = DialogType.parse(kind)
+    details: _UserProfileScalars | _CommunityScalars | None = None
+    if dialog_type in (DialogType.USER, DialogType.BOT, DialogType.SERVICE):
+        details = _user_profile_scalars(data)
+    elif dialog_type in (DialogType.CHANNEL, DialogType.SUPERGROUP, DialogType.FORUM, DialogType.GROUP):
+        details = _community_scalars(data)
+    return _DecodedEntity(_entity_identity(data, entity_id), kind, dialog_type, details)
+
+
+def _type_specific_structured(data: dict, entity: _DecodedEntity) -> dict[str, object]:
+    dt = entity.dialog_type
+    if isinstance(entity.details, _UserProfileScalars):
+        return _user_or_bot_structured(data, entity.identity, entity.details, entity.kind)
+    if isinstance(entity.details, _CommunityScalars):
+        if dt == DialogType.CHANNEL:
+            return _channel_structured(data, entity.identity, entity.details)
+        if dt in (DialogType.SUPERGROUP, DialogType.FORUM):
+            return _supergroup_structured(data, entity.identity, entity.details)
+        return _group_structured(data, entity.identity, entity.details)
+    return {"kind": entity.kind}
 
 
 def _entity_structured_content(
@@ -730,7 +749,8 @@ def _entity_structured_content(
     display_name: str,
     resolution: str,
 ) -> dict[str, object]:
-    identity = _entity_identity(data, entity_id)
+    entity = _decode_entity(data, entity_id)
+    identity = entity.identity
     if resolution in ("numeric_id", "exact_entity_id") and identity.name:
         display_name = identity.name
     input_value = _entity_input_label(args)
@@ -743,12 +763,12 @@ def _entity_structured_content(
         },
         "entity_id": entity_id,
         "display_name": display_name,
-        "type": data.get("type", "unknown"),
+        "type": entity.kind,
         "completeness": data.get("completeness", "partial"),
         "sections": data.get("sections", {}),
         "common": _common_structured(data, identity=identity),
         "avatar_history": data.get("avatar_history") or [],
-        "type_specific": _type_specific_structured(data),
+        "type_specific": _type_specific_structured(data, entity),
         "relationships": _relationships_structured(data),
         "privacy_or_access": _privacy_or_access_structured(data),
         "warnings": _entity_warnings(data),

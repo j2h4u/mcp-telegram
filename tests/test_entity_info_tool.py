@@ -614,6 +614,33 @@ def test_entity_structured_content_uses_entity_input_when_present() -> None:
     }
 
 
+def test_entity_projection_validates_scalars_and_preserves_empty_values() -> None:
+    payload = _entity_structured_content(
+        args=GetEntityInfo(exact_entity_id=7),
+        data={"type": "user", "name": "", "username": "", "first_name": "", "verified": 1},
+        entity_id=7,
+        display_name="7",
+        resolution="exact_entity_id",
+    )
+    specific = _dict_at(payload, "type_specific")
+    identity = _dict_at(specific, "identity")
+    assert identity["first_name"] == ""
+    assert identity["username"] == ""
+    assert _dict_at(specific, "flags")["verified"] is None
+    assert payload["display_name"] == "7"
+
+
+def test_entity_projection_rejects_boolean_integer_fields() -> None:
+    payload = _entity_structured_content(
+        args=GetEntityInfo(exact_entity_id=7),
+        data={"type": "channel", "subscribers_count": True},
+        entity_id=7,
+        display_name="7",
+        resolution="exact_entity_id",
+    )
+    assert _dict_at(payload, "type_specific")["subscribers_count"] is None
+
+
 def test_entity_structured_content_frames_folder_titles_as_telegram_content() -> None:
     payload = _entity_structured_content(
         args=GetEntityInfo(exact_entity_id=7),
