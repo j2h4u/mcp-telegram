@@ -205,6 +205,8 @@ jobs:
           persist-credentials: false
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver: docker
 
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
@@ -215,7 +217,9 @@ jobs:
           python-version: "3.15.3"
 
       - name: Isolated Docker smoke
-        run: just gate-runtime-smoke
+        run: |
+          python_image=$(awk '$1 == "FROM" && $2 ~ /^python:/ { print $2; exit }' deploy/Dockerfile)
+          just gate-runtime-smoke "$python_image=docker-image://mirror.gcr.io/library/$python_image"
 
   ci:
     if: always()

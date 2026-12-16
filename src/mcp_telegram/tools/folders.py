@@ -14,9 +14,13 @@ class GetFolder(FolderReadArguments, ToolArgs):
 class ManageFolder(FolderCommandArguments, ToolArgs):
     """Change one ordinary native folder using its locally observed version.
 
-    Add explicitly includes a dialog and clears its exclusion; remove explicitly
+    Use list_dialogs with view="folders" to find folders[].id and catalog_version. Create requires
+    title, dialog_ids and catalog_version as expected_catalog_version. For update and delete, pass
+    folders[].id as folder_id and obtain expected_version from get_folder. Update also needs a change.
+    Use dialog IDs from list_dialogs. Repeat the exact same command with the same operation_key when
+    its outcome is unknown. Add explicitly includes a dialog and clears its exclusion; remove explicitly
     excludes it. Clear-exclusion changes only the exclusion. Changes are not
-    atomic across folders. Reuse an operation key after an uncertain result.
+    atomic across folders.
     """
 
 

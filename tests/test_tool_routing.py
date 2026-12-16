@@ -1392,6 +1392,7 @@ async def test_list_dialogs_empty_via_daemon():
     assert result.structured_content is not None
     payload = _json_dict(result.structured_content)
     assert payload["dialogs"] == []
+    assert "folders" not in payload
     assert payload["count"] == 0
 
 

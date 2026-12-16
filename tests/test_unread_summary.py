@@ -13,6 +13,40 @@ from mcp_telegram.tools.unread import GetUnreadSummary, get_unread_summary
 
 
 @pytest.mark.asyncio
+async def test_unread_summary_omits_unobserved_sweep_but_preserves_zero() -> None:
+    connection = MagicMock()
+    observation: dict[str, object] = {
+        "status": None,
+        "completed_at": None,
+        "observed_count": None,
+        "visible_count": None,
+    }
+    connection.get_unread_summary = AsyncMock(
+        return_value={
+            "ok": True,
+            "data": {
+                "dialogs": [],
+                "total_matching": 0,
+                "truncated": False,
+                "source_observation": observation,
+            },
+        }
+    )
+
+    @asynccontextmanager
+    async def fake_connection():
+        yield connection
+
+    with patch("mcp_telegram.tools.unread.daemon_connection", fake_connection):
+        result = await get_unread_summary(GetUnreadSummary())
+        assert "source_observation" not in cast(dict[str, object], result.structured_content)
+        observation["observed_count"] = 0
+        result = await get_unread_summary(GetUnreadSummary())
+    payload = cast(dict[str, object], result.structured_content)
+    assert cast(dict[str, object], payload["source_observation"])["observed_count"] == 0
+
+
+@pytest.mark.asyncio
 async def test_unread_summary_renders_dialog_and_observation_times_in_requested_timezone() -> None:
     connection = MagicMock()
     connection.get_unread_summary = AsyncMock(

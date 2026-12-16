@@ -276,10 +276,14 @@ def _telemetry_event(  # noqa: PLR0913 - explicit telemetry fields keep the cont
 
 
 def _safe_boundary_error_text(*, tool_name: str, stage: str, exc: Exception) -> str:
-    if isinstance(exc, ValidationError):
-        error = exc.errors(include_input=False, include_context=False, include_url=False)[0]
-        path = str(error["loc"][0]) if error["loc"] else "arguments"
-        detail = f"{path}: {error['msg']}"
+    if stage == "validation":
+        from .tools._base import ToolArgumentError
+
+        detail = (
+            str(exc)
+            if isinstance(exc, ToolArgumentError)
+            else "Check the supplied fields and their allowed combinations"
+        )
     else:
         detail = str(exc).strip()
     if detail:

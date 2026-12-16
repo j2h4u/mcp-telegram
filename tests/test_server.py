@@ -306,6 +306,30 @@ def test_mcp_http_lifecycle_logger_is_quieted_without_changing_root_level() -> N
         target_logger.setLevel(original_level)
 
 
+def test_read_tool_descriptions_explain_selectors_and_pagination() -> None:
+    dialogs = cast(str, server.tool_by_name["list_dialogs"].description)
+    assert "unknown counts and non-DM fields are omitted" in dialogs
+    assert 'scope="own_only"' in dialogs
+    assert "personal or administered" in dialogs
+
+    contacts = _tool_input_schema(server.tool_by_name["list_contacts"])
+    properties = cast(dict[str, dict[str, object]], contacts["properties"])
+    assert "next_after_entity_id" in cast(str, properties["after_entity_id"]["description"])
+
+    entity = cast(str, server.tool_by_name["get_entity_info"].description)
+    assert "Without section" in entity
+    assert "next_cursor as cursor" in entity
+    for name in ("prepare_message_image", "get_message_image"):
+        tool = server.tool_by_name[name]
+        description = cast(str, tool.description)
+        assert "dialog_id and msg_id" in description
+        assert "prepare_message_image" in description or name == "prepare_message_image"
+        assert "get_message_image" in description or name == "get_message_image"
+        image_properties = cast(dict[str, dict[str, object]], _tool_input_schema(tool)["properties"])
+        assert "dialog_id" in cast(str, image_properties["exact_dialog_id"]["description"])
+        assert "msg_id" in cast(str, image_properties["message_id"]["description"])
+
+
 def test_list_messages_reflection_exposes_shared_navigation_schema() -> None:
     tool = server.tool_by_name["list_messages"]
     properties = cast(dict[str, object], _tool_input_schema(tool)["properties"])
@@ -1160,7 +1184,7 @@ def test_safe_boundary_error_text_validation_uses_sanitized_detail() -> None:
     )
 
     assert text == (
-        "Tool list_dialogs argument validation failed: dialog is blank. "
+        "Tool list_dialogs argument validation failed: Check the supplied fields and their allowed combinations. "
         "Action: Check the tool arguments against the exported schema and retry."
     )
 

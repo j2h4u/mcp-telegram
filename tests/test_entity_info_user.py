@@ -41,6 +41,7 @@ from mcp_telegram.entity_profile.full_user_normalization import normalize_full_u
 from mcp_telegram.entity_profile.ports import UserProfilePort
 from mcp_telegram.entity_profile.semantic_normalization import normalize_collection_item
 from mcp_telegram.sync_transactions import write_transaction
+from mcp_telegram.tools.entity_info import GetEntityInfo, _entity_structured_content
 from tests.daemon_api_policy import make_daemon_api_policy
 from tests.helpers import (
     ClientChatAvatarHistoryPort,
@@ -703,6 +704,27 @@ async def test_get_entity_info_no_download_keys_user() -> None:
     assert _dict(items[0]["value"])["id"] == 10001
     assert _dict(items[0]["value"])["date"] == "2024-01-01T00:00:00"
     assert "987654321" not in repr(data) and "private-ref" not in repr(data)
+
+
+@pytest.mark.asyncio
+async def test_unobserved_common_chats_stay_unknown_through_mcp_projection() -> None:
+    conn = _make_db()
+    with write_transaction(conn):
+        conn.execute("INSERT INTO entities (id, name, type, updated_at) VALUES (42, 'Alice', 'user', 1)")
+    server = make_server(conn)
+    response = await server._dispatch({"method": "get_entity_info", "entity_id": 42})
+    assert response["ok"] is True
+    data = _dict(response["data"])
+    assert "common_chats" not in data
+    result = _entity_structured_content(
+        args=GetEntityInfo(exact_entity_id=42),
+        data=data,
+        entity_id=42,
+        display_name="Alice",
+        resolution="exact_entity_id",
+    )
+    assert "common_chats" not in _dict(result["relationships"])
+    assert "common_chats" not in _dict(result["type_specific"])
 
 
 @pytest.mark.asyncio

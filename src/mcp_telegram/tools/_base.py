@@ -1,4 +1,5 @@
 import functools
+import itertools
 import json
 import logging
 import re
@@ -18,7 +19,7 @@ from mcp.types import (
     Tool,
     ToolAnnotations,
 )
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from ..daemon_client import DaemonConnection, DaemonNotRunningError, daemon_connection
 from ..dialog_selector import required_dialog_selector
@@ -871,6 +872,57 @@ def _tool_input_validator(cls: type[ToolArgs]) -> Draft202012Validator:
     return Draft202012Validator(schema)
 
 
+class ToolArgumentError(ValueError):
+    """Safe, schema-derived argument guidance for the MCP boundary."""
+
+
+def _missing_fields_detail(exc: SchemaValidationError, path: str) -> str:
+    required, instance = exc.validator_value, exc.instance
+    if not isinstance(required, list) or not isinstance(instance, dict):
+        return f"{path}: missing required fields"
+    missing = [name for name in required if isinstance(name, str) and name not in instance]
+    return f"{path}: missing required field(s): {', '.join(missing)}"
+
+
+def _forbidden_fields_detail(exc: SchemaValidationError, path: str) -> str:
+    schema = exc.validator_value
+    alternatives = schema.get("anyOf", [schema]) if isinstance(schema, dict) else []
+    fields = [
+        name
+        for alternative in alternatives
+        if isinstance(alternative, dict)
+        for name in alternative.get("required", [])
+        if isinstance(name, str) and isinstance(exc.instance, dict) and name in exc.instance
+    ]
+    return (
+        f"{path}: remove fields not allowed in this combination: {', '.join(fields)}"
+        if fields
+        else (f"{path}: remove fields not allowed in this combination")
+    )
+
+
+def _schema_error_path(exc: SchemaValidationError) -> str:
+    parts = list(exc.absolute_schema_path)
+    fields = [name for part, name in itertools.pairwise(parts) if part == "properties" and isinstance(name, str)]
+    return ".".join(fields) or "arguments"
+
+
+def _schema_error_detail(exc: SchemaValidationError) -> str:
+    path = _schema_error_path(exc)
+    if exc.validator == "required":
+        return _missing_fields_detail(exc, path)
+    if exc.validator == "not":
+        return _forbidden_fields_detail(exc, path)
+    if exc.validator == "additionalProperties":
+        return f"{path}: remove unsupported fields"
+    if exc.context:
+        details = list(dict.fromkeys(_schema_error_detail(child) for child in exc.context))
+        return f"{path}: check the allowed combinations ({'; '.join(details)})"
+    if exc.validator == "pattern":
+        return f"{path} violates pattern; check the field schema"
+    return f"{path}: invalid value; check the field schema"
+
+
 def tool_args(tool: Tool, **kwargs: object) -> ToolArgs:
     """Validate the complete wire arguments before constructing handler arguments."""
     entry = TOOL_REGISTRY.get(tool.name)
@@ -879,17 +931,25 @@ def tool_args(tool: Tool, **kwargs: object) -> ToolArgs:
     try:
         _tool_input_validator(entry.cls).validate(kwargs)
     except SchemaValidationError as exc:
-        path = (
-            ".".join(
-                part
-                for part in exc.absolute_schema_path
-                if isinstance(part, str) and part not in {"properties", "items", exc.validator}
-            )
-            or "arguments"
-        )
-        raise ValueError(f"{path} violates {exc.validator} in the tool schema") from exc
+        raise ToolArgumentError(_schema_error_detail(exc)) from exc
     # JSON strict mode accepts schema-defined enum/date strings without scalar coercion.
-    return entry.cls.model_validate_json(json.dumps(kwargs), strict=True)
+    return _parse_tool_args(entry, kwargs)
+
+
+def _parse_tool_args(entry: ToolRegistryEntry, kwargs: dict[str, object]) -> ToolArgs:
+    try:
+        return entry.cls.model_validate_json(json.dumps(kwargs), strict=True)
+    except ValidationError as exc:
+        errors = exc.errors(include_input=False, include_url=False)
+        for error in errors:
+            cause = error.get("ctx", {}).get("error")
+            if isinstance(cause, ToolArgumentError):
+                raise cause from exc
+        fields = [
+            str(error["loc"][0]) for error in errors if error["loc"] and error["loc"][0] in entry.cls.model_fields
+        ]
+        path = ", ".join(dict.fromkeys(fields)) or "arguments"
+        raise ToolArgumentError(f"{path}: check the supplied fields and their allowed combinations") from exc
 
 
 def verify_tool_registry() -> None:

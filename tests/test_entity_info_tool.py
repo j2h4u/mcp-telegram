@@ -375,7 +375,29 @@ async def test_community_common_fields_from_minimal_entity(entity_type: str) -> 
     assert community["title"] == "Community"
     assert community["restrictions"] == []
     assert community["contacts_subscribed"] == {"items": None, "available": False, "partial": None, "reason": None}
-    assert community["membership"] == {}
+    assert "membership" not in community
+
+
+@pytest.mark.asyncio
+async def test_relationships_preserve_known_empty_and_false() -> None:
+    data = {
+        "id": 1,
+        "type": "user",
+        "name": "Alice",
+        "common_chats": [],
+        "my_membership": {"is_member": False},
+        "contacts_reason": "partial_access",
+    }
+    with _patch_daemon(_resolve_ok(1, "Alice"), {"ok": True, "data": data}):
+        result = await get_entity_info(GetEntityInfo(entity="Alice"))
+    payload = _dict(result.structured_content)
+    assert payload is not None
+    relationships = _dict_at(payload, "relationships")
+    assert relationships["common_chats"] == []
+    assert _dict_at(payload, "type_specific")["common_chats"] == []
+    assert relationships["membership"] == {"is_member": False}
+    assert _dict_at(relationships, "contacts_subscribed")["reason"] == "partial_access"
+    assert "my_membership" not in _dict_at(payload, "common")
 
 
 @pytest.mark.asyncio

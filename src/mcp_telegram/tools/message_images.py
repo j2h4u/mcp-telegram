@@ -27,8 +27,8 @@ MAX_ENCODED_BYTES = 4 * ((MAX_IMAGE_BYTES + 2) // 3)
 class MessageImage(ToolArgs):
     """Select one message by its exact dialog and message identifiers."""
 
-    exact_dialog_id: StrictInt
-    message_id: int = Field(strict=True, gt=0)
+    exact_dialog_id: StrictInt = Field(description="dialog_id from a message result.")
+    message_id: int = Field(strict=True, gt=0, description="msg_id from that message result.")
 
     @model_validator(mode="after")
     def nonzero_dialog(self) -> MessageImage:
@@ -38,11 +38,15 @@ class MessageImage(ToolArgs):
 
 
 class PrepareMessageImage(MessageImage):
-    """Queue acquisition of the selected photo."""
+    """Queue acquisition of the selected photo. Take dialog_id and msg_id from a message
+    result and pass them as exact_dialog_id and message_id. Then call get_message_image
+    with the same identifiers to check progress and read the photo when available."""
 
 
 class GetMessageImage(MessageImage):
-    """Read the selected photo from local storage."""
+    """Read the selected photo from local storage. Take dialog_id and msg_id from a message
+    result and pass them as exact_dialog_id and message_id. If needed, call
+    prepare_message_image first and retry this tool to check acquisition progress."""
 
 
 _CONTENT_SCHEMA = {

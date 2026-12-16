@@ -250,7 +250,6 @@ def _common_structured(data: dict, *, identity: _EntityIdentity) -> dict[str, ob
         "name": identity.name,
         "username": identity.username,
         "about": _content_field("common.about", about, "about") if about else None,
-        "my_membership": data.get("my_membership") or {},
         "avatar_count": data.get("avatar_count"),
     }
 
@@ -281,9 +280,9 @@ def _contact_relationship(data: dict) -> dict[str, object]:
 def _relationships_structured(data: dict) -> dict[str, object]:
     contacts = data.get("contacts_subscribed")
     return {
-        "membership": data.get("my_membership") or {},
+        **({"membership": data["my_membership"]} if data.get("my_membership") else {}),
         "contact": _contact_relationship(data),
-        "common_chats": data.get("common_chats") or [],
+        **({"common_chats": data["common_chats"]} if isinstance(data.get("common_chats"), list) else {}),
         "contacts_subscribed": {
             "items": contacts,
             "available": contacts is not None,
@@ -314,7 +313,6 @@ def _privacy_or_access_structured(data: dict) -> dict[str, object]:
         ),
         "access": {
             "left": data.get("left"),
-            "membership": data.get("my_membership") or {},
         },
     }
 
@@ -584,7 +582,7 @@ def _user_or_bot_structured(
         "relationship": _contact_relationship(data),
         "bot_info": _bot_info_structured(data.get("bot_info")),
         "business": _business_structured(data),
-        "common_chats": data.get("common_chats") or [],
+        **({"common_chats": data["common_chats"]} if isinstance(data.get("common_chats"), list) else {}),
         "restrictions": _restriction_payloads(data.get("restriction_reason"), base_path="type_specific.restrictions"),
         "folder": {
             "folder_id": data.get("folder_id"),
@@ -649,7 +647,6 @@ def _community_common_structured(data: dict, identity: _EntityIdentity) -> dict[
         "title": identity.name,
         "restrictions": _restriction_payloads(data.get("restrictions"), base_path="type_specific.restrictions"),
         "contacts_subscribed": _contacts_subscribed_structured(data),
-        "membership": data.get("my_membership") or {},
     }
 
 
@@ -1003,8 +1000,9 @@ class GetEntityInfo(ToolArgs):
                         it migrated to, if any), invite_link,
                         contacts_subscribed.
 
-    Optional section/cursor/limit selects bounded retained collection or observed
-    history pages. No section returns scalar facts and collection progress.
+    Select section to read one bounded retained collection or observed history page;
+    limit controls its page size. Without section, the card returns scalar facts and
+    collection progress. To continue, pass that section and its next_cursor as cursor.
     For deleted accounts, semantic.last_known shows previously observed identity; its username is historical and cannot resolve current requests.
     Field observation age is separate from acquisition age and coverage.
     Photo dates describe uploads; change bounds describe local observations,
