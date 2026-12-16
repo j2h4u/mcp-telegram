@@ -946,9 +946,7 @@ def _parse_tool_args(entry: ToolRegistryEntry, kwargs: dict[str, object]) -> Too
             if isinstance(cause, ToolArgumentError):
                 raise cause from exc
         fields = [
-            str(error["loc"][0])
-            for error in errors
-            if error["loc"] and error["loc"][0] in entry.cls.model_fields
+            str(error["loc"][0]) for error in errors if error["loc"] and error["loc"][0] in entry.cls.model_fields
         ]
         path = ", ".join(dict.fromkeys(fields)) or "arguments"
         raise ToolArgumentError(f"{path}: check the supplied fields and their allowed combinations") from exc
