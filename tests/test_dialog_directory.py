@@ -2862,9 +2862,12 @@ async def test_raw_directory_saved_message_retains_outgoing_direction(tmp_path: 
     conn = _open_sync_db(db_path)
     try:
         assert conn.execute("SELECT out FROM messages WHERE dialog_id=100 AND message_id=8").fetchone() == (1,)
-        order = conn.execute(
-            "SELECT observation_order FROM message_observations WHERE dialog_id=100 AND message_id=8"
-        ).fetchone()
+        order = cast(
+            tuple[int] | None,
+            conn.execute(
+                "SELECT observation_order FROM message_observations WHERE dialog_id=100 AND message_id=8"
+            ).fetchone(),
+        )
         facts = conn.execute(
             "SELECT field,observation_order FROM dialog_fact_observations WHERE dialog_id=100 "
             "AND field IN ('archived','mute_until') ORDER BY field"
