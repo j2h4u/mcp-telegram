@@ -430,6 +430,7 @@ _STATUS_PROFILES: Mapping[SyncStatus, _StatusProfile] = MappingProxyType(
 _REALTIME_HISTORY_WIRE = {
     RealtimeHistoryCoverage.FULL_HISTORY: RealtimeHistory.FULL,
     RealtimeHistoryCoverage.OWN_OUTGOING: RealtimeHistory.OWN_ONLY,
+    RealtimeHistoryCoverage.RETAINED: RealtimeHistory.NONE,
     RealtimeHistoryCoverage.NO_REALTIME_HISTORY: RealtimeHistory.NONE,
 }
 

@@ -28,6 +28,7 @@ from .drafts import GetDraft, ManageDraft, get_draft, manage_draft
 from .entity_info import GetEntityInfo, get_entity_info
 from .feedback import SubmitFeedback, submit_feedback
 from .folders import GetFolder, ManageFolder, get_folder, manage_folder
+from .history_request import RequestMessageHistory, request_message_history
 from .message_images import MessageImage, get_message_image, prepare_message_image
 from .reading import ListMessages, SearchMessages, list_messages, search_messages
 from .scheduled import ManageScheduledMessage, manage_scheduled_message
@@ -64,6 +65,7 @@ __all__ = [
     "ManageScheduledMessage",
     "MarkDialogForSync",
     "MessageImage",
+    "RequestMessageHistory",
     "SearchMessages",
     "SubmitFeedback",
     "ToolArgs",
@@ -96,6 +98,7 @@ __all__ = [
     "omit_none_mapping_values",
     "prepare_message_image",
     "preserve_meaningful_nulls",
+    "request_message_history",
     "search_messages",
     "submit_feedback",
     "tool_args",

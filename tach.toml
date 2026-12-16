@@ -102,7 +102,7 @@ depends_on = ["mcp_telegram.telegram_rpc_recovery", "mcp_telegram.flood", "mcp_t
 [[modules]]
 path = "mcp_telegram.daemon_api"
 layer = "application"
-depends_on = ["mcp_telegram.profile_service_owner", "mcp_telegram.messages.sqlite_hydration_jobs", "mcp_telegram.contacts.arguments", "mcp_telegram.contacts.repository", "mcp_telegram.folders.arguments", "mcp_telegram.folders.commands", "mcp_telegram.entity_profile.repository", "mcp_telegram.telegram_demand_progress", "mcp_telegram.message_images.contracts", "mcp_telegram.chat_export",
+depends_on = ["mcp_telegram.history_request", "mcp_telegram.profile_service_owner", "mcp_telegram.messages.sqlite_hydration_jobs", "mcp_telegram.contacts.arguments", "mcp_telegram.contacts.repository", "mcp_telegram.folders.arguments", "mcp_telegram.folders.commands", "mcp_telegram.entity_profile.repository", "mcp_telegram.telegram_demand_progress", "mcp_telegram.message_images.contracts", "mcp_telegram.chat_export",
     "mcp_telegram.daemon_account_trace", "mcp_telegram.daemon_activity_stats",
     "mcp_telegram.daemon_dialog_queries", "mcp_telegram.daemon_entity_info", "mcp_telegram.dialog_selector",
     "mcp_telegram.demand_wiring", "mcp_telegram.dialog_directory", "mcp_telegram.dialog_directory_coverage", "mcp_telegram.entity_profile.refresh",
@@ -609,7 +609,7 @@ depends_on = ["mcp_telegram.rich_content", "mcp_telegram.reactions.projection", 
 [[modules]]
 path = "mcp_telegram.message_history.telegram_adapter"
 layer = "telegram_gateway"
-depends_on = ["mcp_telegram.dialog_identity_contracts", "mcp_telegram.image_authorization", "mcp_telegram.telethon_dialog", "mcp_telegram.message_history.contracts", "mcp_telegram.message_history.ports", "mcp_telegram.messages.telegram_adapter", "mcp_telegram.telegram_access"]
+depends_on = ["mcp_telegram.telegram_demand", "mcp_telegram.dialog_identity_contracts", "mcp_telegram.image_authorization", "mcp_telegram.telethon_dialog", "mcp_telegram.message_history.contracts", "mcp_telegram.message_history.ports", "mcp_telegram.messages.telegram_adapter", "mcp_telegram.telegram_access"]
 
 [[modules]]
 path = "mcp_telegram.folders.telegram_adapter"
@@ -1505,4 +1505,14 @@ depends_on = ["mcp_telegram.dialog_identity_contracts", "mcp_telegram.sync_trans
 [[modules]]
 path = "mcp_telegram.peer_intake_fence"
 layer = "foundation"
+depends_on = []
+
+[[modules]]
+path = "mcp_telegram.history_request"
+layer = "application"
+depends_on = ["mcp_telegram.message_history.contracts", "mcp_telegram.message_history.telegram_adapter", "mcp_telegram.message_contracts", "mcp_telegram.entity_profile.repository", "mcp_telegram.history_receipts", "mcp_telegram.image_authorization", "mcp_telegram.messages.sqlite_bundle", "mcp_telegram.messages.telegram_adapter", "mcp_telegram.observation_order", "mcp_telegram.reactions.contracts", "mcp_telegram.reactions.persistence", "mcp_telegram.sqlite_writer", "mcp_telegram.sync_transactions"]
+
+[[modules]]
+path = "mcp_telegram.history_receipts"
+layer = "persistence"
 depends_on = []

@@ -47,6 +47,7 @@ VALID_ARGUMENTS: dict[str, dict[str, object]] = {
     "get_usage_stats": {},
     "get_dialog_stats": {"dialog": "123"},
     "mark_dialog_for_sync": {"dialog_id": 123},
+    "request_message_history": {"dialog_id": 123, "latest_n": 10},
     "get_sync_status": {"dialog_id": 123},
     "get_draft": {"exact_dialog_id": 123},
     "get_message_image": {"exact_dialog_id": 123, "message_id": 1},

@@ -47,6 +47,7 @@ from mcp_telegram.tools import (
     ManageFolder,
     ManageScheduledMessage,
     MarkDialogForSync,
+    RequestMessageHistory,
     SearchMessages,
     SubmitFeedback,
     TraceAccountMessages,
@@ -68,6 +69,7 @@ from mcp_telegram.tools import (
     manage_folder,
     manage_scheduled_message,
     mark_dialog_for_sync,
+    request_message_history,
     search_messages,
     submit_feedback,
     trace_account_messages,
@@ -228,6 +230,7 @@ class _DaemonConnStub:
     list_topics: _AsyncMethodMock = field(default_factory=_AsyncMethodMock)
     get_me: _AsyncMethodMock = field(default_factory=_AsyncMethodMock)
     mark_dialog_for_sync: _AsyncMethodMock = field(default_factory=_AsyncMethodMock)
+    request_message_history: _AsyncMethodMock = field(default_factory=_AsyncMethodMock)
     get_sync_status: _AsyncMethodMock = field(default_factory=_AsyncMethodMock)
     get_entity_info: _AsyncMethodMock = field(default_factory=_AsyncMethodMock)
     get_inbox: _AsyncMethodMock = field(default_factory=_AsyncMethodMock)
@@ -706,6 +709,11 @@ STRUCTURED_TOOL_CASES = {
             },
         },
     ),
+    "request_message_history": (
+        request_message_history,
+        RequestMessageHistory(dialog_id=123, latest_n=10),
+        {"ok": True, "dialog_id": 123, "status": "fetched", "count": 10},
+    ),
     "mark_dialog_for_sync": (
         mark_dialog_for_sync,
         MarkDialogForSync(dialog_id=123),
@@ -1094,6 +1102,7 @@ def _make_daemon_conn(response: dict | None = None) -> _DaemonConnStub:
     conn.list_topics = _AsyncMethodMock(return_value=r)
     conn.get_me = _AsyncMethodMock(return_value=r)
     conn.mark_dialog_for_sync = _AsyncMethodMock(return_value=r)
+    conn.request_message_history = _AsyncMethodMock(return_value=r)
     conn.get_sync_status = _AsyncMethodMock(return_value=r)
     conn.get_entity_info = _AsyncMethodMock(return_value=r)
     conn.get_inbox = _AsyncMethodMock(return_value=inbox_response)
@@ -1130,6 +1139,7 @@ class _patch_daemon:
             "mcp_telegram.tools.scheduled.daemon_connection",
             "mcp_telegram.tools.discovery.daemon_connection",
             "mcp_telegram.tools.reading.daemon_connection",
+            "mcp_telegram.tools.history_request.daemon_connection",
             "mcp_telegram.tools.sync.daemon_connection",
             "mcp_telegram.tools.entity_info.daemon_connection",
             "mcp_telegram.tools.unread.daemon_connection",
@@ -1167,6 +1177,7 @@ class _patch_daemon_not_running:
             "mcp_telegram.tools.scheduled.daemon_connection",
             "mcp_telegram.tools.discovery.daemon_connection",
             "mcp_telegram.tools.reading.daemon_connection",
+            "mcp_telegram.tools.history_request.daemon_connection",
             "mcp_telegram.tools.sync.daemon_connection",
             "mcp_telegram.tools.entity_info.daemon_connection",
             "mcp_telegram.tools.unread.daemon_connection",
@@ -4460,7 +4471,7 @@ async def test_list_messages_missing_local_anchor_exposes_actionable_context_met
     assert payload["error"] == "local_context_unavailable"
     assert payload["context_availability"] == "anchor_missing"
     assert payload["required_action"] == (
-        "Choose a retained, non-deleted anchor within the UTC bounds, or mark the dialog for sync to acquire history."
+        "Choose a retained anchor or call request_message_history with the dialog and anchor_message_id."
     )
     assert "Action:" in _text_content(result)
     assert "fragment_fetch_failed" not in _text_content(result)
@@ -4562,3 +4573,33 @@ async def test_get_folder_preserves_unknown_position_at_mcp_boundary() -> None:
     schema = TOOL_REGISTRY["get_folder"].output_schema
     assert schema is not None
     validate(payload, schema)
+
+
+async def test_request_history_routes_and_validates_selectors():
+    response = {"ok": True, "dialog_id": -42, "status": "partial", "count": 100, "next_before_message_id": 20}
+    conn = _make_daemon_conn(response)
+    with _patch_daemon(conn):
+        result = await request_message_history(RequestMessageHistory(dialog_id=-42, since_utc=10, until_utc=20))
+        invalid = await request_message_history(RequestMessageHistory(dialog_id=-42, since_utc=20, until_utc=10))
+    assert result.structured_content == response
+    assert invalid.is_error
+    conn.request_message_history.assert_awaited_once_with(dialog_id=-42, since_utc=10, until_utc=20, refresh=False)
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {},
+        {"latest_n": 10, "anchor_message_id": 1},
+        {"since_utc": 10},
+        {"anchor_message_id": 1, "before_message_id": 2},
+    ],
+)
+async def test_request_history_rejects_invalid_selector(arguments: dict[str, int]):
+    conn = _make_daemon_conn()
+    with _patch_daemon(conn):
+        result = await request_message_history(RequestMessageHistory.model_validate({"dialog_id": 42, **arguments}))
+    assert result.is_error
+    assert "Action:" in _result_text(result)
+    assert "selector" in _result_text(result)
+    conn.request_message_history.assert_not_called()

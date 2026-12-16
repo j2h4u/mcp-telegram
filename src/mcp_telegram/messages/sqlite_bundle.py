@@ -53,6 +53,23 @@ _DELETE_FORWARD_SQL = "DELETE FROM message_forwards WHERE dialog_id = ? AND mess
 _SELECT_MESSAGE_TEXT_SQL = "SELECT text FROM messages WHERE dialog_id = ? AND message_id = ?"
 _SELECT_MESSAGE_EXISTS_SQL = "SELECT 1 FROM messages WHERE dialog_id = ? AND message_id = ?"
 _SELECT_MESSAGE_OUT_SQL = "SELECT out FROM messages WHERE dialog_id = ? AND message_id = ?"
+
+
+def count_retained_messages(conn: sqlite3.Connection, dialog_id: int, ids: tuple[int, ...]) -> int:
+    """Count requested message bodies still retained and not deleted."""
+    if not ids:
+        return 0
+    placeholders = ",".join("?" for _ in ids)
+    row = cast(
+        tuple[int],
+        conn.execute(
+            f"SELECT count(*) FROM messages WHERE dialog_id=? AND is_deleted=0 AND message_id IN ({placeholders})",
+            (dialog_id, *ids),
+        ).fetchone(),
+    )
+    return row[0]
+
+
 _NEXT_VERSION_SQL = "SELECT COALESCE(MAX(version), 0) + 1 FROM message_versions WHERE dialog_id = ? AND message_id = ?"
 _INSERT_VERSION_SQL = "INSERT INTO message_versions (dialog_id, message_id, version, old_text, edit_date, origin, old_rich_message, old_formatting_text, old_formatting_entities) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
 _UPDATE_MESSAGE_TEXT_SQL = "UPDATE messages SET text = ? WHERE dialog_id = ? AND message_id = ?"
@@ -594,6 +611,7 @@ def persist_received_messages(  # noqa: PLR0913 - original request fence belongs
     expected_dialog_id: int | None = None,
     reaction_boundary: ReactionObservationBoundary | None = None,
     revalidated_access: bool = False,
+    requested_history: bool = False,
 ) -> int:
     """Publish eligible received message bodies inside the existing writer transaction."""
     require_write_transaction(conn)
@@ -601,7 +619,9 @@ def persist_received_messages(  # noqa: PLR0913 - original request fence belongs
         raise ReceivedMessageScopeChangedError
     accepted = 0
     for received in messages:
-        if not _received_message_eligible(conn, received, observation_order, expected_dialog_id, revalidated_access):
+        if not _received_message_eligible(
+            conn, received, observation_order, expected_dialog_id, (revalidated_access, requested_history)
+        ):
             continue
         item = replace(received.bundle, observation_order=observation_order)
         written = _persist_received_message(conn, replace(item, reactions_observed=False), scope.scope.account_id)
@@ -635,8 +655,9 @@ def _received_message_eligible(
     received: _message_contracts.ReceivedMessage,
     order: int,
     expected_dialog_id: int | None,
-    revalidated_access: bool,
+    admission: tuple[bool, bool],
 ) -> bool:
+    revalidated_access, requested_history = admission
     dialog_id = received.bundle.message.dialog_id
     if expected_dialog_id is not None and expected_dialog_id != dialog_id:
         return False
@@ -651,10 +672,10 @@ def _received_message_eligible(
     if row is None:
         return False
     if row[0] == "access_lost":
-        if not revalidated_access or expected_dialog_id != dialog_id or row[1] != 1:
-            return False
-        return current_recovery_witness(conn, dialog_id, order)
-    if row[1] == 1:
+        return all((revalidated_access, expected_dialog_id == dialog_id, row[1] == 1)) and current_recovery_witness(
+            conn, dialog_id, order
+        )
+    if row[1] == 1 or (requested_history and expected_dialog_id == dialog_id):
         return True
     return row[0] == "own_only" and _received_own_message_eligible(conn, received)
 

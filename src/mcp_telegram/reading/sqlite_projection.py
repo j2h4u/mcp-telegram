@@ -190,19 +190,22 @@ def _build_access_metadata(
 ) -> _AccessMetadata:
     """Build consistent access metadata for list_messages and search_messages."""
     row = cast(
-        tuple[int | None, int | None, int | None, int] | None,
+        tuple[int | None, int | None, int | None, int, int] | None,
         conn.execute(
-            "SELECT last_synced_at, last_event_at, last_delta_checked_at, history_depth_complete FROM synced_dialogs WHERE dialog_id = ?",
+            "SELECT last_synced_at, last_event_at, last_delta_checked_at, history_depth_complete, "
+            "CASE WHEN status = 'own_only' THEN EXISTS "
+            "(SELECT 1 FROM messages WHERE dialog_id = synced_dialogs.dialog_id AND out = 0 AND is_deleted = 0) "
+            "ELSE 0 END FROM synced_dialogs WHERE dialog_id = ?",
             (dialog_id,),
         ).fetchone(),
     )
-    last_synced_at, last_event_at, last_delta_checked_at, depth_complete = (
-        row if row is not None else (None, None, None, 0)
+    last_synced_at, last_event_at, last_delta_checked_at, depth_complete, has_incoming = (
+        row if row is not None else (None, None, None, 0, 0)
     )
     coverage = local_history_coverage(status, last_synced_at, bool(depth_complete))
     meta: _AccessMetadata = {
         "dialog_access": "archived" if status == "access_lost" else "unknown",
-        "history_sync_state": history_sync_state(status),
+        "history_sync_state": "fragment_only" if has_incoming else history_sync_state(status),
         "coverage": coverage.state,
         "observation_horizon_at": coverage.observation_horizon_at,
         "last_synced_at": last_synced_at,

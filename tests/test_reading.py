@@ -604,7 +604,7 @@ def test_list_messages_warns_when_default_all_has_no_local_published_history() -
 
     assert [warning["kind"] for warning in warnings] == ["local_history_incomplete"]
     assert warnings[0].get("action") == (
-        "Use mark_dialog_for_sync to request history acquisition; reads return retained local facts."
+        "Use request_message_history to acquire a bounded fragment; reads return retained local facts."
     )
 
 

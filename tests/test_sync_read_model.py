@@ -103,6 +103,8 @@ def test_status_and_enrollment_matrix_matches_realtime_policy(
     assert "synced" not in wire
     assert wire["is_syncing"] is (effective_status == "syncing")
     policy_value = realtime_history_coverage(effective_status, bool(enrollment_enabled)).value
+    if policy_value == "retained":
+        policy_value = "no_realtime_history"
     assert wire["realtime_history"] == _REALTIME_WIRE_BY_POLICY_VALUE[policy_value]
     assert (
         wire["history_scope"],

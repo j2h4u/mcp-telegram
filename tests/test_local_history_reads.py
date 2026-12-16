@@ -148,6 +148,25 @@ async def test_retained_history_is_visible_in_every_coverage_state(
     assert data["observation_horizon_at"] == (200 if status == "synced" else None)
 
 
+@pytest.mark.parametrize("message_state", ("sent", "all"))
+async def test_own_only_reports_retained_incoming_fragment(local_reader: LocalReader, message_state: str) -> None:
+    conn, _ = local_reader
+    _insert_synced_dialog(conn, 42, status="own_only", enrollment_enabled=True)
+    _insert_message(conn, 42, 1, text="Outgoing")
+    conn.execute("UPDATE messages SET out=1 WHERE dialog_id=42 AND message_id=1")
+    assert (
+        _response_data(await _read(local_reader, message_state=message_state))["history_sync_state"]
+        == "own_messages_only"
+    )
+    _insert_message(conn, 42, 2, text="Incoming")
+
+    data = _response_data(await _read(local_reader, message_state=message_state))
+
+    assert data["history_sync_state"] == "fragment_only"
+    assert data["coverage"] == "partial"
+    assert conn.execute("SELECT status FROM synced_dialogs WHERE dialog_id=42").fetchone()[0] == "own_only"
+
+
 @pytest.mark.parametrize("status", (None, "not_synced", "own_only", "fragment", "syncing", "synced", "access_lost"))
 async def test_empty_history_requires_a_completed_observation(local_reader: LocalReader, status: str | None) -> None:
     conn, _ = local_reader

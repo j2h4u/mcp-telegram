@@ -505,6 +505,10 @@ class DaemonConnection:
         """Return current authenticated user info."""
         return await self.request({"method": "get_me"})
 
+    async def request_message_history(self, **kwargs: object) -> dict:
+        """Request a bounded history fragment from the daemon."""
+        return await self.request({"method": "request_message_history", **kwargs})
+
     async def mark_dialog_for_sync(self, *, dialog_id: int, enable: bool = True) -> dict:
         """Mark or unmark a dialog for persistent sync."""
         return await self.request(

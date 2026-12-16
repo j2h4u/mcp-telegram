@@ -191,10 +191,11 @@ MCP serving code uses daemon APIs and read-only DB access for lightweight querie
 - `reading.py` — `list_messages`, `search_messages`
 - `stats.py` — `get_usage_stats`, `get_dialog_stats`
 - `sync.py` — `mark_dialog_for_sync`, `get_sync_status`
+- `history_request.py` — `request_message_history`
 - `unread.py` — `get_inbox`, `get_unread_summary`
 - `conversation_changes.py` — `list_conversation_changes`
 
-Canonical tool registry: `tools/__init__.py`. Total: 25 MCP tools.
+Canonical tool registry: `tools/__init__.py`. Total: 26 MCP tools.
 The [tool output inventory](tests/fixtures/52-TOOL-OUTPUT-INVENTORY.md) is a test fixture.
 All registered tools expose `outputSchema`. Successful MCP tool calls put agent-facing data in `structuredContent` and return empty
 `content`, except `get_message_image`, which returns one native JPEG image when available. Text rendering belongs to non-MCP surfaces such as a future CLI.

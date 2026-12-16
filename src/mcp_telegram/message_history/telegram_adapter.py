@@ -5,6 +5,8 @@ from __future__ import annotations
 import time
 from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager, nullcontext
+from dataclasses import dataclass
+from datetime import datetime
 from typing import Protocol, cast
 
 from telethon.errors import RPCError  # type: ignore[import-untyped]
@@ -23,6 +25,7 @@ from ..messages.telegram_adapter import (
     resolved_peer_name,
 )
 from ..telegram_access import ACCESS_LOST_ERRORS
+from ..telegram_demand import AcquisitionKind, acquisition_context
 from ..telethon_dialog import observe_referenced_dialog_identities, observe_response_dialog_identity
 from .contracts import (
     MESSAGE_HISTORY_PAGE_SIZE,
@@ -36,6 +39,44 @@ from .contracts import (
 from .ports import ForwardGapPagePort, FullHistoryPagePort
 
 type _ForwardMessagesResponse = types.messages.Messages | types.messages.MessagesSlice | types.messages.ChannelMessages
+
+
+@dataclass(frozen=True, slots=True)
+class BoundedHistoryQuery:
+    dialog_id: int
+    offset_id: int
+    offset_date: datetime | None
+    add_offset: int
+    limit: int
+
+
+async def fetch_bounded_history(client: object, query: BoundedHistoryQuery) -> tuple[object, ...]:
+    """Fetch one bounded group page through the caller's classified gateway scope."""
+    transport = cast(_TelegramHistoryClient, client)
+    with _translate_history_errors(query.dialog_id):
+        with acquisition_context(AcquisitionKind.ENTITY_LOOKUP):
+            peer = await transport.get_input_entity(query.dialog_id)
+        if not isinstance(peer, (types.InputPeerChannel, types.InputPeerChat)):
+            raise ValueError("dialog_id must select a group or channel")
+        with acquisition_context(AcquisitionKind.MESSAGE_HISTORY_PAGE):
+            response = await transport(
+                GetHistoryRequest(
+                    peer=peer,
+                    offset_id=query.offset_id,
+                    offset_date=query.offset_date,
+                    add_offset=query.add_offset,
+                    limit=query.limit,
+                    max_id=0,
+                    min_id=0,
+                    hash=0,
+                )
+            )
+        page, _, _ = _forward_raw_messages(transport, peer, response)
+        return tuple(page.messages)
+
+
+def count_message_bodies(messages: Sequence[object]) -> int:
+    return sum(isinstance(item, (types.Message, types.MessageService)) for item in messages)
 
 
 class _TelegramHistoryClient(Protocol):

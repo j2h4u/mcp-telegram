@@ -1001,7 +1001,7 @@ class EventHandlerManager:
     @staticmethod
     def _metadata_realtime_allowed(coverage: RealtimeHistoryCoverage) -> bool:
         """Metadata follows an admitted realtime coverage, not raw status text."""
-        return coverage is not RealtimeHistoryCoverage.NO_REALTIME_HISTORY
+        return coverage in (RealtimeHistoryCoverage.FULL_HISTORY, RealtimeHistoryCoverage.OWN_OUTGOING)
 
     @staticmethod
     def _dm_identity(
@@ -1830,7 +1830,7 @@ class EventHandlerManager:
         coverage = await self._realtime_coverage(dialog_id)
         if not allows_existing_body_update(coverage, RealtimeBodyEvent.EDIT, outgoing=outgoing):
             return None
-        if coverage is RealtimeHistoryCoverage.OWN_OUTGOING:
+        if coverage is RealtimeHistoryCoverage.OWN_OUTGOING and outgoing:
             # The incoming edit object may omit Telethon's ``out`` flag;
             # preserve the canonical outgoing classification of the row.
             extracted = replace(extracted, message=replace(extracted.message, out=1))
@@ -1864,14 +1864,15 @@ class EventHandlerManager:
         if next_ver is None:
             return None
         self._offer_message_ingestion()
-        if msg.reactions is not None and old_text == extracted.message.text:
-            logger.debug(
-                "event_edit_reactions dialog_id=%d message_id=%d count=%d",
-                dialog_id,
-                int(msg.id),
-                len(extracted.reactions),
-            )
+        self._log_edit_reactions(dialog_id, msg, old_text, extracted.message.text, len(extracted.reactions))
         return next_ver
+
+    @staticmethod
+    def _log_edit_reactions(
+        dialog_id: int, msg: _MessageLike, old_text: str | None, new_text: str | None, count: int
+    ) -> None:
+        if msg.reactions is not None and old_text == new_text:
+            logger.debug("event_edit_reactions dialog_id=%d message_id=%d count=%d", dialog_id, int(msg.id), count)
 
     @_demand_root(DemandKind.REALTIME_EVENT_ACQUISITION)
     async def on_message_deleted(self, event: _DeletedMessagesEvent) -> None:
@@ -1903,9 +1904,9 @@ class EventHandlerManager:
                     )
                     if coverage is RealtimeHistoryCoverage.NO_REALTIME_HISTORY:
                         return
-                    if coverage is RealtimeHistoryCoverage.OWN_OUTGOING:
+                    if coverage is not RealtimeHistoryCoverage.FULL_HISTORY:
                         allowed_ids = tuple(
-                            msg_id for msg_id in allowed_ids if read_message_out(conn, dialog_id, int(msg_id)).outgoing
+                            msg_id for msg_id in allowed_ids if read_message_out(conn, dialog_id, int(msg_id)).found
                         )
                     if not allowed_ids:
                         return

@@ -1516,6 +1516,7 @@ class DaemonAPIServer:
             "export_chat": self._export_chat,
             "verify_channel_deletions": self._verify_channel_deletions,
             "list_messages": self._list_messages,
+            "request_message_history": self._request_message_history,
             "get_draft": self._get_draft,
             "get_message_image": self._get_message_image,
             "prepare_message_image": self._prepare_message_image,
@@ -1572,11 +1573,23 @@ class DaemonAPIServer:
                 with _preserve_or_rpc_scope(TelegramRpcSource.OPERATOR_LOGOUT):
                     return await self._logout_account(req)
 
+        return await self._dispatch_regular(method, handler, req)
+
+    async def _dispatch_regular(
+        self, method: str, handler: _DispatchHandler, req: dict[str, object]
+    ) -> dict[str, object]:
         mutation = method in _NATIVE_WRITE_HANDLERS
-        scope = nullcontext() if mutation else _preserve_or_rpc_scope(TelegramRpcSource.MCP_INTERACTIVE)
+        source = (
+            TelegramRpcSource.HISTORY_REQUEST
+            if method == "request_message_history"
+            else TelegramRpcSource.MCP_INTERACTIVE
+        )
+        scope = nullcontext() if mutation else _preserve_or_rpc_scope(source)
         with scope:
-            result = handler(req)
-            return result if isinstance(result, dict) else cast(dict[str, object], await result)
+            budget = rpc_attempt_budget(RpcAttemptBudget(2)) if method == "request_message_history" else nullcontext()
+            with budget:
+                result = handler(req)
+                return result if isinstance(result, dict) else cast(dict[str, object], await result)
 
     async def _verify_channel_deletions(self, req: dict[str, object]) -> dict[str, object]:
         dialog_id, ids, control = req.get("dialog_id"), req.get("message_ids"), req.get("control_id")
@@ -1624,6 +1637,11 @@ class DaemonAPIServer:
         from .chat_export import export_operation
 
         return await export_operation(self._client, req, self._conn)
+
+    async def _request_message_history(self, req: dict[str, object]) -> dict[str, object]:
+        from .history_request import HistoryClient, request_history
+
+        return await request_history(cast(HistoryClient, self._client), self._writer, req)
 
     # ------------------------------------------------------------------
     # Dialog name resolution

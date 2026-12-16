@@ -116,6 +116,7 @@ class TelegramRpcSource(StrEnum):
     """Application-owned reasons for issuing Telegram RPCs."""
 
     MCP_INTERACTIVE = "mcp_interactive"
+    HISTORY_REQUEST = "history_request"
     CHAT_EXPORT = "chat_export"
     DIALOG_RESOLUTION = "dialog_resolution"
     TOPIC_RESOLUTION = "topic_resolution"
@@ -158,6 +159,7 @@ class DemandKind(StrEnum):
     """Stable root operations that can cause application Telegram traffic."""
 
     MCP_REMOTE_ACQUISITION = "mcp_remote_acquisition"
+    HISTORY_REQUEST = "history_request"
     CHAT_EXPORT_OPERATION = "chat_export_operation"
     ENTITY_LOOKUP = "entity_lookup"
     TOPIC_LOOKUP = "topic_lookup"
@@ -432,6 +434,16 @@ _REGISTRY: dict[TelegramRpcSource, TelegramRpcConsumerSpec] = {
     TelegramRpcSource.MCP_INTERACTIVE: _consumer(
         "MCP interactive",
         "Serve an explicit MCP request requiring Telegram facts",
+        _I,
+        (TelegramFactDomain.DIALOGS, TelegramFactDomain.MESSAGE_HISTORY),
+        _D,
+        AcquisitionTrigger.REQUEST,
+        FanoutScope.SINGLE,
+        DemandPolicyOwner.CALLER,
+    ),
+    TelegramRpcSource.HISTORY_REQUEST: _consumer(
+        "History request",
+        "Acquire a bounded dialog history fragment",
         _I,
         (TelegramFactDomain.DIALOGS, TelegramFactDomain.MESSAGE_HISTORY),
         _D,
@@ -878,6 +890,7 @@ _DEMAND_CONTRACTS: dict[DemandKind, DemandContract] = {
     DemandKind.MCP_REMOTE_ACQUISITION: _contract(
         DemandKind.MCP_REMOTE_ACQUISITION, TelegramRpcSource.MCP_INTERACTIVE, _INLINE
     ),
+    DemandKind.HISTORY_REQUEST: _contract(DemandKind.HISTORY_REQUEST, TelegramRpcSource.HISTORY_REQUEST, _INLINE),
     DemandKind.CHAT_EXPORT_OPERATION: _contract(
         DemandKind.CHAT_EXPORT_OPERATION, TelegramRpcSource.CHAT_EXPORT, _INLINE
     ),
