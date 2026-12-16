@@ -91,11 +91,6 @@ def frame_telegram_content(text: str) -> str:
     return f"{TELEGRAM_CONTENT_OPEN}\n{text}\n{TELEGRAM_CONTENT_CLOSE}"
 
 
-def frame_telegram_snippet(text: str) -> str:
-    """Mark compact one-line Telegram-originated snippets as untrusted content."""
-    return f"{TELEGRAM_CONTENT_OPEN} {text} {TELEGRAM_CONTENT_CLOSE}"
-
-
 # ---------------------------------------------------------------------------
 # Phase 39.3: bidirectional read-state helpers
 # ---------------------------------------------------------------------------

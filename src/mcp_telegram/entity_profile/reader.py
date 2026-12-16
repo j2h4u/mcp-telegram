@@ -30,6 +30,20 @@ class _ReadScope:
     now: int
 
 
+@dataclass(frozen=True)
+class ProfileReadSelection:
+    section: object
+    cursor: object
+    limit: object
+
+
+@dataclass(frozen=True)
+class ProfileReadRequest:
+    section: str | None
+    cursor: str | None
+    limit: int
+
+
 def _object(encoded: object) -> dict[str, object]:
     value: object = json.loads(encoded) if isinstance(encoded, str) else encoded
     return _mapping(value)
@@ -286,21 +300,21 @@ def history_coverage(conn: sqlite3.Connection, owner: int, entity: int) -> dict[
     }
 
 
-def _request(req: Mapping[str, object]) -> tuple[str | None, str | None, int]:
-    section, cursor, limit = req.get("section"), req.get("cursor"), req.get("limit", 50)
+def decode_profile_request(req: ProfileReadSelection) -> ProfileReadRequest:
+    section, cursor, limit = req.section, req.cursor, req.limit
     if section is not None and section not in {*PROFILE_COLLECTION_SECTIONS, "history"}:
         raise ValueError("Unsupported profile section")
     if cursor is not None and (not isinstance(cursor, str) or section is None):
         raise ValueError("A profile cursor requires a selected section")
     if type(limit) is not int or not 1 <= limit <= _MAX_PAGE_SIZE:
         raise ValueError("Profile limit must be between 1 and 100")
-    return cast(str | None, section), cast(str | None, cursor), limit
+    return ProfileReadRequest(cast(str | None, section), cast(str | None, cursor), limit)
 
 
 def read_profile(
-    conn: sqlite3.Connection, owner: int, entity: int, now: int, req: Mapping[str, object]
+    conn: sqlite3.Connection, owner: int, entity: int, now: int, req: ProfileReadRequest
 ) -> dict[str, object]:
-    section, cursor, limit = _request(req)
+    section, cursor, limit = req.section, req.cursor, req.limit
     result: dict[str, object] = {
         "semantic": semantic_profile(conn, owner, entity, now),
         "contact_note": read_note(conn, owner, entity),
@@ -581,9 +595,7 @@ def read_common_chats(
     conn: sqlite3.Connection, owner: int, entity: int, now: int, *, limit: int | None = None
 ) -> dict[str, object]:
     """Read one bounded account-scoped page from the shared collection source."""
-    return _collection_page(
-        _ReadScope(conn, owner, entity, now), "common_chats", None, _request({})[2] if limit is None else limit
-    )
+    return _collection_page(_ReadScope(conn, owner, entity, now), "common_chats", None, 50 if limit is None else limit)
 
 
 def common_chat_dialog_id(item: Mapping[str, object]) -> int | None:

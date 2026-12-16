@@ -9,7 +9,7 @@ from typing import cast
 from mcp_telegram.models import DialogType
 from mcp_telegram.reading import ReadingDeps, ReadingService
 from mcp_telegram.reading.query_records import read_message_from_row
-from mcp_telegram.reading.service import _SearchMessagesRequest
+from mcp_telegram.reading.service import UnreadSummaryRequest, _SearchMessagesRequest
 
 
 class _TestLogger:
@@ -135,7 +135,7 @@ def test_unread_summary_uses_canonical_bundle_without_entities(
         "VALUES (-1004,'ИИ Лаборатория','supergroup','directory',1,1)"
     )
 
-    result = ReadingService._get_unread_summary_sync(conn, {"limit": 10})
+    result = ReadingService._get_unread_summary_sync(conn, UnreadSummaryRequest(limit=10))
 
     dialog = result["data"]["dialogs"][0]
     assert dialog["name"] == "ИИ Лаборатория"

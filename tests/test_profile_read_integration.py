@@ -16,7 +16,19 @@ from telethon.tl import types
 from mcp_telegram import server
 from mcp_telegram.entity_profile.collection_repository import store_semantic_snapshot
 from mcp_telegram.entity_profile.contracts import ObservationBoundary, ProfileFieldObservation
-from mcp_telegram.entity_profile.reader import read_profile
+from mcp_telegram.entity_profile.reader import ProfileReadSelection, decode_profile_request, read_profile
+
+
+def _read_profile(conn: sqlite3.Connection, owner: int, entity: int, now: int, req: dict[str, object]):
+    return read_profile(
+        conn,
+        owner,
+        entity,
+        now,
+        decode_profile_request(ProfileReadSelection(req.get("section"), req.get("cursor"), req.get("limit", 50))),
+    )
+
+
 from mcp_telegram.entity_profile.refresh import RefreshLimits
 from mcp_telegram.entity_profile.repository import EntityProfileRepository
 from mcp_telegram.entity_profile.semantic_normalization import normalize_collection_item, normalize_semantic_profile
@@ -81,6 +93,15 @@ def conn(make_synced_db: Callable[[], sqlite3.Connection]) -> sqlite3.Connection
         )
         store_semantic_snapshot(conn, snapshot, 2)
     return conn
+
+
+async def test_missing_owner_precedes_invalid_profile_navigation(
+    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = _test_service(conn, limits=RefreshLimits(), account_id=77)
+    monkeypatch.setattr(service, "_local_profile_owner", lambda _entity_id: None)
+    result = await service.get_entity_info({"entity_id": 42, "section": "invalid", "cursor": 123})
+    assert result["error"] == "profile_selection_unavailable"
 
 
 @pytest.mark.parametrize("known", [False, True])
@@ -457,7 +478,7 @@ def _assert_rich_item(section: str, item: dict, date: datetime) -> None:
 
 def test_published_membership_stable_latest_values_and_active_cursor_restarts(conn: sqlite3.Connection) -> None:
     _publish(conn, "avatar_history", [types.PhotoEmpty(1), types.PhotoEmpty(2)])
-    first = cast(dict, read_profile(conn, 77, 42, 200, {"section": "avatar_history", "limit": 1})["page"])
+    first = cast(dict, _read_profile(conn, 77, 42, 200, {"section": "avatar_history", "limit": 1})["page"])
     token = first["next_cursor"]
     with write_savepoint(conn):
         conn.execute(
@@ -465,23 +486,23 @@ def test_published_membership_stable_latest_values_and_active_cursor_restarts(co
             (json.dumps({"constructor": "PhotoEmpty", "id": 99}),),
         )
     second = cast(
-        dict, read_profile(conn, 77, 42, 200, {"section": "avatar_history", "limit": 1, "cursor": token})["page"]
+        dict, _read_profile(conn, 77, 42, 200, {"section": "avatar_history", "limit": 1, "cursor": token})["page"]
     )
     assert second["items"][0]["value"]["id"] == 99
     assert second["items"][0]["age_seconds"] == 20
     for args in ({"cursor": token + "x"}, {"cursor": token, "section": "saved_music"}):
         with pytest.raises(ValueError):
-            read_profile(conn, 77, 42, 200, {"section": "avatar_history", **args})
+            _read_profile(conn, 77, 42, 200, {"section": "avatar_history", **args})
     with pytest.raises(ValueError):
-        read_profile(conn, 88, 42, 200, {"section": "avatar_history", "cursor": token})
+        _read_profile(conn, 88, 42, 200, {"section": "avatar_history", "cursor": token})
     _publish(conn, "saved_music", [types.DocumentEmpty(1), types.DocumentEmpty(2)], complete=False)
-    active = cast(dict, read_profile(conn, 77, 42, 200, {"section": "saved_music", "limit": 1})["page"])["next_cursor"]
+    active = cast(dict, _read_profile(conn, 77, 42, 200, {"section": "saved_music", "limit": 1})["page"])["next_cursor"]
     with write_savepoint(conn):
         conn.execute(
             "UPDATE entity_detail_sections SET payload_json=json_set(payload_json,'$.retained_count',3) WHERE section='saved_music'"
         )
     with pytest.raises(ValueError, match="selection changed"):
-        read_profile(conn, 77, 42, 200, {"section": "saved_music", "cursor": active})
+        _read_profile(conn, 77, 42, 200, {"section": "saved_music", "cursor": active})
 
 
 def test_actual_wire_preserves_only_new_typed_subtree_nulls() -> None:
@@ -558,7 +579,7 @@ def test_real_legacy_receipt_survives_partial_page_failure_and_retry(conn: sqlit
         cursor = repo.next_due_refresh(now=106)
         assert cursor is not None
         assert repo.mark_section_failure(cursor, now=110, reason="acquisition_failed", retry_at=170)
-    result = cast(dict, read_profile(conn, 77, 42, 200, {"section": section})["page"])
+    result = cast(dict, _read_profile(conn, 77, 42, 200, {"section": section})["page"])
     assert result["source"] == "legacy"
     assert result["coverage"] == "legacy_unknown"
     legacy_source = next(source for source in result["available_sources"] if source["source"] == "legacy")
@@ -572,13 +593,13 @@ def test_real_legacy_receipt_survives_partial_page_failure_and_retry(conn: sqlit
     assert result["legacy_evidence"]["traversal_coverage"] == "unknown"
     _assert_legacy_wire(result)
     active = next(source["cursor"] for source in result["available_sources"] if source["source"] == "active")
-    current = cast(dict, read_profile(conn, 77, 42, 200, {"section": section, "cursor": active})["page"])
+    current = cast(dict, _read_profile(conn, 77, 42, 200, {"section": section, "cursor": active})["page"])
     assert current["source"] == "active" and current["returned_count"] == 1
     assert current["items"][0]["observed_at"] == 106
     reopened = EntityProfileRepository(conn, section_ttl_seconds=300)
     with write_savepoint(conn):
         assert reopened.request_section_refresh(42, (section,), now=201, pair_mode="enabled")
-    retained = cast(dict, read_profile(conn, 77, 42, 210, {"section": section})["page"])
+    retained = cast(dict, _read_profile(conn, 77, 42, 210, {"section": section})["page"])
     assert retained["legacy_evidence"] == {**result["legacy_evidence"], "age_seconds": 110}
 
 
@@ -624,12 +645,12 @@ async def test_history_uses_insertion_watermark_and_real_registered_wire(
 
     append(100, "A", " B😀 ")
     append(99, " B😀 ", None)
-    first = cast(dict, read_profile(conn, 77, 42, 200, {"section": "history", "limit": 1})["page"])
+    first = cast(dict, _read_profile(conn, 77, 42, 200, {"section": "history", "limit": 1})["page"])
     assert first["items"][0]["after"] is None
     append(50, "late lower order", "later insertion")
     second = cast(
         dict,
-        read_profile(conn, 77, 42, 200, {"section": "history", "limit": 1, "cursor": first["next_cursor"]})["page"],
+        _read_profile(conn, 77, 42, 200, {"section": "history", "limit": 1, "cursor": first["next_cursor"]})["page"],
     )
     assert second["items"][0]["after"]["text"] == " B😀 "
     assert second["watermark"] == first["watermark"] and second["has_more"] is False
@@ -659,13 +680,13 @@ def test_profile_cursor_process_restart_and_account_fencing(
     from mcp_telegram import pagination
 
     _publish(conn, "saved_music", [types.DocumentEmpty(1), types.DocumentEmpty(2)])
-    page = cast(dict, read_profile(conn, 77, 42, 200, {"section": "saved_music", "limit": 1})["page"])
-    wrong = cast(dict, read_profile(conn, 88, 42, 200, {}))
+    page = cast(dict, _read_profile(conn, 77, 42, 200, {"section": "saved_music", "limit": 1})["page"])
+    wrong = cast(dict, _read_profile(conn, 88, 42, 200, {}))
     assert wrong["semantic"]["fields"] == {}
     assert all(summary["status"] == "not_observed" for summary in wrong["collections"].values())
     monkeypatch.setattr(pagination, "_TOKEN_SECRET", b"replacement-process-key")
     with pytest.raises(ValueError):
-        read_profile(conn, 77, 42, 200, {"section": "saved_music", "cursor": page["next_cursor"]})
+        _read_profile(conn, 77, 42, 200, {"section": "saved_music", "cursor": page["next_cursor"]})
 
 
 @pytest.mark.parametrize("phone", ["123", None])
@@ -686,14 +707,14 @@ def test_retained_value_and_latest_full_user_nonreturn_have_separate_evidence(
             SuppliedProfileUser(42, push.semantic_fields, push.semantic_coverage, push.fields, False, False),
             observation=ProfileFieldObservation(77, 1, 10, "update"),
         )
-    patch = cast(dict, read_profile(conn, 77, 42, 200, {})["semantic"])
+    patch = cast(dict, _read_profile(conn, 77, 42, 200, {})["semantic"])
     assert patch["acquisition"] == {"availability": "not_observed"}
     snapshot = normalize_semantic_profile(
         types.User(42), full, target_id=42, owner_account_id=77, observation=ObservationBoundary(100, 101)
     )
     with write_savepoint(conn):
         assert store_semantic_snapshot(conn, snapshot, 2) is not None
-    semantic = cast(dict, read_profile(conn, 77, 42, 200, {})["semantic"])
+    semantic = cast(dict, _read_profile(conn, 77, 42, 200, {})["semantic"])
     value = next(row["value"] for row in semantic["field_evidence"] if row["path"] == "user.phone")
     assert semantic["fields"]["user.phone"] == (
         None if phone is None else {"text": "123", "is_telegram_content": True, "content_kind": "snippet"}
@@ -730,7 +751,7 @@ def test_retained_value_and_latest_full_user_nonreturn_have_separate_evidence(
             ),
             observation=ProfileFieldObservation(77, 3, 120, "update"),
         )
-    later = cast(dict, read_profile(conn, 77, 42, 200, {})["semantic"])
+    later = cast(dict, _read_profile(conn, 77, 42, 200, {})["semantic"])
     assert next(row["value"] for row in later["field_evidence"] if row["path"] == "user.phone") == value
     assert later["acquisition"] == acquisition
 
@@ -774,7 +795,7 @@ def test_real_collection_page_exposes_flat_provenance_and_retains_unknown_covera
         )
         store_collection_page(conn, partial, owner=77, order=2, generation=1, cursor={"scan": 0})
     token = encode_profile_navigation(ProfileNavigationToken(77, 42, "avatar_history", "published", 1, 0))
-    page_result = cast(dict, read_profile(conn, 77, 42, 200, {"section": "avatar_history", "cursor": token})["page"])
+    page_result = cast(dict, _read_profile(conn, 77, 42, 200, {"section": "avatar_history", "cursor": token})["page"])
     value = next(row["value"] for row in page_result["items"][0]["field_evidence"] if row["path"] == "item.date")
     assert page_result["items"][0]["value"]["date"] == date.isoformat()
     assert (
@@ -817,10 +838,10 @@ async def test_common_chats_overview_pages_and_trace_share_published_baseline(
         "UPDATE entity_detail_sections SET payload_json=? WHERE entity_id=42 AND section='common_chats'",
         (json.dumps(section),),
     )
-    first = cast(dict, read_profile(conn, 77, 42, 200, {"section": "common_chats", "limit": 1})["page"])
+    first = cast(dict, _read_profile(conn, 77, 42, 200, {"section": "common_chats", "limit": 1})["page"])
     second = cast(
         dict,
-        read_profile(conn, 77, 42, 200, {"section": "common_chats", "limit": 1, "cursor": first["next_cursor"]})[
+        _read_profile(conn, 77, 42, 200, {"section": "common_chats", "limit": 1, "cursor": first["next_cursor"]})[
             "page"
         ],
     )
@@ -871,7 +892,7 @@ def test_migration_normalizes_owner_bound_common_chats_without_inventing_coverag
     conn.execute("DELETE FROM schema_version WHERE version=96")
     conn.commit()
     assert _apply_migration_96(conn, 95) == 96
-    page = cast(dict, read_profile(conn, 77, 42, 200, {"section": "common_chats"})["page"])
+    page = cast(dict, _read_profile(conn, 77, 42, 200, {"section": "common_chats"})["page"])
     assert page["coverage"] == "retained_partial" and page["age_seconds"] is None
     assert page["reported_count"] is None and page["retained_unique_count"] == 2
     assert [source["source"] for source in page["available_sources"]] == ["published"]
@@ -905,7 +926,7 @@ def test_migration_keeps_unknown_owner_and_retains_valid_siblings(conn: sqlite3.
     conn.execute("DELETE FROM schema_version WHERE version=96")
     conn.commit()
     _apply_migration_96(conn, 95)
-    page = cast(dict, read_profile(conn, 77, 42, 200, {"section": "common_chats"})["page"])
+    page = cast(dict, _read_profile(conn, 77, 42, 200, {"section": "common_chats"})["page"])
     assert page["returned_count"] == 1 and page["coverage"] == "retained_partial"
     assert (
         cast(
@@ -939,7 +960,7 @@ def test_migration_preserves_existing_publication_and_rolls_back_atomically(conn
     conn.execute("DROP INDEX idx_profile_membership_lookup")
     conn.commit()
     _apply_migration_96(conn, 95)
-    page = cast(dict, read_profile(conn, 77, 42, 200, {"section": "common_chats"})["page"])
+    page = cast(dict, _read_profile(conn, 77, 42, 200, {"section": "common_chats"})["page"])
     assert page["coverage"] == "published_traversal"
     assert [item["value"]["id"] for item in page["items"]] == [7]
     assert (
@@ -986,7 +1007,7 @@ def test_migrated_partial_baseline_survives_refresh_and_real_acquisition(conn: s
         cursor = repo.next_due_refresh(now=106)
         assert cursor is not None
         assert repo.mark_section_failure(cursor, now=110, reason="acquisition_failed", retry_at=170)
-    retained = cast(dict, read_profile(conn, 77, 42, 120, {"section": "common_chats"})["page"])
+    retained = cast(dict, _read_profile(conn, 77, 42, 120, {"section": "common_chats"})["page"])
     assert retained["coverage"] == "retained_partial" and retained["source"] == "published"
     assert retained["items"][0]["value"]["id"] == 7
     assert retained["items"][0]["observed_at"] == 106
@@ -1020,11 +1041,11 @@ def test_migrated_partial_baseline_survives_refresh_and_real_acquisition(conn: s
             EntitySectionCommit({}, collection_page=page, field_observation=ProfileFieldObservation(77, 5, 202, "rpc")),
             now=202,
         )
-    published = cast(dict, read_profile(conn, 77, 42, 210, {"section": "common_chats"})["page"])
+    published = cast(dict, _read_profile(conn, 77, 42, 210, {"section": "common_chats"})["page"])
     assert published["coverage"] == "published_traversal" and published["age_seconds"] == 8
     assert published["reported_count"] == 1
     assert published["items"][0]["observed_at"] == 202
-    summary = cast(dict, read_profile(conn, 77, 42, 210, {})["collections"])["common_chats"]
+    summary = cast(dict, _read_profile(conn, 77, 42, 210, {})["collections"])["common_chats"]
     assert not summary["comparable_membership"]
 
 
@@ -1048,7 +1069,7 @@ def test_migration_preserves_baseline_alongside_active_scan(conn: sqlite3.Connec
     conn.execute("DELETE FROM schema_version WHERE version=96")
     conn.commit()
     _apply_migration_96(conn, 95)
-    page = cast(dict, read_profile(conn, 77, 42, 200, {"section": "common_chats"})["page"])
+    page = cast(dict, _read_profile(conn, 77, 42, 200, {"section": "common_chats"})["page"])
     assert page["source"] == "published" and page["coverage"] == "retained_partial"
     state = cast(
         dict,
@@ -1066,7 +1087,7 @@ def test_migration_preserves_baseline_alongside_active_scan(conn: sqlite3.Connec
     assert page["items"][0]["value"]["constructor"] == "ChatEmpty"
     assert page["items"][1]["value"]["peer_kind"] == "chat"
     active = next(source["cursor"] for source in page["available_sources"] if source["source"] == "active")
-    active_page = cast(dict, read_profile(conn, 77, 42, 200, {"section": "common_chats", "cursor": active})["page"])
+    active_page = cast(dict, _read_profile(conn, 77, 42, 200, {"section": "common_chats", "cursor": active})["page"])
     assert active_page["returned_count"] == 1 and active_page["items"][0]["value"]["id"] == 7
 
 
@@ -1123,7 +1144,7 @@ def test_old_cursor_never_borrows_new_collection_receipt(conn: sqlite3.Connectio
         "UPDATE entity_detail_sections SET payload_json=? WHERE entity_id=42 AND section=?",
         (json.dumps(payload), section),
     )
-    first = cast(dict, read_profile(conn, 77, 42, 150, {"section": section, "limit": 1})["page"])
+    first = cast(dict, _read_profile(conn, 77, 42, 150, {"section": section, "limit": 1})["page"])
     old = payload["published"]
     payload.update(
         generation=2,
@@ -1150,7 +1171,7 @@ def test_old_cursor_never_borrows_new_collection_receipt(conn: sqlite3.Connectio
         (json.dumps(payload), section),
     )
     second = cast(
-        dict, read_profile(conn, 77, 42, 210, {"section": section, "limit": 1, "cursor": first["next_cursor"]})["page"]
+        dict, _read_profile(conn, 77, 42, 210, {"section": section, "limit": 1, "cursor": first["next_cursor"]})["page"]
     )
     assert second["coverage"] == ("retained_partial" if section == "common_chats" else "published_traversal")
     assert second["age_seconds"] == 110 and second["reported_count"] == 2 and second["retained_unique_count"] == 2
@@ -1160,7 +1181,7 @@ def test_old_cursor_never_borrows_new_collection_receipt(conn: sqlite3.Connectio
         (json.dumps(payload), section),
     )
     unknown = cast(
-        dict, read_profile(conn, 77, 42, 210, {"section": section, "limit": 1, "cursor": first["next_cursor"]})["page"]
+        dict, _read_profile(conn, 77, 42, 210, {"section": section, "limit": 1, "cursor": first["next_cursor"]})["page"]
     )
     assert unknown["coverage"] == "observation_unknown"
     assert (
@@ -1297,7 +1318,7 @@ def test_migration_normalizes_inflight_published_receipts_for_other_collections(
             EntitySectionCommit({}, collection_page=page, field_observation=ProfileFieldObservation(77, 5, 108, "rpc")),
             now=108,
         )
-    summary = cast(dict, read_profile(conn, 77, 42, 200, {})["collections"])["avatar_history"]
+    summary = cast(dict, _read_profile(conn, 77, 42, 200, {})["collections"])["avatar_history"]
     assert summary["comparable_membership"] is True, json.dumps(summary)
 
 
@@ -1348,7 +1369,7 @@ def test_migration_preserves_matching_published_bounds_across_refresh(conn: sqli
             EntitySectionCommit({}, collection_page=page, field_observation=ProfileFieldObservation(77, 4, 106, "rpc")),
             now=106,
         )
-    retained = cast(dict, read_profile(conn, 77, 42, 200, {"section": "avatar_history"})["page"])
+    retained = cast(dict, _read_profile(conn, 77, 42, 200, {"section": "avatar_history"})["page"])
     assert retained["source"] == "published" and retained["age_seconds"] == 100
     assert retained["observation_started_at"] == 90 and retained["observation_completed_at"] == 100
     assert retained["reported_count"] == 2 and retained["retained_unique_count"] == 2

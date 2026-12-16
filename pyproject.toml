@@ -337,7 +337,7 @@ pytest_add_cli_args = ["-q", "-p", "no:tach"]
 on_dependency_change = "rerun"
 
 [tool.mcp_telegram.suppressions]
-paths = ["src", "scripts", "tests", "deploy", "devtools", ".github"]
+paths = ["src", "scripts", "tests", "deploy", "devtools", ".github", "pyproject.toml", "Justfile"]
 
 [tool.mcp_telegram.suppressions.baseline]
 noqa = 637

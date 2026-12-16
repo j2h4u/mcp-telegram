@@ -19,8 +19,6 @@ import pytest
 from mcp_telegram.tools.reading import (
     ListMessages,
     SearchMessages,
-    _format_daemon_messages,
-    _format_search_results,
     list_messages,
     search_messages,
 )
@@ -109,27 +107,6 @@ def _dm_row(*, opts: _DMRowOptions | None = None, **kwargs: object) -> dict[str,
     if opts.dialog_name is not None:
         r["dialog_name"] = opts.dialog_name
     return r
-
-
-# ---------------------------------------------------------------------------
-# _format_daemon_messages kwarg-capture & pass-through (reading.py)
-# ---------------------------------------------------------------------------
-
-
-def test_format_daemon_messages_passes_read_state_and_dialog_type_to_format_messages():
-    """_format_daemon_messages threads kwargs into format_messages."""
-    with patch("mcp_telegram.tools.reading.format_messages") as mock_fmt:
-        mock_fmt.return_value = "rendered"
-        rs = _split_rs_inbox_unread()
-        _format_daemon_messages(
-            [_dm_row(message_id=1)],
-            read_state=rs,
-            dialog_type="User",
-        )
-        assert mock_fmt.called
-        kwargs = cast(dict[str, object], mock_fmt.call_args.kwargs)
-        assert kwargs.get("read_state") == rs
-        assert kwargs.get("dialog_type") == "User"
 
 
 # ---------------------------------------------------------------------------
@@ -267,78 +244,6 @@ async def test_list_messages_structures_dialog_type_read_state() -> None:
     read_state = cast(_ReadStateHeader, structured["read_state"])
     assert read_state["dialog_type"] == "User"
     assert read_state["state"] == _collapsed_rs()
-
-
-# ---------------------------------------------------------------------------
-# _format_search_results per-dialog header block
-# ---------------------------------------------------------------------------
-
-
-def test_format_search_results_prepends_per_dialog_header_block() -> None:
-    """read_state_per_dialog covering 2 DMs → header block with 2 entries precedes snippets."""
-    rows = [
-        _dm_row(message_id=1, dialog_id=111, dialog_name="Alice", text="hi A"),
-        _dm_row(message_id=2, dialog_id=222, dialog_name="Bob", text="hi B"),
-    ]
-    rs_map = {
-        111: _split_rs_inbox_unread(),
-        222: _collapsed_rs(),
-    }
-    out = _format_search_results(rows, "hi", global_mode=True, read_state_per_dialog=rs_map)
-    # Both dialogs' headers must appear
-    assert "[inbox: 2 unread from peer" in out
-    assert "[read-state: all caught up]" in out
-    # Header block precedes snippet lines
-    idx_header = min(out.find("[inbox:"), out.find("[read-state:"))
-    idx_snippet = out.find("(msg_id:")
-    assert idx_header >= 0
-    assert idx_snippet >= 0
-    assert idx_header < idx_snippet
-
-
-def test_format_search_results_no_inline_markers_on_snippet_lines() -> None:
-    """Documented trade-off: snippet lines do NOT get inline markers."""
-    rows = [
-        _dm_row(message_id=1, dialog_id=111, dialog_name="Alice", text="hit one"),
-        _dm_row(message_id=10, dialog_id=111, dialog_name="Alice", text="hit two"),
-    ]
-    rs_map = {111: _split_rs_inbox_unread()}
-    out = _format_search_results(rows, "hit", global_mode=True, read_state_per_dialog=rs_map)
-    # Locate the snippet region (after the header block). Then scan for markers.
-    snippet_start = out.find("(msg_id:")
-    assert snippet_start >= 0
-    snippet_region = out[snippet_start:]
-    for marker in [
-        "[I read up to here]",
-        "[unread by me]",
-        "[peer read up to here]",
-        "[unread by peer]",
-    ]:
-        assert marker not in snippet_region
-
-
-def test_format_search_results_skips_non_dm_in_header_block() -> None:
-    """Only DMs in read_state_per_dialog get header lines (non-DM dialog_ids absent)."""
-    rows = [
-        _dm_row(message_id=1, dialog_id=111, dialog_name="Alice"),
-        _dm_row(message_id=2, dialog_id=-100500, dialog_name="Channel X"),
-    ]
-    # Only DM 111 is in the map — non-DM absent per daemon contract.
-    rs_map = {111: _collapsed_rs()}
-    out = _format_search_results(rows, "hello", global_mode=True, read_state_per_dialog=rs_map)
-    # Exactly one header line (for DM 111)
-    assert out.count("[read-state: all caught up]") == 1
-    # Channel X has no header
-    assert "[inbox:" not in out
-    assert "[outbox:" not in out
-
-
-def test_format_search_results_backward_compat_without_read_state_per_dialog() -> None:
-    """Missing kwarg → renders identically to pre-39.3 behaviour."""
-    rows = [_dm_row(message_id=1, dialog_id=111, dialog_name="Alice")]
-    baseline = _format_search_results(rows, "hello", global_mode=True)
-    assert "[read-state:" not in baseline
-    assert "[inbox:" not in baseline
 
 
 # ---------------------------------------------------------------------------

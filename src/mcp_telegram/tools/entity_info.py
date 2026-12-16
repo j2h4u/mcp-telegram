@@ -224,12 +224,30 @@ def _restriction_payloads(restrictions: list[dict] | None, *, base_path: str) ->
     return payloads
 
 
-def _common_structured(data: dict, *, entity_id: int) -> dict[str, object]:
+@dataclass(frozen=True)
+class _EntityIdentity:
+    id: int
+    name: str | None
+    username: str | None
+
+
+def _entity_identity(data: dict, entity_id: int) -> _EntityIdentity:
+    raw_id = data.get("id", entity_id)
+    name = data.get("name")
+    username = data.get("username")
+    return _EntityIdentity(
+        id=raw_id if isinstance(raw_id, int) and not isinstance(raw_id, bool) else entity_id,
+        name=name if isinstance(name, str) else None,
+        username=username if isinstance(username, str) else None,
+    )
+
+
+def _common_structured(data: dict, *, identity: _EntityIdentity) -> dict[str, object]:
     about = data.get("about")
     return {
-        "id": data.get("id", entity_id),
-        "name": data.get("name"),
-        "username": data.get("username"),
+        "id": identity.id,
+        "name": identity.name,
+        "username": identity.username,
         "about": _content_field("common.about", about, "about") if about else None,
         "my_membership": data.get("my_membership") or {},
         "avatar_count": data.get("avatar_count"),
@@ -492,29 +510,63 @@ def _business_structured(data: dict) -> dict[str, object]:
     }
 
 
+@dataclass(frozen=True)
+class _UserProfileScalars:
+    kind: str | None
+    first_name: str | None
+    last_name: str | None
+    username: str | None
+    name: str | None
+    lang_code: str | None
+    verified: bool | None
+    premium: bool | None
+    bot: bool | None
+    scam: bool | None
+    fake: bool | None
+    restricted: bool | None
+
+
+def _user_profile_scalars(data: dict) -> _UserProfileScalars:
+    return _UserProfileScalars(
+        kind=cast(str | None, data.get("type")),
+        first_name=cast(str | None, data.get("first_name")),
+        last_name=cast(str | None, data.get("last_name")),
+        username=cast(str | None, data.get("username")),
+        name=cast(str | None, data.get("name")),
+        lang_code=cast(str | None, data.get("lang_code")),
+        verified=cast(bool | None, data.get("verified")),
+        premium=cast(bool | None, data.get("premium")),
+        bot=cast(bool | None, data.get("bot")),
+        scam=cast(bool | None, data.get("scam")),
+        fake=cast(bool | None, data.get("fake")),
+        restricted=cast(bool | None, data.get("restricted")),
+    )
+
+
 def _user_or_bot_structured(data: dict) -> dict[str, object]:
+    scalars = _user_profile_scalars(data)
     phone = data.get("phone")
     payload: dict[str, object] = {
-        "kind": data.get("type"),
+        "kind": scalars.kind,
         "identity": {
-            "first_name": data.get("first_name"),
-            "last_name": data.get("last_name"),
-            "username": data.get("username"),
+            "first_name": scalars.first_name,
+            "last_name": scalars.last_name,
+            "username": scalars.username,
             "extra_usernames": data.get("extra_usernames") or [],
-            "display_name": data.get("name"),
-            "lang_code": data.get("lang_code"),
+            "display_name": scalars.name,
+            "lang_code": scalars.lang_code,
             "status": data.get("status"),
             "emoji_status_id": data.get("emoji_status_id"),
             "birthday": data.get("birthday"),
             "personal_channel_id": data.get("personal_channel_id"),
         },
         "flags": {
-            "verified": data.get("verified"),
-            "premium": data.get("premium"),
-            "bot": data.get("bot"),
-            "scam": data.get("scam"),
-            "fake": data.get("fake"),
-            "restricted": data.get("restricted"),
+            "verified": scalars.verified,
+            "premium": scalars.premium,
+            "bot": scalars.bot,
+            "scam": scalars.scam,
+            "fake": scalars.fake,
+            "restricted": scalars.restricted,
         },
         "phone": {
             "value": phone,
@@ -557,9 +609,40 @@ def _contacts_subscribed_structured(data: dict) -> dict[str, object]:
     }
 
 
-def _community_common_structured(data: dict) -> dict[str, object]:
+@dataclass(frozen=True)
+class _CommunityScalars:
+    name: str | None
+    username: str | None
+    subscribers_count: int | None
+    linked_chat_id: int | None
+    pinned_msg_id: int | None
+    slow_mode_seconds: int | None
+    members_count: int | None
+    linked_broadcast_id: int | None
+    has_topics: bool | None
+    migrated_to: int | None
+    invite_link: str | None
+
+
+def _community_scalars(data: dict) -> _CommunityScalars:
+    return _CommunityScalars(
+        name=cast(str | None, data.get("name")),
+        username=cast(str | None, data.get("username")),
+        subscribers_count=cast(int | None, data.get("subscribers_count")),
+        linked_chat_id=cast(int | None, data.get("linked_chat_id")),
+        pinned_msg_id=cast(int | None, data.get("pinned_msg_id")),
+        slow_mode_seconds=cast(int | None, data.get("slow_mode_seconds")),
+        members_count=cast(int | None, data.get("members_count")),
+        linked_broadcast_id=cast(int | None, data.get("linked_broadcast_id")),
+        has_topics=cast(bool | None, data.get("has_topics")),
+        migrated_to=cast(int | None, data.get("migrated_to")),
+        invite_link=cast(str | None, data.get("invite_link")),
+    )
+
+
+def _community_common_structured(data: dict, scalars: _CommunityScalars) -> dict[str, object]:
     return {
-        "title": data.get("name"),
+        "title": scalars.name,
         "restrictions": _restriction_payloads(data.get("restrictions"), base_path="type_specific.restrictions"),
         "contacts_subscribed": _contacts_subscribed_structured(data),
         "membership": data.get("my_membership") or {},
@@ -567,50 +650,53 @@ def _community_common_structured(data: dict) -> dict[str, object]:
 
 
 def _channel_structured(data: dict) -> dict[str, object]:
+    scalars = _community_scalars(data)
     return {
         "kind": "channel",
         "classification": {
             "broadcast": True,
             "megagroup": False,
         },
-        **_community_common_structured(data),
-        "username": data.get("username"),
-        "subscribers_count": data.get("subscribers_count"),
-        "linked_chat_id": data.get("linked_chat_id"),
-        "pinned_msg_id": data.get("pinned_msg_id"),
-        "slow_mode_seconds": data.get("slow_mode_seconds"),
+        **_community_common_structured(data, scalars),
+        "username": scalars.username,
+        "subscribers_count": scalars.subscribers_count,
+        "linked_chat_id": scalars.linked_chat_id,
+        "pinned_msg_id": scalars.pinned_msg_id,
+        "slow_mode_seconds": scalars.slow_mode_seconds,
         "available_reactions": data.get("available_reactions"),
     }
 
 
 def _supergroup_structured(data: dict) -> dict[str, object]:
+    scalars = _community_scalars(data)
     return {
         "kind": "supergroup",
         "classification": {
             "broadcast": False,
             "megagroup": True,
-            "forum": data.get("has_topics"),
+            "forum": scalars.has_topics,
         },
-        **_community_common_structured(data),
-        "username": data.get("username"),
-        "members_count": data.get("members_count"),
-        "linked_broadcast_id": data.get("linked_broadcast_id"),
-        "slow_mode_seconds": data.get("slow_mode_seconds"),
-        "has_topics": data.get("has_topics"),
+        **_community_common_structured(data, scalars),
+        "username": scalars.username,
+        "members_count": scalars.members_count,
+        "linked_broadcast_id": scalars.linked_broadcast_id,
+        "slow_mode_seconds": scalars.slow_mode_seconds,
+        "has_topics": scalars.has_topics,
     }
 
 
 def _group_structured(data: dict) -> dict[str, object]:
+    scalars = _community_scalars(data)
     return {
         "kind": "group",
         "classification": {
             "broadcast": False,
             "megagroup": False,
         },
-        **_community_common_structured(data),
-        "members_count": data.get("members_count"),
-        "migrated_to": data.get("migrated_to"),
-        "invite_link": data.get("invite_link"),
+        **_community_common_structured(data, scalars),
+        "members_count": scalars.members_count,
+        "migrated_to": scalars.migrated_to,
+        "invite_link": scalars.invite_link,
         "omitted_type_specific_fields": [
             "available_reactions",
             "has_topics",
@@ -644,6 +730,9 @@ def _entity_structured_content(
     display_name: str,
     resolution: str,
 ) -> dict[str, object]:
+    identity = _entity_identity(data, entity_id)
+    if resolution in ("numeric_id", "exact_entity_id") and identity.name:
+        display_name = identity.name
     input_value = _entity_input_label(args)
     return {
         "resolved_query": {
@@ -657,7 +746,7 @@ def _entity_structured_content(
         "type": data.get("type", "unknown"),
         "completeness": data.get("completeness", "partial"),
         "sections": data.get("sections", {}),
-        "common": _common_structured(data, entity_id=entity_id),
+        "common": _common_structured(data, identity=identity),
         "avatar_history": data.get("avatar_history") or [],
         "type_specific": _type_specific_structured(data),
         "relationships": _relationships_structured(data),
@@ -1022,18 +1111,11 @@ async def _get_entity_info_within_budget(args: GetEntityInfo) -> ToolResult:
         return err
 
     data = response.get("data", {})
-    # Numeric-id path only: prefer the daemon-returned title, regardless of
-    # whether the lookup came from exact_entity_id or from parsing a numeric string.
-    display_name = lookup.display_name
-    if lookup.resolution in ("numeric_id", "exact_entity_id"):
-        resolved_name = data.get("name")
-        if resolved_name:
-            display_name = resolved_name
     structured_content = _entity_structured_content(
         args=args,
         data=data,
         entity_id=lookup.entity_id,
-        display_name=display_name,
+        display_name=lookup.display_name,
         resolution=lookup.resolution,
     )
     return structured_result(structured_content, result_count=1)

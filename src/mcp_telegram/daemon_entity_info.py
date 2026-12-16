@@ -78,6 +78,7 @@ from .entity_profile.ports import (
     UserAvatarHistoryPort,
     UserProfilePort,
 )
+from .entity_profile.reader import ProfileReadSelection
 from .entity_profile.refresh import (
     DurableRefreshSliceResult,
     DurableRefreshTerminal,
@@ -793,6 +794,7 @@ class DaemonEntityInfoService:
 
     def _get_entity_info(self, req: Mapping[str, object]) -> dict[str, object]:
         """Project persisted observations without initiating Telegram acquisition."""
+        selection = ProfileReadSelection(req.get("section"), req.get("cursor"), req.get("limit", 50))
         entity_id = self._extract_entity_id(req)
         if isinstance(entity_id, dict):
             return entity_id
@@ -804,7 +806,7 @@ class DaemonEntityInfoService:
                     "entity_profile_account_unavailable",
                     "The stored profile is not bound to the current account. Action: verify the daemon account binding.",
                 )
-            return self._local_profile_result(entity_id, stored.detail, stored.sections, now=now, req=req)
+            return self._local_profile_result(entity_id, stored.detail, stored.sections, now=now, selection=selection)
         identity = self._local_profile_identity(entity_id)
         if not identity:
             return self._error(
@@ -812,7 +814,7 @@ class DaemonEntityInfoService:
                 "No local observations exist for this entity. Action: use list_dialogs to select a known local entity.",
             )
         sections = self._unobserved_sections(identity)
-        return self._local_profile_result(entity_id, identity, sections, now=now, req=req)
+        return self._local_profile_result(entity_id, identity, sections, now=now, selection=selection)
 
     def _local_profile_result(
         self,
@@ -821,9 +823,9 @@ class DaemonEntityInfoService:
         sections: dict[str, dict[str, object]],
         *,
         now: int,
-        req: Mapping[str, object],
+        selection: ProfileReadSelection,
     ) -> dict[str, object]:
-        from .entity_profile.reader import read_common_chats, read_profile
+        from .entity_profile.reader import decode_profile_request, read_common_chats, read_profile
 
         result = self._progressive_result(entity_id, detail, sections, now=now)
         if isinstance(result.get("data"), dict):
@@ -841,13 +843,14 @@ class DaemonEntityInfoService:
                     "expected_version": None,
                     "observation_order": None,
                 }
-            if req.get("cursor") is not None or req.get("section") is not None:
+            if selection.cursor is not None or selection.section is not None:
                 return self._error(
                     "profile_selection_unavailable", "Account-bound local profile paging is unavailable."
                 )
             return result
         try:
-            projection = read_profile(self._deps.conn, owner, entity_id, now, req)
+            profile_request = decode_profile_request(selection)
+            projection = read_profile(self._deps.conn, owner, entity_id, now, profile_request)
         except (ValueError, TypeError) as exc:
             return self._error(
                 "invalid_profile_navigation", str(exc) + ". Action: restart the local selection without a cursor."

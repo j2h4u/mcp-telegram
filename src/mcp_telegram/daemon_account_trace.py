@@ -146,7 +146,17 @@ class _TraceAccountMessagesRequest:
     sent_before: object | None
     sent_after_ts: int | None
     sent_before_ts: int | None
-    coverage_bounds: dict[str, object]
+    navigation: object
+
+    def coverage_bounds(self) -> dict[str, object]:
+        return {
+            "view": self.view,
+            "limit": self.limit,
+            "exact_dialog_id": self.exact_dialog_id,
+            "exact_topic_id": self.exact_topic_id,
+            "sent_after": self.sent_after,
+            "sent_before": self.sent_before,
+        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -205,7 +215,6 @@ class _TraceAccountPayloadContext:
 @dataclasses.dataclass(frozen=True, slots=True)
 class _TraceScopeResolveRequest:
     deps: DaemonAccountTraceDeps
-    req: dict
     request: _TraceAccountMessagesRequest
     target_user_id: int
 
@@ -479,7 +488,7 @@ class DaemonAccountTraceService:
                 resolved_account,
                 gaps=[gap],
                 coverage_goal=request.coverage_goal,
-                coverage_bounds=request.coverage_bounds,
+                coverage_bounds=request.coverage_bounds(),
                 direct_chat_excluded=request.exact_dialog_id is None,
             ),
         }
@@ -542,7 +551,7 @@ class DaemonAccountTraceService:
                 "source": "sync_db",
                 "query_basis": "effective_sender_id_or_post_author_signature",
                 "coverage_goal": request.request.coverage_goal,
-                "coverage_bounds": request.request.coverage_bounds,
+                "coverage_bounds": request.request.coverage_bounds(),
                 "authorship_basis_counts": request.query_result.authorship_basis_counts,
                 "dialogs_considered_basis": request.coverage["dialogs_considered_basis"],
                 "post_author_aliases_considered": request.post_author_aliases,
@@ -884,7 +893,6 @@ class DaemonAccountTraceService:
         scope, scope_error = await _resolve_trace_account_scope(
             _TraceScopeResolveRequest(
                 deps=self._deps,
-                req=req,
                 request=request,
                 target_user_id=target_user_id,
             )
@@ -1361,14 +1369,6 @@ def _parse_trace_account_messages_request(req: dict) -> tuple[_TraceAccountMessa
     if sent_before is not None and sent_before_ts is None:
         return None, {"ok": False, "error": "invalid_time_bound", "message": "sent_before is invalid"}
 
-    coverage_bounds = {
-        "view": view,
-        "limit": limit,
-        "exact_dialog_id": exact_dialog_id,
-        "exact_topic_id": exact_topic_id,
-        "sent_after": sent_after,
-        "sent_before": sent_before,
-    }
     return (
         _TraceAccountMessagesRequest(
             view=view,
@@ -1382,7 +1382,7 @@ def _parse_trace_account_messages_request(req: dict) -> tuple[_TraceAccountMessa
             sent_before=sent_before,
             sent_after_ts=sent_after_ts,
             sent_before_ts=sent_before_ts,
-            coverage_bounds=coverage_bounds,
+            navigation=req.get("navigation"),
         ),
         None,
     )
@@ -1415,7 +1415,7 @@ async def _resolve_trace_account_scope(
     # A continuation token carries the scope captured by its first page. Do
     # not recompute channel linkage and silently change that pagination scope.
     signature_scope = None
-    if request.req.get("navigation") is None:
+    if request.request.navigation is None:
         signature_scope = await _resolve_trace_account_signature_scope(
             request.deps, exact_dialog_id, coverage_goal=request.request.coverage_goal
         )
@@ -1428,7 +1428,7 @@ async def _resolve_trace_account_scope(
         request,
         exact_dialog_id=exact_dialog_id,
         exact_topic_id=exact_topic_id,
-        decode_navigation=request.req.get("navigation"),
+        decode_navigation=request.request.navigation,
     )
     if navigation_scope is not None:
         applied_navigation = _apply_trace_navigation_scope(

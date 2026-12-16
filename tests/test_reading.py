@@ -17,7 +17,6 @@ from mcp_telegram.tools.reading import (
     SEARCH_MESSAGES_OUTPUT_SCHEMA,
     ListMessages,
     SearchMessages,
-    _format_search_results,
     _list_messages_structured_content,
     _list_messages_structured_messages,
     _list_messages_warnings,
@@ -213,94 +212,6 @@ def _row(
     if opts.dialog_name is not None:
         r["dialog_name"] = opts.dialog_name
     return r
-
-
-def test_search_snippet_uses_sender_first_name_when_present():
-    out = _format_search_results([_row(sender_id=42, sender_first_name="Alice")], "hello")
-    assert " Alice (msg_id:1)" in out
-
-
-def test_search_snippet_renders_unknown_user_with_id_when_name_missing():
-    out = _format_search_results([_row(sender_id=42, sender_first_name=None)], "hello")
-    assert " (unknown user 42) (msg_id:1)" in out
-
-
-def test_search_snippet_renders_system_when_is_service():
-    """Phase 39.1-02: 'System' requires is_service=1 (not just sender_id=None)."""
-    out = _format_search_results([_row(sender_id=None, sender_first_name=None, is_service=1)], "hello")
-    assert " System (msg_id:1)" in out
-
-
-def test_search_snippet_dm_outgoing_renders_self_label():
-    """DM outgoing (out=1, dialog_id>0, is_service=0) renders SELF_SENDER_LABEL."""
-    from mcp_telegram.formatter import SELF_SENDER_LABEL
-
-    out = _format_search_results(
-        [
-            _row(
-                sender_id=None,
-                sender_first_name=None,
-                out=1,
-                dialog_id=268071163,
-                is_service=0,
-                effective_sender_id=99999,
-            )
-        ],
-        "hello",
-    )
-    assert f" {SELF_SENDER_LABEL} (msg_id:1)" in out
-
-
-def test_search_snippet_dm_incoming_uses_first_name():
-    out = _format_search_results(
-        [
-            _row(
-                sender_id=None,
-                sender_first_name="Alice",
-                out=0,
-                dialog_id=268071163,
-                is_service=0,
-                effective_sender_id=268071163,
-            )
-        ],
-        "hello",
-    )
-    assert " Alice (msg_id:1)" in out
-
-
-def test_search_snippet_dm_incoming_unknown_uses_effective_sender_id():
-    out = _format_search_results(
-        [
-            _row(
-                sender_id=None,
-                sender_first_name=None,
-                out=0,
-                dialog_id=268071163,
-                is_service=0,
-                effective_sender_id=268071163,
-            )
-        ],
-        "hello",
-    )
-    assert " (unknown user 268071163) (msg_id:1)" in out
-
-
-def test_search_snippet_group_unknown_renders_unknown_user():
-    """Group unknown sender (no id anywhere) → '(unknown user)' no trailing id."""
-    out = _format_search_results(
-        [
-            _row(
-                sender_id=None,
-                sender_first_name=None,
-                out=0,
-                dialog_id=-100123,
-                is_service=0,
-                effective_sender_id=None,
-            )
-        ],
-        "hello",
-    )
-    assert " (unknown user) (msg_id:1)" in out
 
 
 def test_search_snippet_no_raw_question_mark_sender_fallback_in_source():
@@ -630,7 +541,7 @@ def test_list_messages_always_presents_selected_page_chronologically_with_reply_
     rows = [
         {
             "message_id": 3,
-            "sent_at": 1_700_000_120,
+            "sent_at": 1_700_000_060,
             "dialog_id": 123,
             "text": "newest reply",
             "sender_first_name": "Bob",
@@ -678,6 +589,20 @@ def test_list_messages_always_presents_selected_page_chronologically_with_reply_
     assert reply["reply_context_ref"] == {"msg_id": 2, "in_page": True, "context_included": False}
     assert "reply_context" not in reply
     assert "reply_to_msg_id" not in reply
+
+
+def test_reply_links_only_include_sent_parent_in_same_dialog():
+    rows = [
+        {"message_id": 1, "sent_at": 10, "dialog_id": 1},
+        {"message_id": 1, "sent_at": 10, "dialog_id": 2, "message_state": "scheduled"},
+        {"message_id": 2, "sent_at": 11, "dialog_id": 2, "reply_to_msg_id": 1},
+        {"message_id": 2, "sent_at": 11, "dialog_id": 1, "reply_to_msg_id": 1},
+    ]
+
+    messages = _list_messages_structured_messages(rows)
+
+    assert messages[2]["reply_context_ref"] == {"msg_id": 1, "in_page": False, "context_included": False}
+    assert messages[3]["reply_context_ref"] == {"msg_id": 1, "in_page": True, "context_included": False}
 
 
 def test_list_messages_structured_messages_include_content_metadata_and_all_read_markers():

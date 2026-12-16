@@ -2150,7 +2150,10 @@ class DaemonAPIServer:
 
     async def _get_unread_summary(self, req: dict[str, object]) -> dict:
         """Delegate the Dialog-projection unread overview to the read service."""
-        return await self._get_reading_service().get_unread_summary(cast(dict[str, object], req))
+        decoded = ReadingService.decode_unread_summary(req)
+        if isinstance(decoded, dict):
+            return decoded
+        return await self._get_reading_service().get_unread_summary(decoded)
 
     async def _list_folders(self, _req: dict[str, object]) -> dict:
         from .folders.commands import folder_catalog_owner, folder_catalog_version
@@ -2716,12 +2719,18 @@ class DaemonAPIServer:
         """Acquire unread facts and apply the MCP projection before Unix IPC."""
         from .inbox_projection import project_inbox_payload
 
-        if req.get("preview_chars") is None:
-            return dict(await self._get_reading_service().list_unread_messages(req))
-        options = _parse_inbox_projection_options(req)
-        if isinstance(options, dict):
-            return options
-        response = await self._get_reading_service().list_unread_messages(req)
+        options = None
+        if req.get("preview_chars") is not None:
+            parsed_options = _parse_inbox_projection_options(req)
+            if isinstance(parsed_options, dict):
+                return parsed_options
+            options = parsed_options
+        decoded = ReadingService.decode_inbox(req)
+        if isinstance(decoded, dict):
+            return dict(decoded)
+        response = await self._get_reading_service().list_unread_messages(decoded)
+        if options is None:
+            return dict(response)
         if response["ok"] is False:
             return dict(response)
         with timing_phase("response_shape"):

@@ -787,3 +787,19 @@ async def test_repeated_open_circuit_floor_refreshes_persisted_generation(clock:
     assert saved["protection"] == "flood_wait_circuit_open"
     assert saved["generation"] != first
     assert store.ledger().status()["generation"] == saved["generation"]
+
+
+def test_safety_record_view_accepts_legacy_record_and_rejects_invalid_floor(clock: Clock) -> None:
+    ledger = Store().ledger()
+    stored = copy.deepcopy(ledger._record)
+    stored["version"] = 1
+    stored.pop("methods")
+    view = telegram_rpc._decode_safety_record(stored, boot_id="boot-a")
+    assert view.scope.dc_id == 2
+    assert view.scope.key_id == 99
+    assert view.floor.same_boot
+    assert view.floor.until_utc == 0
+
+    cast(dict[str, object], stored["floor"])["until_utc"] = -1
+    with pytest.raises(ValueError, match="invalid Telegram safety receipt"):
+        telegram_rpc._decode_safety_record(stored, boot_id="boot-a")

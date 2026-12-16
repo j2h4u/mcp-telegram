@@ -19,9 +19,6 @@ from ..drafts.contracts import DraftCoverageFreshness, DraftCoveragePresence
 from ..errors import dialog_not_found_text
 from ..formatter import (
     _render_read_state_header,
-    format_messages,
-    frame_telegram_snippet,
-    resolve_sender_label,
 )
 from ..message_contracts import TOPIC_ATTRIBUTION_EXTRACTOR_VERSION
 from ..models import DialogType, ReadMessage
@@ -50,7 +47,7 @@ from .message_view import (
     project_message_view,
     project_read_markers,
 )
-from .search_hit import SEARCH_HIT_SCHEMA, extract_search_snippet, project_search_hit
+from .search_hit import SEARCH_HIT_SCHEMA, project_search_hit
 from .structured import (
     MESSAGE_LIFECYCLE_PROPERTIES,
     MESSAGE_LIFECYCLE_REQUIRED,
@@ -93,37 +90,26 @@ def _format_archived_warning(data: dict) -> str:
     return warning
 
 
-# ---------------------------------------------------------------------------
-# Text renderers for future non-MCP surfaces
-# ---------------------------------------------------------------------------
+@dataclass(frozen=True, slots=True)
+class _PageNavigation:
+    next_navigation: str | None
+    offset: int
 
 
-def _format_daemon_messages(
-    rows: list[dict],
-    *,
-    global_mode: bool = False,
-    read_state: dict | None = None,
-    dialog_type: str | None = None,
-) -> str:
-    """Format daemon row dicts into human-readable message text."""
-    if not rows:
-        return ""
+@dataclass(frozen=True, slots=True, order=True)
+class _MessageOrder:
+    has_time: bool
+    time: int
+    dialog_id: int
+    kind: int
+    identity: int | str
+    position: int
 
-    messages = [ReadMessage(**r) for r in rows]
-    reply_map: dict[int, ReadMessage] = {m.id: m for m in messages}
 
-    has_topics = any(m.topic_title for m in messages)
-    topic_name_getter = (lambda msg: msg.topic_title) if has_topics else None
-    line_prefix_getter = (lambda msg: f"[{msg.dialog_name or '?'}]") if global_mode else None
-
-    return format_messages(
-        messages,
-        reply_map=reply_map,
-        topic_name_getter=topic_name_getter,
-        line_prefix_getter=line_prefix_getter,
-        read_state=read_state,
-        dialog_type=dialog_type,
-    )
+@dataclass(frozen=True, slots=True)
+class _MessageIdentity:
+    dialog_id: int
+    message_id: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -669,6 +655,15 @@ def _read_messages_from_rows(rows: list[dict]) -> list[ReadMessage]:
     return [ReadMessage(**{key: value for key, value in row.items() if key in read_message_fields}) for row in rows]
 
 
+def _reply_links(messages: list[ReadMessage], sent: list[bool]) -> list[bool]:
+    identities = {
+        _MessageIdentity(message.dialog_id, message.id)
+        for message, is_sent in zip(messages, sent, strict=True)
+        if is_sent
+    }
+    return [_MessageIdentity(message.dialog_id, message.reply_to_msg_id or -1) in identities for message in messages]
+
+
 def _list_messages_structured_messages(
     rows: list[dict],
     *,
@@ -679,48 +674,45 @@ def _list_messages_structured_messages(
         return []
     sent_rows = [row for row in rows if row.get("message_state") != "draft"]
     messages = _read_messages_from_rows(sent_rows)
-    reply_map: dict[tuple[int, int], ReadMessage] = {
-        (message.dialog_id, message.id): message
-        for row, message in zip(sent_rows, messages, strict=True)
-        if row.get("message_state", "sent") == "sent"
-    }
+    reply_links = _reply_links(messages, [row.get("message_state", "sent") == "sent" for row in sent_rows])
     marker_by_message = project_read_markers(messages, read_state=read_state, dialog_type=dialog_type)
 
     structured: list[dict[str, object]] = []
-    structured_by_identity: dict[int, dict[str, object]] = {}
-    for row, message in zip(sent_rows, messages, strict=True):
+    sent_views: list[dict[str, object]] = []
+    for row, message, parent_in_page in zip(sent_rows, messages, reply_links, strict=True):
         marker_label, lifecycle = _list_message_render_metadata(row, message, marker_by_message)
-        reply_parent = reply_map.get((message.dialog_id, message.reply_to_msg_id or -1))
-        parent_in_page = reply_parent is not None
-        structured_by_identity[id(row)] = _list_message_structured_item(
-            message,
-            parent_in_page=parent_in_page,
-            read_marker=marker_label,
-            lifecycle=lifecycle,
+        sent_views.append(
+            _list_message_structured_item(
+                message,
+                parent_in_page=parent_in_page,
+                read_marker=marker_label,
+                lifecycle=lifecycle,
+            )
         )
+    sent_view_iter = iter(sent_views)
     for row in rows:
         if row.get("message_state") == "draft":
             structured.append(project_draft_message_view(row))
         else:
-            structured.append(structured_by_identity[id(row)])
+            structured.append(next(sent_view_iter))
     return structured
 
 
-def _chronological_message_rows(rows: list[dict]) -> list[dict]:
-    def message_tie_break(row: dict) -> tuple[int, int | str]:
-        if row.get("message_state") == "draft":
-            return (0, str(row.get("message_key") or ""))
-        return (1, int(row.get("message_id", row.get("msg_id")) or 0))
-
-    return sorted(
-        rows,
-        key=lambda row: (
-            0 if row.get("sent_at", row.get("draft_updated_at")) is None else 1,
-            int(row.get("sent_at") or row.get("draft_updated_at") or 0),
-            int(row.get("dialog_id") or 0),
-            message_tie_break(row),
-        ),
+def _message_order(row: dict, position: int) -> _MessageOrder:
+    is_draft = row.get("message_state") == "draft"
+    return _MessageOrder(
+        has_time=row.get("sent_at", row.get("draft_updated_at")) is not None,
+        time=int(row.get("sent_at") or row.get("draft_updated_at") or 0),
+        dialog_id=int(row.get("dialog_id") or 0),
+        kind=0 if is_draft else 1,
+        identity=str(row.get("message_key") or "") if is_draft else int(row.get("message_id", row.get("msg_id")) or 0),
+        position=position,
     )
+
+
+def _chronological_message_rows(rows: list[dict]) -> list[dict]:
+    order = sorted(_message_order(row, position) for position, row in enumerate(rows))
+    return [rows[item.position] for item in order]
 
 
 def _list_messages_structured_read_state(data: dict) -> dict[str, object] | None:
@@ -1133,58 +1125,6 @@ def _search_structured_content(ctx: _SearchStructuredContentContext) -> dict[str
         "next_navigation": ctx.next_navigation,
         "result_count_semantics": "count is the number of search hits returned in this response page",
     }
-
-
-def _format_search_results(
-    rows: list[dict],
-    query: str,
-    *,
-    global_mode: bool = False,
-    read_state_per_dialog: dict[int, dict] | None = None,
-) -> str:
-    """Format search result rows as compact snippet lines with msg_id anchors."""
-    if not rows:
-        return ""
-    header_lines = _search_read_state_header_lines(rows, read_state_per_dialog)
-    lines = [_format_search_result_row(row, query, global_mode=global_mode) for row in rows]
-    if header_lines:
-        return "\n".join(header_lines + lines)
-    return "\n".join(lines)
-
-
-def _search_read_state_header_lines(
-    rows: list[dict],
-    read_state_per_dialog: dict[int, dict] | None,
-) -> list[str]:
-    if not read_state_per_dialog:
-        return []
-    seen: dict[int, str | None] = {}
-    for row in rows:
-        dialog_id = row.get("dialog_id")
-        if dialog_id is None or dialog_id in seen:
-            continue
-        seen[dialog_id] = row.get("dialog_name")
-    now_unix = int(datetime.now(tz=UTC).timestamp())
-    lines: list[str] = []
-    for dialog_id, dialog_name in seen.items():
-        read_state = read_state_per_dialog.get(dialog_id)
-        if read_state is None:
-            continue
-        state_lines = _render_read_state_header(read_state, DialogType.USER.value, now_unix)
-        if state_lines:
-            lines.append(f"# {dialog_name or dialog_id}:")
-            lines.extend(state_lines)
-    return lines
-
-
-def _format_search_result_row(row: dict, query: str, *, global_mode: bool) -> str:
-    message_id = row["message_id"]
-    sent_at = row.get("sent_at") or 0
-    timestamp = datetime.fromtimestamp(int(sent_at), tz=UTC).strftime("%Y-%m-%d %H:%M")
-    sender = resolve_sender_label(row)
-    snippet = frame_telegram_snippet(extract_search_snippet(row.get("text"), query))
-    dialog_prefix = f"[{row.get('dialog_name') or '?'}] " if global_mode else ""
-    return f"{dialog_prefix}{timestamp} {sender} (msg_id:{message_id}): {snippet}"
 
 
 # ---------------------------------------------------------------------------
@@ -1765,7 +1705,7 @@ async def list_messages(args: ListMessages) -> ToolResult:
 
     data = response.get("data", {})
     rows = data.get("messages", [])
-    next_nav = data.get("next_navigation")
+    navigation = _PageNavigation(next_navigation=data.get("next_navigation"), offset=0)
 
     structured_content = _list_messages_structured_content(
         _ListMessagesStructuredContentContext(
@@ -1777,14 +1717,14 @@ async def list_messages(args: ListMessages) -> ToolResult:
             sender_name=request_context.sender_name,
             topic_id=resolved_topic_id,
             direction=request_context.direction,
-            next_navigation=next_nav,
+            next_navigation=navigation.next_navigation,
         )
     )
     return structured_result(
         structured_content,
         result_count=len(rows),
         has_filter=request_context.has_filter,
-        has_cursor=request_context.has_cursor or bool(next_nav),
+        has_cursor=request_context.has_cursor or bool(navigation.next_navigation),
     )
 
 
@@ -1921,7 +1861,7 @@ async def search_messages(args: SearchMessages) -> ToolResult:
 
     data = response.get("data", {})
     rows = data.get("messages", [])
-    next_nav = data.get("next_navigation")
+    navigation = _PageNavigation(next_navigation=data.get("next_navigation"), offset=data.get("offset", 0))
     structured_content = _search_structured_content(
         _SearchStructuredContentContext(
             args=args,
@@ -1930,8 +1870,8 @@ async def search_messages(args: SearchMessages) -> ToolResult:
             dialog_id=request_context.dialog_id,
             dialog_label=request_context.dialog_label,
             global_mode=request_context.global_mode,
-            offset=data.get("offset", 0),
-            next_navigation=next_nav,
+            offset=navigation.offset,
+            next_navigation=navigation.next_navigation,
         )
     )
 
@@ -1947,5 +1887,5 @@ async def search_messages(args: SearchMessages) -> ToolResult:
         structured_content,
         result_count=len(rows),
         has_filter=True,
-        has_cursor=args.navigation is not None or bool(next_nav),
+        has_cursor=args.navigation is not None or bool(navigation.next_navigation),
     )
