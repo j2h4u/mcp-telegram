@@ -180,6 +180,7 @@ from .telegram_rpc_scheduler import (
     rpc_attempt_budget,
     rpc_scope,
 )
+from .telegram_session_storage import is_session_full, probe_session_write
 from .telegram_transport import (
     GuardedConnectionTcpFull,
     GuardedMTProtoSender,
@@ -6950,8 +6951,10 @@ class TelegramRpcGate(TelegramClient):
 
     async def maintain_auto_resume(self) -> bool:
         """Observe local receipts; only the normal next lifecycle may consume a trial."""
-        if self._scheduler_shutdown is not None or self._owned_disconnect is not None:
+        if self._scheduler_shutdown is not None:
             return False
+        if self._owned_disconnect is not None:
+            return await self._session_full_restart_ready(self._owned_disconnect)
         ledger = self._ensure_safety_ledger()
         if not self._startup_safety_prepared:
             self.observe_auto_resume(RecoveryStage.GUARD, RecoveryObservationEvent.STARTUP_UNPREPARED)
@@ -6965,6 +6968,21 @@ class TelegramRpcGate(TelegramClient):
             return await self._maintain_auto_failure(ledger)
         await self._maintain_auto_resume_stability(ledger)
         return False
+
+    async def _session_full_restart_ready(self, disconnect: asyncio.Task[None]) -> bool:
+        error = self._updates_error
+        session = self.session
+        if (
+            not disconnect.done()
+            or disconnect.cancelled()
+            or self._shutdown_requested()
+            or self._logout_mode
+            or self._authentication_mode
+        ):
+            return False
+        if not is_session_full(error) or type(session) is not SQLiteSession or session.filename == ":memory:":
+            return False
+        return await asyncio.to_thread(probe_session_write, session)
 
     async def _maintain_auto_failure(self, ledger: TelegramRpcSafetyLedger) -> bool:
         self._reset_auto_resume_stability()
