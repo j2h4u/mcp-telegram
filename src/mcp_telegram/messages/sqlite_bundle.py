@@ -520,6 +520,20 @@ def _note_new_message_keys(projected: Sequence[_message_contracts.ExtractedMessa
         note_activity_fact_change(dialog_id)
 
 
+def _normalize_saved_message(
+    item: _message_contracts.ExtractedMessage, account_id: int | None
+) -> _message_contracts.ExtractedMessage:
+    # Match Telethon's initialization of unforwarded messages to ourselves.
+    if (
+        account_id is not None
+        and item.message.dialog_id == account_id
+        and not item.message.out
+        and item.forward is None
+    ):
+        return replace(item, message=replace(item.message, out=1))
+    return item
+
+
 def insert_messages_with_fts(  # noqa: PLR0913
     conn: sqlite3.Connection,
     extracted: Sequence[_message_contracts.ExtractedMessage],
@@ -533,6 +547,9 @@ def insert_messages_with_fts(  # noqa: PLR0913
     accepted = _accepted_message_bundles(conn, extracted, reaction_source)
     if not accepted:
         return MessageWriteResult(0, MembershipSignalCounts())
+    if any(item.message.dialog_id > 0 and item.message.out == 0 and item.forward is None for item in accepted):
+        account_id = bound_profile_account(conn)
+        accepted = [_normalize_saved_message(item, account_id) for item in accepted]
     if reaction_source != ReactionAggregateSource.MESSAGE_EDIT:
         accepted = [_preserve_stored_rich(conn, item) for item in accepted]
     accepted = [_preserve_newer_received_media(conn, item) for item in accepted]
@@ -619,6 +636,16 @@ def persist_received_messages(  # noqa: PLR0913 - original request fence belongs
         raise ReceivedMessageScopeChangedError
     accepted = 0
     for received in messages:
+        if (
+            received.bundle.message.dialog_id == scope.scope.account_id
+            and received.outgoing is False
+            and received.bundle.forward is None
+        ):
+            received = replace(
+                received,
+                bundle=_normalize_saved_message(received.bundle, scope.scope.account_id),
+                outgoing=True,
+            )
         if not _received_message_eligible(
             conn, received, observation_order, expected_dialog_id, (revalidated_access, requested_history)
         ):

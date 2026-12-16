@@ -1918,14 +1918,9 @@ async def _prime_runtime(ctx: _SyncMainContext) -> None:
     ctx.api_server.startup_detail = "refreshing Telegram folders"
     ctx.coordinator.offer(DemandKind.FOLDER_SNAPSHOT)
 
-    # Post-v10 runtime backfill: mark historical outgoing DM rows as out=1
-    # using sender_id=self_id (the authoritative signal). Pure-SQL v10
-    # migration can only match sender_id IS NULL, but re-ingestion after
-    # Phase 39.1 typically populates sender_id with the real peer/self
-    # values — so the NULL-sender shape is rare in practice. This daemon
-    # step closes the gap once self_id is known. Idempotent via out=0.
+    # Normalize old DM direction once the durable account identity is known.
     try:
-        count = await ctx.writer.run(lambda conn: _backfill_outgoing_dm(conn, ctx.api_server.self_id))
+        count = await ctx.writer.run(lambda conn: _backfill_outgoing_dm(conn, identity.account_id))
         if count > 0:
             logger.info("backfilled out=1 on %d historical outgoing DM rows", count)
     except Exception:
@@ -1937,11 +1932,25 @@ async def _prime_runtime(ctx: _SyncMainContext) -> None:
     logger.info("daemon ready — serving requests on %s", ctx.socket_path)
 
 
-def _backfill_outgoing_dm(conn: sqlite3.Connection, self_id: int | None) -> int:
+def _backfill_outgoing_dm(conn: sqlite3.Connection, self_id: int) -> int:
     with write_transaction(conn):
-        return conn.execute(
-            "UPDATE messages SET out = 1 WHERE out = 0 AND dialog_id > 0 AND sender_id = ?", (self_id,)
+        if bound_profile_account(conn) != self_id:
+            raise ValueError("outgoing normalization requires the bound account")
+        receipt = conn.execute("SELECT value FROM daemon_state WHERE key='outgoing_dm_normalized_v1'").fetchone()
+        if receipt is not None and receipt[0] == str(self_id):
+            return 0
+        count = conn.execute(
+            "UPDATE messages SET out = 1 WHERE out = 0 AND dialog_id > 0 AND sender_id = ? "
+            "AND (dialog_id != ? OR NOT EXISTS (SELECT 1 FROM message_forwards f "
+            "WHERE f.dialog_id = messages.dialog_id AND f.message_id = messages.message_id))",
+            (self_id, self_id),
         ).rowcount
+        conn.execute(
+            "INSERT INTO daemon_state(key,value) VALUES('outgoing_dm_normalized_v1',?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (str(self_id),),
+        )
+        return count
 
 
 def _offer_startup_demands(ctx: _SyncMainContext) -> None:
