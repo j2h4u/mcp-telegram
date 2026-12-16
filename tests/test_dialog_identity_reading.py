@@ -84,9 +84,9 @@ def test_inbox_selects_and_labels_with_one_canonical_identity_batch(
     assert len(identities_reads) == 1
     assert counts == {-1001: 1}
     assert len(entries) == 1
-    assert entries[0]["display_name"] == "ИИ Лаборатория"
-    assert entries[0]["display_name_source"] == "name"
-    assert entries[0]["category"] is DialogType.SUPERGROUP
+    assert entries[0].display_name == "ИИ Лаборатория"
+    assert entries[0].display_name_source == "name"
+    assert entries[0].category is DialogType.SUPERGROUP
 
 
 def test_missing_dialog_name_keeps_numeric_display_provenance(
@@ -102,10 +102,10 @@ def test_missing_dialog_name_keeps_numeric_display_provenance(
 
     entries, _counts = ReadingService._collect_unread_dialogs(cast(ReadingService, service), 100)
 
-    assert entries[0]["display_name"] == "-1003"
-    assert entries[0]["display_name_source"] == "numeric"
-    assert entries[0]["category"] is DialogType.SUPERGROUP
-    assert entries[0]["name_unavailable_reason"] == "name_not_available"
+    assert entries[0].display_name == "-1003"
+    assert entries[0].display_name_source == "numeric"
+    assert entries[0].category is DialogType.SUPERGROUP
+    assert entries[0].name_unavailable_reason == "name_not_available"
 
 
 def test_inbox_uses_persisted_dialog_mention_count(
@@ -122,7 +122,7 @@ def test_inbox_uses_persisted_dialog_mention_count(
 
     entries, _counts = ReadingService._collect_unread_dialogs(cast(ReadingService, service), 100)
 
-    assert entries[0]["unread_mentions_count"] == 2
+    assert entries[0].unread_mentions_count == 2
 
 
 def test_unread_summary_uses_canonical_bundle_without_entities(
