@@ -2169,3 +2169,56 @@ async def test_known_folder_reference_is_inspectable_before_metadata() -> None:
     finally:
         await service.shutdown()
         conn.close()
+
+
+@pytest.mark.parametrize("listing_account, expected_type", [(42, "supergroup"), (43, None)])
+async def test_directory_only_identity_respects_account(listing_account: int, expected_type: str | None) -> None:
+    conn = sqlite3.connect(":memory:")
+    _apply_migrations(conn)
+    conn.execute("INSERT INTO dialogs(dialog_id,type) VALUES(-100123,'supergroup')")
+    conn.execute(
+        "INSERT INTO dialog_listing_observations(account_id,dialog_id,state,source,observed_at,generation) "
+        "VALUES(?,-100123,'returned','completed_directory',1,1)",
+        (listing_account,),
+    )
+    conn.commit()
+    service = _test_service(conn, limits=RefreshLimits(), account_id=42)
+    service._deps = replace(service._deps, self_id=42)
+    try:
+        response = await service.get_entity_info({"entity_id": -100123})
+        if expected_type is None:
+            assert response["error"] == "entity_not_observed"
+        else:
+            assert response["ok"] is True
+            assert cast(dict[str, object], response["data"])["type"] == expected_type
+    finally:
+        await service.shutdown()
+        conn.close()
+
+
+@pytest.mark.parametrize("name, expected_name", [("Retained name", "Retained name"), (None, "Directory name")])
+async def test_directory_type_completes_named_unknown_entity(name: str | None, expected_name: str) -> None:
+    conn = sqlite3.connect(":memory:")
+    _apply_migrations(conn)
+    conn.execute("INSERT INTO dialogs(dialog_id,type,name) VALUES(-100123,'supergroup','Directory name')")
+    conn.execute(
+        "INSERT INTO entities(id,type,name,username,updated_at) VALUES(-100123,'unknown',?,'retained',1)",
+        (name,),
+    )
+    conn.execute(
+        "INSERT INTO dialog_listing_observations(account_id,dialog_id,state,source,observed_at,generation) "
+        "VALUES(42,-100123,'returned','completed_directory',1,1)"
+    )
+    conn.commit()
+    service = _test_service(conn, limits=RefreshLimits(), account_id=42)
+    service._deps = replace(service._deps, self_id=42)
+    try:
+        response = await service.get_entity_info({"entity_id": -100123})
+        assert response["ok"] is True
+        data = cast(dict[str, object], response["data"])
+        assert data["type"] == "supergroup"
+        assert data["name"] == expected_name
+        assert data["username"] == "retained"
+    finally:
+        await service.shutdown()
+        conn.close()

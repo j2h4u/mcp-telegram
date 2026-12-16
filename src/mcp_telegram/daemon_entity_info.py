@@ -32,7 +32,8 @@ from .contacts.intake import track_contact
 from .contacts.state import read_contact_command_state
 from .demand_wiring import DemandOfferSink, offer_durable_demand
 from .dialog_directory import apply_realtime_eligibility
-from .dialog_identity import capture_identity_baseline, publish_supplied_identities
+from .dialog_identity import capture_identity_baseline, publish_supplied_identities, read_dialog_identities
+from .dialog_identity_contracts import DialogIdentity
 from .entity_profile.contracts import (
     CHANNEL_CONTACT_UNSUPPORTED_REASON,
     CHANNEL_CONTACT_UNSUPPORTED_RPC_CODE,
@@ -906,20 +907,43 @@ class DaemonEntityInfoService:
         identity = self._profiles.read_identity(entity_id)
         if identity.get("type") not in (None, DialogType.UNKNOWN.value):
             return identity
-        if any(isinstance(value, str) and value.strip() for value in (identity.get("name"), identity.get("username"))):
-            return identity
         scope = self._capture_pair_scope()
         account_id = self._deps.self_id if scope is None else scope.account_id
-        if (
-            account_id is not None
-            and self._profile_owner_matches(account_id)
-            and self._deps.conn.execute(
-                "SELECT 1 FROM folder_peer_references WHERE account_id=? AND dialog_id=?", (account_id, entity_id)
-            ).fetchone()
-            is not None
-        ):
-            return {"id": entity_id, "type": DialogType.UNKNOWN.value, **identity}
+        if account_id is not None and self._profile_owner_matches(account_id):
+            directory = self._listed_directory_identity(entity_id, account_id)
+            if directory:
+                return self._serialize_directory_identity(identity, directory)
+            if (
+                self._deps.conn.execute(
+                    "SELECT 1 FROM folder_peer_references WHERE account_id=? AND dialog_id=?", (account_id, entity_id)
+                ).fetchone()
+                is not None
+            ):
+                return {"id": entity_id, "type": DialogType.UNKNOWN.value, **identity}
+        if any(isinstance(value, str) and value.strip() for value in (identity.get("name"), identity.get("username"))):
+            return identity
         return {}
+
+    @staticmethod
+    def _serialize_directory_identity(identity: dict[str, object], directory: DialogIdentity) -> dict[str, object]:
+        return {
+            **identity,
+            "id": directory.dialog_id,
+            "type": directory.dialog_type.value,
+            "name": identity.get("name") if identity.get("name") is not None else directory.name,
+            "username": identity.get("username") if identity.get("username") is not None else directory.username,
+        }
+
+    def _listed_directory_identity(self, entity_id: int, account_id: int) -> DialogIdentity | None:
+        if (
+            self._deps.conn.execute(
+                "SELECT 1 FROM dialog_listing_observations WHERE account_id=? AND dialog_id=?", (account_id, entity_id)
+            ).fetchone()
+            is None
+        ):
+            return None
+        directory = read_dialog_identities(self._deps.conn, [entity_id])[entity_id]
+        return None if directory.dialog_type is DialogType.UNKNOWN else directory
 
     def _unobserved_sections(self, identity: Mapping[str, object]) -> dict[str, dict[str, object]]:
         raw_type = identity.get("type")
