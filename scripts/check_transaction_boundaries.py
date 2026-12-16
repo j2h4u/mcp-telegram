@@ -87,6 +87,7 @@ _SYNC_DB_BOOTSTRAP_TRANSACTIONS = frozenset(
 )
 
 CONNECT_EXCEPTIONS: dict[Path, frozenset[str]] = {
+    Path("telegram_session_storage.py"): frozenset({"probe_session_write"}),
     Path("sync_db.py"): frozenset({"_open_sync_db"}),
     Path("event_recovery.py"): frozenset({"recover_events"}),
     Path("__init__.py"): frozenset({"feedback_list"}),

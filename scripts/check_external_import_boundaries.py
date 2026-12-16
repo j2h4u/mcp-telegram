@@ -27,6 +27,7 @@ ALLOWED_IMPORTER_PATHS: Mapping[str, frozenset[str]] = {
     "subprocess": frozenset(),
     "sqlite3": frozenset(
         {
+            "telegram_session_storage.py",  # Telethon session storage recovery probe.
             "chat_export_checkpoint.py",  # Durable export sidecar; separate from the daemon archive.
             "chat_export_identity.py",  # Temporary export identity index; never writes the daemon archive.
             "chat_export.py",  # Finite read-only operations through the daemon-owned RPC client.
@@ -146,6 +147,7 @@ ALLOWED_IMPORTER_PATHS: Mapping[str, frozenset[str]] = {
     ),
     "telethon": frozenset(
         {
+            "telegram_session_storage.py",  # Telethon session storage recovery probe.
             "chat_export.py",  # Finite read-only operations through the daemon-owned RPC client.
             "activity_peer_resolve.py",
             "channel_full_siblings.py",
