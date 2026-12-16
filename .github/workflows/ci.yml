@@ -217,7 +217,9 @@ jobs:
           python-version: "3.15.3"
 
       - name: Isolated Docker smoke
-        run: just gate-runtime-smoke
+        run: |
+          python_image=$(awk '$1 == "FROM" && $2 ~ /^python:/ { print $2; exit }' deploy/Dockerfile)
+          just gate-runtime-smoke "$python_image=docker-image://mirror.gcr.io/library/$python_image"
 
   ci:
     if: always()

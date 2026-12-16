@@ -238,14 +238,19 @@ gate-deps-vuln:
     uv export --locked --all-groups --no-emit-project --no-emit-workspace --no-emit-local --no-header --no-annotate --no-editable > "$tmp"
     uv run pip-audit -r "$tmp" --strict --no-deps --disable-pip
 
-# Isolated Docker smoke, without touching the installed service.
-gate-runtime-smoke:
+# Isolated Docker smoke. An optional build context lets CI fetch the pinned base from a mirror.
+gate-runtime-smoke base_context="":
     #!/usr/bin/env bash
     set -euo pipefail
     docker compose --env-file /dev/null -f deploy/docker-compose.yml config --quiet --no-interpolate
     image="mcp-telegram:qa-smoke-$$-$RANDOM"
     trap 'docker image rm "$image" >/dev/null || true' EXIT
-    docker build -f deploy/Dockerfile -t "$image" .
+    base_context={{quote(base_context)}}
+    build_options=()
+    if [[ -n "$base_context" ]]; then
+        build_options=(--build-context "$base_context")
+    fi
+    docker build "${build_options[@]}" -f deploy/Dockerfile -t "$image" .
     python3 scripts/check_docker_smoke.py "$image"
 
 # Complete local qualification without deployment.
