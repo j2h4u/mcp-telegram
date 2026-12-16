@@ -2834,3 +2834,42 @@ async def test_directory_publication_offers_full_sync_only_after_completion(tmp_
             assert offered == ([DemandKind.FULL_SYNC_PAGE] if index == 2 else [])
     finally:
         conn.close()
+
+
+@pytest.mark.asyncio
+async def test_raw_directory_saved_message_retains_outgoing_direction(tmp_path: Path) -> None:
+    db_path = tmp_path / "sync.db"
+    ensure_sync_schema(db_path)
+    dialog = _dialog(100, 8)
+    dialog.notify_settings = types.PeerNotifySettings(mute_until=datetime(2027, 1, 1, tzinfo=UTC))
+    directory = CanonicalDialogDirectory(
+        _FakeClient([_pinned_response(), _pinned_response(), _response([dialog])]),
+        db_path,
+        asyncio.Event(),
+        writer=_writer(db_path),
+    )
+    await directory.bind_account_id(100)
+    conn = _open_sync_db(db_path)
+    try:
+        with write_transaction(conn):
+            conn.execute("INSERT INTO synced_dialogs(dialog_id,status) VALUES (100,'synced')")
+            conn.execute("INSERT INTO full_history_enrollment(dialog_id,enabled,updated_at) VALUES (100,1,0)")
+            conn.execute("INSERT INTO messages(dialog_id,message_id,sent_at,out) VALUES (100,8,1,1)")
+    finally:
+        conn.close()
+    for _ in range(3):
+        await directory.run_slice()
+    conn = _open_sync_db(db_path)
+    try:
+        assert conn.execute("SELECT out FROM messages WHERE dialog_id=100 AND message_id=8").fetchone() == (1,)
+        order = conn.execute(
+            "SELECT observation_order FROM message_observations WHERE dialog_id=100 AND message_id=8"
+        ).fetchone()
+        facts = conn.execute(
+            "SELECT field,observation_order FROM dialog_fact_observations WHERE dialog_id=100 "
+            "AND field IN ('archived','mute_until') ORDER BY field"
+        ).fetchall()
+        assert order is not None
+        assert facts == [("archived", order[0]), ("mute_until", order[0])]
+    finally:
+        conn.close()
