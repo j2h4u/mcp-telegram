@@ -366,10 +366,10 @@ class DialogLightReconciliationDemandAdapter:
         """Select dirty work from the supplied read-only snapshot connection."""
         del now
         rows = cast(
-            list[tuple[int, int, int]],
+            Iterator[tuple[int, int, int]],
             conn.execute(
                 "SELECT dialog_id,revision,identity_revision FROM dialogs WHERE needs_refresh=1 AND NOT EXISTS (SELECT 1 FROM synced_dialogs sd WHERE sd.dialog_id=dialogs.dialog_id AND sd.status='access_lost') ORDER BY dialog_id"
-            ).fetchall(),
+            ),
         )
         for dialog_id, revision, identity_revision in rows:
             selected = WorkRevision(

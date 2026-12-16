@@ -2156,30 +2156,50 @@ class DaemonAPIServer:
         return await self._get_reading_service().get_unread_summary(decoded)
 
     async def _list_folders(self, _req: dict[str, object]) -> dict:
-        from .folders.commands import folder_catalog_owner, folder_catalog_version
+        from .folders.commands import folder_catalog_identity, folder_catalog_owner
 
         scope = self._auth_scope
         if scope is None or self.self_id != scope.account_id:
             return self._directory_account_unverified("The connected account is not verified.")
-        owner = folder_catalog_owner(self._conn)
-        if owner is not None and owner != scope.account_id:
+
+        def owner_matches(conn: sqlite3.Connection) -> bool:
+            owner = folder_catalog_owner(conn)
+            return owner is None or owner == scope.account_id
+
+        if self._sync_db_path is None:
+            owner_verified = owner_matches(self._conn)
+        else:
+            owner_verified = cast(bool, await self._run_local_read(lambda: self._read_local_snapshot(owner_matches)))
+        if not self._directory_scope_current(scope):
+            return self._directory_account_unverified("The connected account changed during the read.")
+        if not owner_verified:
             return self._directory_account_unverified("The retained folder catalog belongs to a different account.")
         await self._reproject_due_folder_memberships()
-        response = {
-            "ok": True,
-            "data": {
-                "account_id": scope.account_id,
-                "catalog_version": folder_catalog_version(self._conn, scope.account_id),
-                "folders": folder_summaries(self._conn, account_id=scope.account_id),
-                "directory_coverage": read_dialog_directory_coverage(self._conn).to_wire(),
-                "folder_snapshot": folder_snapshot(
-                    self._conn,
-                    stale_after_seconds=self._policy.folder_snapshot_stale_after_seconds,
-                    account_id=scope.account_id,
-                ),
-            },
-        }
-        if self._auth_scope != scope or self.self_id != scope.account_id:
+
+        def read(conn: sqlite3.Connection) -> dict:
+            owner, version = folder_catalog_identity(conn, scope.account_id)
+            if owner is not None and owner != scope.account_id:
+                return self._directory_account_unverified("The retained folder catalog belongs to a different account.")
+            return {
+                "ok": True,
+                "data": {
+                    "account_id": scope.account_id,
+                    "catalog_version": version,
+                    "folders": folder_summaries(conn, account_id=scope.account_id),
+                    "directory_coverage": read_dialog_directory_coverage(conn).to_wire(),
+                    "folder_snapshot": folder_snapshot(
+                        conn,
+                        stale_after_seconds=self._policy.folder_snapshot_stale_after_seconds,
+                        account_id=scope.account_id,
+                    ),
+                },
+            }
+
+        if self._sync_db_path is None:
+            response = read(self._conn)
+        else:
+            response = cast(dict, await self._run_local_read(lambda: self._read_local_snapshot(read)))
+        if not self._directory_scope_current(scope):
             return self._directory_account_unverified("The connected account changed during the read.")
         return response
 

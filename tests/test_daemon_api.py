@@ -1963,7 +1963,11 @@ async def test_list_dialogs_serves_preserved_folder_snapshot_without_refresh(tmp
 
 
 @pytest.mark.asyncio
-async def test_list_folders_includes_canonical_directory_coverage(tmp_path: Path) -> None:
+async def test_list_folders_includes_canonical_directory_coverage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mcp_telegram.folders.sqlite_repository import SQLiteFolderSnapshotRepository
+
     db_path = tmp_path / "sync.db"
     ensure_sync_schema(db_path)
     conn = _register_sqlite_connection(sqlite3.connect(db_path))
@@ -1972,10 +1976,20 @@ async def test_list_folders_includes_canonical_directory_coverage(tmp_path: Path
     server.self_id = 42
     await server._publish_auth_scope(TelegramAuthScope(AUTH_SCOPE_VERSION, 42, 2, 99))
 
+    calls = 0
+    original = SQLiteFolderSnapshotRepository.read_catalog_version
+
+    def counted(repository: SQLiteFolderSnapshotRepository) -> tuple[int | None, int, str | None, bool]:
+        nonlocal calls
+        calls += 1
+        return original(repository)
+
+    monkeypatch.setattr(SQLiteFolderSnapshotRepository, "read_catalog_version", counted)
     with patch("mcp_telegram.dialog_directory_coverage.time.time", return_value=1700000000):
-        result = await server._list_folders({})
+        result = await server._dispatch({"method": "list_folders"})
         expected = read_dialog_directory_coverage(conn).to_wire()
 
+    assert calls == 1
     assert result["ok"] is True
     data = cast(dict[str, object], _response_data(result))
     assert data["directory_coverage"] == expected
@@ -1983,7 +1997,114 @@ async def test_list_folders_includes_canonical_directory_coverage(tmp_path: Path
     assert snapshot["generation"] == 1 and snapshot["completed_at"] == 1
     assert snapshot["status"] == "unavailable" and snapshot["complete"] is False
     folders = cast(list[dict[str, object]], data["folders"])
+    assert len(folders) == 1 and folders[0]["dialog_count"] == 0
     assert folders[0]["unknown_membership_count"] == 0
+
+
+@pytest.mark.asyncio
+async def test_folder_overview_rejects_foreign_owner_before_reprojection(tmp_path: Path) -> None:
+    db_path = tmp_path / "sync.db"
+    ensure_sync_schema(db_path)
+    conn = _register_sqlite_connection(sqlite3.connect(db_path))
+    seed_folder_snapshot(conn, [(3, "Empty")], [])
+    server = make_server(conn)
+    server.self_id = 43
+    await server._publish_auth_scope(TelegramAuthScope(AUTH_SCOPE_VERSION, 43, 2, 99))
+    with patch.object(server, "_reproject_due_folder_memberships", new_callable=AsyncMock) as reproject:
+        result = await server._list_folders({})
+    assert result["error"] == "account_unverified"
+    reproject.assert_not_awaited()
+    conn.close()
+
+
+@pytest.mark.asyncio
+async def test_folder_overview_owner_read_does_not_block_and_fences_reprojection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    from mcp_telegram.folders.sqlite_repository import SQLiteFolderSnapshotRepository
+
+    db_path = tmp_path / "sync.db"
+    ensure_sync_schema(db_path)
+    conn = _register_sqlite_connection(sqlite3.connect(db_path))
+    seed_folder_snapshot(conn, [(3, "Empty")], [])
+    server = make_server(conn)
+    server.self_id = 42
+    await server._publish_auth_scope(TelegramAuthScope(AUTH_SCOPE_VERSION, 42, 2, 99))
+    started, release = threading.Event(), threading.Event()
+    original = SQLiteFolderSnapshotRepository.read_snapshot_revision
+
+    def blocked(
+        repository: SQLiteFolderSnapshotRepository,
+    ) -> tuple[int | None, int | None, str | None, int | None] | None:
+        started.set()
+        assert release.wait(10)
+        return original(repository)
+
+    monkeypatch.setattr(SQLiteFolderSnapshotRepository, "read_snapshot_revision", blocked)
+    with patch.object(server, "_reproject_due_folder_memberships", new_callable=AsyncMock) as reproject:
+        request = asyncio.create_task(server._dispatch({"method": "list_folders"}))
+        try:
+            assert await asyncio.to_thread(started.wait, 5)
+            result = await asyncio.wait_for(server._dispatch({"method": "get_sync_status", "dialog_id": 123}), 5)
+            assert result["ok"] is True
+            server.self_id = 43
+            release.set()
+            assert (await request)["error"] == "account_unverified"
+            reproject.assert_not_awaited()
+        finally:
+            release.set()
+            await asyncio.gather(request, return_exceptions=True)
+            await server.shutdown()
+            conn.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancel", [False, True])
+async def test_folder_overview_background_read_is_fenced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cancel: bool
+) -> None:
+    import threading
+
+    import mcp_telegram.daemon_api as daemon_api
+
+    db_path = tmp_path / "sync.db"
+    ensure_sync_schema(db_path)
+    conn = _register_sqlite_connection(sqlite3.connect(db_path))
+    seed_folder_snapshot(conn, [(3, "Empty")], [])
+    server = make_server(conn)
+    server.self_id = 42
+    await server._publish_auth_scope(TelegramAuthScope(AUTH_SCOPE_VERSION, 42, 2, 99))
+    started, release = threading.Event(), threading.Event()
+    original = daemon_api.folder_summaries
+
+    def blocked(reader: sqlite3.Connection, *, account_id: int | None) -> list[dict[str, object]]:
+        started.set()
+        assert release.wait(10)
+        return original(reader, account_id=account_id)
+
+    monkeypatch.setattr(daemon_api, "folder_summaries", blocked)
+    request = asyncio.create_task(server._dispatch({"method": "list_folders"}))
+    try:
+        assert await asyncio.to_thread(started.wait, 5)
+        if cancel:
+            request.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await request
+            assert server._selector_read_tasks
+        else:
+            server.self_id = 43
+        result = await asyncio.wait_for(server._dispatch({"method": "get_sync_status", "dialog_id": 123}), 5)
+        assert result["ok"] is True
+        release.set()
+        if not cancel:
+            assert (await request)["error"] == "account_unverified"
+    finally:
+        release.set()
+        await asyncio.gather(request, return_exceptions=True)
+        await server.shutdown()
+        conn.close()
 
 
 @pytest.mark.asyncio
