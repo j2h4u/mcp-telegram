@@ -1936,7 +1936,10 @@ def _backfill_outgoing_dm(conn: sqlite3.Connection, self_id: int) -> int:
     with write_transaction(conn):
         if bound_profile_account(conn) != self_id:
             raise ValueError("outgoing normalization requires the bound account")
-        receipt = conn.execute("SELECT value FROM daemon_state WHERE key='outgoing_dm_normalized_v1'").fetchone()
+        receipt = cast(
+            tuple[str, ...] | None,
+            conn.execute("SELECT value FROM daemon_state WHERE key='outgoing_dm_normalized_v1'").fetchone(),
+        )
         if receipt is not None and receipt[0] == str(self_id):
             return 0
         count = conn.execute(

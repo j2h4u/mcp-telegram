@@ -534,6 +534,26 @@ def _normalize_saved_message(
     return item
 
 
+def _normalize_saved_message_batch(
+    conn: sqlite3.Connection, items: list[_message_contracts.ExtractedMessage]
+) -> list[_message_contracts.ExtractedMessage]:
+    if not any(item.message.dialog_id > 0 and item.message.out == 0 and item.forward is None for item in items):
+        return items
+    account_id = bound_profile_account(conn)
+    return [_normalize_saved_message(item, account_id) for item in items]
+
+
+def _normalize_received_saved_message(
+    received: _message_contracts.ReceivedMessage, account_id: int
+) -> _message_contracts.ReceivedMessage:
+    if received.outgoing is not False:
+        return received
+    bundle = _normalize_saved_message(received.bundle, account_id)
+    if bundle is received.bundle:
+        return received
+    return replace(received, bundle=bundle, outgoing=True)
+
+
 def insert_messages_with_fts(  # noqa: PLR0913
     conn: sqlite3.Connection,
     extracted: Sequence[_message_contracts.ExtractedMessage],
@@ -547,9 +567,7 @@ def insert_messages_with_fts(  # noqa: PLR0913
     accepted = _accepted_message_bundles(conn, extracted, reaction_source)
     if not accepted:
         return MessageWriteResult(0, MembershipSignalCounts())
-    if any(item.message.dialog_id > 0 and item.message.out == 0 and item.forward is None for item in accepted):
-        account_id = bound_profile_account(conn)
-        accepted = [_normalize_saved_message(item, account_id) for item in accepted]
+    accepted = _normalize_saved_message_batch(conn, accepted)
     if reaction_source != ReactionAggregateSource.MESSAGE_EDIT:
         accepted = [_preserve_stored_rich(conn, item) for item in accepted]
     accepted = [_preserve_newer_received_media(conn, item) for item in accepted]
@@ -636,16 +654,7 @@ def persist_received_messages(  # noqa: PLR0913 - original request fence belongs
         raise ReceivedMessageScopeChangedError
     accepted = 0
     for received in messages:
-        if (
-            received.bundle.message.dialog_id == scope.scope.account_id
-            and received.outgoing is False
-            and received.bundle.forward is None
-        ):
-            received = replace(
-                received,
-                bundle=_normalize_saved_message(received.bundle, scope.scope.account_id),
-                outgoing=True,
-            )
+        received = _normalize_received_saved_message(received, scope.scope.account_id)
         if not _received_message_eligible(
             conn, received, observation_order, expected_dialog_id, (revalidated_access, requested_history)
         ):
