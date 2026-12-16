@@ -5178,6 +5178,10 @@ def _apply_migration_114(conn: sqlite3.Connection, current: int) -> int:
         _RECENT_HISTORY_MIGRATION,
         [
             "ALTER TABLE dialogs ADD COLUMN top_message_id INTEGER",
+            "DROP TRIGGER dialogs_revision_after_update",
+            _DIALOGS_REVISION_TRIGGER_DDL.replace(
+                "snapshot_at,hidden,needs_refresh", "snapshot_at,needs_refresh"
+            ).replace("last_message_at,snapshot_at", "last_message_at,top_message_id,snapshot_at"),
             "CREATE TABLE recent_history_windows (account_id INTEGER NOT NULL, dialog_id INTEGER NOT NULL, last_message_at INTEGER, min_messages INTEGER NOT NULL, days INTEGER NOT NULL, cutoff INTEGER NOT NULL, cursor INTEGER NOT NULL, message_count INTEGER NOT NULL, oldest_at INTEGER, complete INTEGER NOT NULL, retry_at INTEGER NOT NULL, served INTEGER NOT NULL, revision INTEGER NOT NULL, head INTEGER, stop_at INTEGER, resume_cursor INTEGER, resume_complete INTEGER, failure_stage INTEGER NOT NULL DEFAULT 0, checked_top_id INTEGER, PRIMARY KEY(account_id,dialog_id)) WITHOUT ROWID",
         ],
     )
