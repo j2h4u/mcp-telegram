@@ -156,7 +156,6 @@ GET_SYNC_STATUS_OUTPUT_SCHEMA = {
             "type": ["integer", "null"],
             "description": "Requested reconciliation, not evidence of completion.",
         },
-        "message_count": {"type": "integer"},
         "saved_message_count": {"type": "integer"},
         "history_scope": {"type": "string", "enum": [item.value for item in HistoryScope]},
         "history_depth_state": {"type": "string", "enum": [item.value for item in HistoryDepthState]},
@@ -174,7 +173,6 @@ GET_SYNC_STATUS_OUTPUT_SCHEMA = {
             "type": ["integer", "null"],
             "description": "Age of the latest recorded local observation at the status read.",
         },
-        "sync_progress": {"type": ["integer", "null"]},
         "sync_progress_message_id": {"type": ["integer", "null"]},
         "total_messages": {
             "type": ["integer", "null"],
@@ -203,7 +201,6 @@ GET_SYNC_STATUS_OUTPUT_SCHEMA = {
         "last_event_at",
         "last_delta_checked_at",
         "delta_refresh_requested_at",
-        "message_count",
         "saved_message_count",
         "history_scope",
         "history_depth_state",
@@ -212,7 +209,6 @@ GET_SYNC_STATUS_OUTPUT_SCHEMA = {
         "coverage_state",
         "local_knowledge_at",
         "local_knowledge_age_seconds",
-        "sync_progress",
         "sync_progress_message_id",
         "total_messages",
         "delete_detection",
@@ -233,7 +229,6 @@ class _GetSyncStatusSurface:
     automatic_group_sync: dict[str, object]
     message_delivery: dict[str, object]
     delta_refresh_requested_at: int | None
-    sync_progress: int | None
     sync_progress_message_id: int | None
     delete_detection: str
     access_lost_at: int | None
@@ -287,7 +282,6 @@ def _decode_get_sync_status_surface(
         message_delivery=_decode_message_delivery(_surface_required(data, "message_delivery")),
         automatic_group_sync=_decode_automatic_group_status(_surface_required(data, "automatic_group_sync")),
         delta_refresh_requested_at=_surface_optional_int(data, "delta_refresh_requested_at"),
-        sync_progress=_surface_optional_int(data, "sync_progress"),
         sync_progress_message_id=_surface_optional_int(data, "sync_progress_message_id"),
         delete_detection=_surface_string(data, "delete_detection"),
         access_lost_at=_surface_optional_int(data, "access_lost_at"),
@@ -426,7 +420,7 @@ class GetSyncStatus(ToolArgs):
     and delete detection reliability. delete_detection is 'reliable (channel)' for channels/supergroups
     (real-time MTProto events), 'best-effort weekly (DM)' while periodic DM verification is active,
     or a paused/stale notice when that maintenance has been suspended.
-    sync_progress is the raw message_id offset cursor, not a row count.
+    sync_progress_message_id is the raw message_id offset cursor, not a row count.
     Retained messages, counts and any known history horizon remain available while acquisition
     is pending or disabled.
     A recent event or retained message is a local fact, not proof of continuous history beyond
@@ -491,7 +485,6 @@ async def get_sync_status(args: GetSyncStatus) -> ToolResult:
         "last_event_at": wire["last_event_at"],
         "last_delta_checked_at": wire["last_delta_checked_at"],
         "delta_refresh_requested_at": surface.delta_refresh_requested_at,
-        "message_count": wire["saved_message_count"],
         "saved_message_count": wire["saved_message_count"],
         "history_scope": wire["history_scope"],
         "history_depth_state": wire["history_depth_state"],
@@ -500,7 +493,6 @@ async def get_sync_status(args: GetSyncStatus) -> ToolResult:
         "coverage_state": wire["coverage_state"],
         "local_knowledge_at": wire["local_knowledge_at"],
         "local_knowledge_age_seconds": wire["local_knowledge_age_seconds"],
-        "sync_progress": surface.sync_progress,
         "sync_progress_message_id": surface.sync_progress_message_id,
         "total_messages": wire["total_messages"],
         "delete_detection": surface.delete_detection,

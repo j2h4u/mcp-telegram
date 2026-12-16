@@ -3,6 +3,7 @@
 import asyncio
 import dataclasses
 import json
+import math
 import sqlite3
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
@@ -1330,6 +1331,22 @@ def _invalid_trace_enum(view: object, group_by: object) -> tuple[str, str] | Non
     return None
 
 
+def _trace_time_bounds(sent_after: object, sent_before: object) -> tuple[int | None, int | None, dict | None]:
+    after = _parse_trace_time_bound(sent_after)
+    if sent_after is not None and after is None:
+        return None, None, {"ok": False, "error": "invalid_time_bound", "message": "sent_after is invalid"}
+    before = _parse_trace_time_bound(sent_before)
+    if sent_before is not None and before is None:
+        return None, None, {"ok": False, "error": "invalid_time_bound", "message": "sent_before is invalid"}
+    if after is not None and before is not None and after > before:
+        return (
+            None,
+            None,
+            {"ok": False, "error": "invalid_time_bound", "message": "sent_after must be no later than sent_before"},
+        )
+    return math.ceil(after) if after is not None else None, math.floor(before) if before is not None else None, None
+
+
 def _parse_trace_account_messages_request(req: dict) -> tuple[_TraceAccountMessagesRequest | None, dict | None]:
     view = req.get("view", "messages")
     group_by = req.get("group_by", "timeline")
@@ -1362,12 +1379,9 @@ def _parse_trace_account_messages_request(req: dict) -> tuple[_TraceAccountMessa
     limit = _clamp(int(req.get("limit", 50)), 1, 200)
     sent_after = req.get("sent_after")
     sent_before = req.get("sent_before")
-    sent_after_ts = _parse_trace_time_bound(sent_after)
-    if sent_after is not None and sent_after_ts is None:
-        return None, {"ok": False, "error": "invalid_time_bound", "message": "sent_after is invalid"}
-    sent_before_ts = _parse_trace_time_bound(sent_before)
-    if sent_before is not None and sent_before_ts is None:
-        return None, {"ok": False, "error": "invalid_time_bound", "message": "sent_before is invalid"}
+    sent_after_ts, sent_before_ts, error = _trace_time_bounds(sent_after, sent_before)
+    if error is not None:
+        return None, error
 
     return (
         _TraceAccountMessagesRequest(
@@ -1995,7 +2009,7 @@ def _trace_username_value(user: object, username: str) -> str:
     return resolved_username if isinstance(resolved_username, str) and resolved_username else username
 
 
-def _parse_trace_time_bound(value: object) -> int | None:
+def _parse_trace_time_bound(value: object) -> float | None:
     """Parse a trace time bound as unix seconds or ISO datetime string."""
     if value is None:
         return None
@@ -2006,7 +2020,7 @@ def _parse_trace_time_bound(value: object) -> int | None:
     return _parse_trace_time_bound_from_string(value)
 
 
-def _parse_trace_time_bound_from_string(value: str) -> int | None:
+def _parse_trace_time_bound_from_string(value: str) -> float | None:
     text = value.strip()
     if not text:
         return None
@@ -2020,7 +2034,7 @@ def _parse_trace_time_bound_from_string(value: str) -> int | None:
         return None
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=UTC)
-    return int(parsed.timestamp())
+    return parsed.timestamp()
 
 
 def _sanitize_trace_last_error(last_error: str | None) -> str | None:

@@ -223,11 +223,9 @@ TRACE_ACCOUNT_MESSAGES_OUTPUT_SCHEMA = {
         },
         "next_navigation": {"type": ["string", "null"]},
         "navigation": {"type": "object", "additionalProperties": True},
-        "preview": {"type": "object", "additionalProperties": True},
         "warnings": {"type": "array", "items": {"type": "object", "additionalProperties": True}},
         "limits": {"type": "object", "additionalProperties": True},
         "result_count_semantics": {"type": "string"},
-        "is_error_conditions": {"type": "string"},
     },
     "required": [
         "view",
@@ -240,7 +238,6 @@ TRACE_ACCOUNT_MESSAGES_OUTPUT_SCHEMA = {
         "provenance",
         "next_navigation",
         "navigation",
-        "preview",
         "warnings",
         "limits",
         "result_count_semantics",
@@ -271,7 +268,13 @@ class TraceAccountMessages(ToolArgs):
     coverage_goal="best_effort_visible" permits bounded visible sampling
     with daemon-enforced dialog, message, and time limits. An unscoped trace omits the direct
     conversation with the target account because list_messages already covers that dialog. Gaps
-    describe visibility or sync limits, not proof that no authored message exists.
+    describe visibility or sync limits, not proof that no authored message exists. Page counts are
+    limits.returned_dialog_count for dialogs and limits.returned_evidence_count for messages.
+    Use next_navigation to continue when present; warnings report response-budget truncation.
+    An unresolved or ambiguous account is a successful result with gaps and possible candidate ids;
+    retry with exact_account_id when known. Invalid arguments, dialog resolution failures, daemon
+    failures and rejected daemon requests return errors. Follow the error action; use list_dialogs
+    or list_topics to discover scope ids, and select an exact dialog id when resolution is ambiguous.
     """
 
     account: str | None = Field(
@@ -310,11 +313,11 @@ class TraceAccountMessages(ToolArgs):
     )
     sent_after: str | None = Field(
         default=None,
-        description="Optional lower sent-time bound. ISO-8601 strings are accepted.",
+        description="Inclusive lower sent-time bound as ISO-8601; timestamps without an offset are UTC.",
     )
     sent_before: str | None = Field(
         default=None,
-        description="Optional upper sent-time bound. ISO-8601 strings are accepted.",
+        description="Inclusive upper sent-time bound as ISO-8601; timestamps without an offset are UTC.",
     )
     limit: int = Field(
         default=50,
@@ -357,23 +360,6 @@ def _trace_evidence_count(data: dict) -> int:
             if isinstance(evidence, list):
                 count += len(evidence)
     return count
-
-
-def _trace_preview(data: dict, *, evidence_count: int) -> dict[str, object]:
-    gaps = data.get("gaps", [])
-    gap_summary: list[dict[str, object]] = []
-    if isinstance(gaps, list):
-        gap_summary.extend(
-            {"kind": gap.get("kind"), "severity": gap.get("severity")} for gap in gaps[:5] if isinstance(gap, dict)
-        )
-    dialogs = data.get("dialogs")
-    item_count = len(dialogs) if data.get("view") == "dialogs" and isinstance(dialogs, list) else evidence_count
-    shown_count = min(item_count, 5)
-    return {
-        "shown_count": shown_count,
-        "hidden_count": max(item_count - shown_count, 0),
-        "gap_summary": gap_summary,
-    }
 
 
 def _trace_warnings(data: dict) -> list[StructuredWarning]:
@@ -516,11 +502,6 @@ def _trace_structured_content(data: dict, args: TraceAccountMessages) -> dict[st
         "result_count_semantics",
         "current_page_dialog_summaries" if args.view == "dialogs" else "current_page_evidence_items",
     )
-    data.setdefault(
-        "is_error_conditions",
-        "Only tool validation, daemon-unavailable, and daemon protocol failures set is_error=true.",
-    )
-    data.setdefault("preview", _trace_preview(data, evidence_count=evidence_count))
     data.setdefault("warnings", _trace_warnings(data))
     data.setdefault("limits", _trace_limits(data, args, evidence_count=evidence_count))
     if isinstance(data["limits"], dict):

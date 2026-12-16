@@ -398,7 +398,6 @@ def _canonical_get_sync_status_data() -> dict[str, object]:
         },
         "latest_retained_message": None,
         "message_delivery": _message_delivery_payload(),
-        "sync_progress": None,
         "sync_progress_message_id": None,
         "delta_refresh_requested_at": None,
         "delete_detection": "best-effort weekly (DM)",
@@ -699,7 +698,6 @@ STRUCTURED_TOOL_CASES = {
                 "latest_retained_message": None,
                 "message_delivery": _message_delivery_payload(),
                 "delta_refresh_requested_at": None,
-                "sync_progress": None,
                 "sync_progress_message_id": None,
                 "delete_detection": "reliable (channel)",
                 "access_lost_at": None,
@@ -2172,11 +2170,7 @@ async def test_trace_account_messages_routes_flat_arguments_and_counts_evidence_
     }
     assert _json_dict(evidence[0])["untrusted_content"] is True
     assert _json_dict(evidence[1])["media_content"] == {"type": "other", "description": "photo attachment"}
-    assert payload["preview"] == {
-        "shown_count": 2,
-        "hidden_count": 0,
-        "gap_summary": [],
-    }
+    assert _json_dict(payload["limits"])["returned_evidence_count"] == 2
     assert _json_dict(payload["limits"])["requested_limit"] == 50
     assert _json_dict(payload["navigation"])["has_more"] is False
     assert result.result_count == 2
@@ -2313,6 +2307,21 @@ async def test_trace_content_schema_matches_canonical_body_presence(
         assert item["media_content"] == expected_media_content
 
 
+async def test_trace_account_messages_counts_all_returned_evidence() -> None:
+    group = _trace_evidence_group()
+    group["evidence"] = [dict(group["evidence"][0], message_id=i) for i in range(20)]
+    response = _trace_daemon_payload(groups=[group])
+    response["data"]["next_navigation"] = "next-page"
+    conn = _make_daemon_conn(response)
+    with _patch_daemon(conn):
+        result = await trace_account_messages(TraceAccountMessages(exact_account_id=101))
+    payload = _json_dict(result.structured_content)
+    assert len(_json_list(_json_dict(_json_list(payload["groups"])[0])["evidence"])) == 20
+    assert "preview" not in payload
+    assert _json_dict(payload["limits"])["returned_evidence_count"] == 20
+    assert payload["next_navigation"] == "next-page"
+
+
 async def test_trace_account_messages_unresolved_is_structured_non_error() -> None:
     response = _trace_daemon_payload(
         confidence="unresolved",
@@ -2426,6 +2435,9 @@ def test_trace_account_messages_schema_and_docstring_contract() -> None:
     assert "coverage_goal" in schema["properties"]
     assert "exact_topic_id" in schema["properties"]
     assert "authored-message" in doc or "authored message" in doc
+    assert "unresolved or ambiguous account is a successful result" in doc
+    assert "dialog resolution failures" in doc
+    assert "list_dialogs" in doc and "list_topics" in doc
     assert "bounded visible sampling" in doc
     assert "without contacting Telegram or starting background collection" in doc
     assert " live " not in f" {doc.lower()} "
@@ -2668,7 +2680,6 @@ async def test_get_sync_status_via_daemon():
         },
         "latest_retained_message": None,
         "message_delivery": _message_delivery_payload(),
-        "sync_progress": 100,
         "sync_progress_message_id": 100,
         "delete_detection": "reliable (channel)",
         "delta_refresh_requested_at": None,
@@ -2703,7 +2714,6 @@ async def test_get_sync_status_via_daemon():
         "last_event_at": "2023-11-14T22:30:00+00:00",
         "last_delta_checked_at": None,
         "delta_refresh_requested_at": None,
-        "message_count": 100,
         "saved_message_count": 100,
         "history_scope": "full",
         "history_depth_state": "complete",
@@ -2712,7 +2722,6 @@ async def test_get_sync_status_via_daemon():
         "coverage_state": "telegram_total_not_comparable",
         "local_knowledge_at": "2023-11-14T22:30:00+00:00",
         "local_knowledge_age_seconds": 0,
-        "sync_progress": 100,
         "sync_progress_message_id": 100,
         "total_messages": 10,
         "delete_detection": "reliable (channel)",
@@ -4061,6 +4070,25 @@ async def test_get_my_recent_activity_routes_primary():
     )
 
 
+@pytest.mark.parametrize(
+    ("arguments", "expected"),
+    [
+        ({}, 168),
+        ({"sent_after": "2024-01-01T00:00:00Z"}, None),
+        ({"sent_before": "2024-01-01T00:00:00Z", "since_hours": 12}, 12),
+        ({"sent_after": None}, 168),
+    ],
+)
+async def test_activity_window_defaults(arguments: dict, expected: int | None) -> None:
+    conn = _make_daemon_conn({"ok": True, "data": {"comments": [], "has_more_local_matches": False}})
+    with _patch_daemon(conn):
+        result = await get_my_recent_activity(GetMyRecentActivity.model_validate(arguments))
+    assert conn.get_my_recent_activity.call_args is not None
+    assert conn.get_my_recent_activity.call_args[1]["since_hours"] == expected
+    assert result.structured_content is not None
+    assert result.structured_content["since_hours"] == expected
+
+
 async def test_get_my_recent_activity_serializes_media_only_and_empty_body() -> None:
     """Activity keeps its required content envelope for media and empty bodies."""
     conn = _make_daemon_conn(
@@ -4151,7 +4179,7 @@ async def test_get_my_recent_activity_passes_filter_args():
     assert payload["sent_before"] == "2024-01-02T00:00:00Z"
     assert payload["text_query"] == "hello"
     conn.get_my_recent_activity.assert_awaited_once_with(
-        since_hours=168,
+        since_hours=None,
         limit=500,
         dialog_kinds=["group", "forum"],
         sent_after="2024-01-01T00:00:00Z",

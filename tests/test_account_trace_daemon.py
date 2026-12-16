@@ -1209,6 +1209,35 @@ async def test_trace_includes_outgoing_dm_effective_sender(
 
 
 @pytest.mark.asyncio
+async def test_trace_time_bounds_preserve_fractional_and_offset_semantics(
+    trace_server: tuple[DaemonAPIServer, sqlite3.Connection, AsyncMock],
+    trace_service: DaemonAccountTraceService,
+) -> None:
+    _server, conn, _client = trace_server
+    seed_entity(conn, entity_id=101, name="Alice", username="alice")
+    seed_dialog(conn, dialog_id=-100123, name="Group", dialog_type="Supergroup")
+    seed_synced_dialog(conn, dialog_id=-100123)
+    for second in range(3):
+        seed_message(
+            conn, dialog_id=-100123, message_id=second + 1, sent_at=1704067200 + second, sender_id=101, text=str(second)
+        )
+    conn.commit()
+    request = {
+        "exact_account_id": 101,
+        "sent_after": "2024-01-01T01:00:00.1+01:00",
+        "sent_before": "2024-01-01T00:00:02Z",
+    }
+    result = _dict(await trace_service._trace_account_messages(request))
+    groups = cast(list[dict[str, object]], _dict(result["data"])["groups"])
+    evidence = cast(list[dict[str, object]], groups[0]["evidence"])
+    assert {item["message_id"] for item in evidence} == {2, 3}
+    reversed_result = _dict(
+        await trace_service._trace_account_messages({**request, "sent_before": "2024-01-01T00:00:00Z"})
+    )
+    assert reversed_result["error"] == "invalid_time_bound"
+
+
+@pytest.mark.asyncio
 async def test_unscoped_trace_omits_target_direct_chat_but_explicit_scope_keeps_it(
     trace_server: tuple[DaemonAPIServer, sqlite3.Connection, AsyncMock],
     trace_service: DaemonAccountTraceService,
