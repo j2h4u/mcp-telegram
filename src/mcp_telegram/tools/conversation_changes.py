@@ -135,7 +135,13 @@ class ListConversationChanges(ToolArgs):
         description="Exclusive RFC3339 UTC upper bound (Z or +00:00).",
     )
     page_limit: int = Field(default=50, ge=1, le=500, strict=True)
-    navigation: str | None = Field(default=None, description="Opaque cursor returned by the preceding page.")
+    navigation: str | None = Field(
+        default=None,
+        description=(
+            "Opaque cursor returned by the preceding page. The cursor retains the filters. Omit them or repeat all of them unchanged. "
+            "Time filters use event time, falling back to observation time. Results are ordered by observation."
+        ),
+    )
 
     @model_validator(mode="after")
     def validate_bounds(self) -> ListConversationChanges:

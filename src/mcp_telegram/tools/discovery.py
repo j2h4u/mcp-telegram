@@ -285,7 +285,6 @@ LIST_DIALOGS_OUTPUT_SCHEMA = {
     "required": [
         "view",
         "dialogs",
-        "folders",
         "count",
         "filters",
         "snapshot_age_h",
@@ -746,12 +745,13 @@ class ListDialogs(ToolArgs):
     e.g. "ЖС" → "KS x Женские Сезоны") → typo-tolerant partial ratio. Prefer a filter
     over loading the full list.
 
-    DM rows include integer 'unread_in' (incoming unread by me) and 'unread_out' (outgoing
-    unread by peer); both fields are null for non-DM rows.
+    DM rows include 'unread_in' (incoming unread by me) and 'unread_out' (outgoing
+    unread by peer) when known; unknown counts and non-DM fields are omitted.
 
     Dialog rows include a local scheduled buffer summary. Use message_state="scheduled" to
     return only dialogs with future or unresolved pending queue facts; "all" is the default.
-    Use scope="own_only" to return only dialogs accepted by the own-message classifier.
+    Use scope="own_only" for direct user and bot chats, your personal or administered
+    broadcast channels, and the discussion group linked to your personal channel.
 
     A new type, self-exclusion or message-time filter, or navigation="start", selects
     bounded live pages (default limit 100). has_more means unexamined local candidates
@@ -1070,7 +1070,6 @@ async def list_dialogs(args: ListDialogs) -> ToolResult:
     structured_content = {
         "view": "dialogs",
         "dialogs": structured_dialogs,
-        "folders": [],
         "count": len(structured_dialogs),
         "filters": _list_dialogs_filters(args),
         "snapshot_age_h": surface.snapshot_age_h,

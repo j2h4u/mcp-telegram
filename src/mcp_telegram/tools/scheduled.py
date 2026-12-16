@@ -39,8 +39,10 @@ class ManageScheduledMessage(ToolArgs):
     Create is text-only. Update changes only supplied text, UTC schedule time or
     repeat period; existing attachments and reply/topic context are retained.
     Cancel removes the scheduled item, including its native repeat. Read the
-    scheduled row first for its queue ID and expected_version. Reuse operation_key
-    only to look up the same command receipt after an interrupted request; it is
+    scheduled row using list_messages with message_state="scheduled" for its msg_id (pass as scheduled_message_id) and expected_version.
+    Create requires text and schedule_at_utc; update requires an ID, version and a change;
+    cancel requires an ID and version. Repeat the exact same command with the same operation_key
+    to look up its receipt after an interrupted request; it is
     not a guarantee that arbitrary retries are safe. Scheduling can publish
     automatically at the selected time.
     """

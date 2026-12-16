@@ -27,6 +27,7 @@ from ._base import (
     DaemonNotRunningError,
     ToolAnnotations,
     ToolArgs,
+    ToolArgumentError,
     ToolResult,
     _check_daemon_response,
     _daemon_not_running_text,
@@ -267,8 +268,11 @@ GET_UNREAD_SUMMARY_OUTPUT_SCHEMA = {
                 "additionalProperties": False,
             },
         },
-        "count": {"type": "integer"},
-        "total_matching": {"type": "integer"},
+        "count": {"type": "integer", "description": "Number of dialogs returned on this page."},
+        "total_matching": {
+            "type": "integer",
+            "description": "Number of matching dialogs in the local mirror before the page limit.",
+        },
         "truncated": {"type": "boolean"},
         "source_observation": {
             "type": "object",
@@ -282,7 +286,7 @@ GET_UNREAD_SUMMARY_OUTPUT_SCHEMA = {
             "additionalProperties": False,
         },
     },
-    "required": ["dialogs", "count", "total_matching", "truncated", "source_observation"],
+    "required": ["dialogs", "count", "total_matching", "truncated"],
     "additionalProperties": False,
 }
 
@@ -319,7 +323,12 @@ class GetInbox(ToolArgs):
         description="Message budget for this dialog page (1-100), capped by messages_per_dialog.",
     )
     page: int = Field(
-        default=1, ge=1, description="Dialog page number; keep dialogs_per_page unchanged when following next_page."
+        default=1,
+        ge=1,
+        description=(
+            "Pass next_page as page and keep the filters and dialogs_per_page unchanged. "
+            "Pass applied_since_utc as since_utc. If applied_since_utc is absent, use last_hours=0 to keep the time filter off."
+        ),
     )
     messages_per_dialog: int = Field(default=5, ge=1, le=20, description="Maximum previews per dialog (1-20).")
     dialogs_per_page: int = Field(
@@ -352,7 +361,11 @@ class GetInbox(ToolArgs):
         default=24,
         ge=0,
         le=_MAX_INBOX_LAST_HOURS,
-        description="Return unread messages from the last 24 hours by default (0 disables the time filter; 1-720 returns that many hours). Evaluated at request time; mutually exclusive with since_utc.",
+        description=(
+            "Hours before the time of this request, from 1 to 720. Default 24. Use 0 to disable the time filter. "
+            "The filter uses send time for retained messages and deletion time for deleted changes. "
+            "Provide either last_hours or since_utc. For later pages pass applied_since_utc as since_utc."
+        ),
     )
     include_dialog_types: list[DialogType] | None = Field(
         default=None,
@@ -374,7 +387,7 @@ class GetInbox(ToolArgs):
     @model_validator(mode="after")
     def validate_time_filter(self) -> GetInbox:
         if self.since_utc is not None and self.last_hours is not None:
-            raise ValueError("since_utc and last_hours are mutually exclusive; provide only one.")
+            raise ToolArgumentError("since_utc and last_hours are mutually exclusive; provide only one.")
         parse_utc_boundary(self.since_utc, field="since_utc")
         return self
 
@@ -590,6 +603,7 @@ async def get_unread_summary(args: GetUnreadSummary) -> ToolResult:
         "count": len(dialogs),
         "total_matching": int(data.get("total_matching", len(dialogs)) or 0),
         "truncated": bool(data.get("truncated", False)),
-        "source_observation": source_observation,
     }
+    if any(value is not None for value in source_observation.values()):
+        structured_content["source_observation"] = source_observation
     return structured_result(structured_content, result_count=len(dialogs))

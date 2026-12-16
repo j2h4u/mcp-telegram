@@ -12,7 +12,9 @@ class ContactListArguments(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     limit: StrictInt = Field(default=50, ge=1, le=CONTACT_PAGE_SIZE_LIMIT)
-    after_entity_id: StrictInt | None = Field(default=None, gt=0)
+    after_entity_id: StrictInt | None = Field(
+        default=None, gt=0, description="Continue with next_after_entity_id from the previous page."
+    )
 
 
 def _contact_command_schema(schema: dict[str, object]) -> None:

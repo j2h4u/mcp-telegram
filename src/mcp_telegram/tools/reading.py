@@ -29,6 +29,7 @@ from ._base import (
     DaemonNotRunningError,
     ToolAnnotations,
     ToolArgs,
+    ToolArgumentError,
     ToolResult,
     _daemon_not_running_text,
     _text_response,
@@ -1248,7 +1249,7 @@ class ListMessages(ToolArgs):
             _validate_dialog_selectors(self)
         else:
             if self.message_state != "scheduled":
-                raise ValueError('read_scope="all_dialogs" requires message_state="scheduled".')
+                raise ToolArgumentError('read_scope="all_dialogs" requires message_state="scheduled".')
             if (
                 any(
                     value is not None
@@ -1262,7 +1263,7 @@ class ListMessages(ToolArgs):
                 )
                 or self.unread
             ):
-                raise ValueError(
+                raise ToolArgumentError(
                     "read_scope=all_dialogs cannot be combined with dialog, topic, anchor, or unread filters."
                 )
         _validate_topic_selectors(self)
@@ -1275,29 +1276,29 @@ def _validate_dialog_selectors(args: ListMessages) -> None:
     try:
         required_dialog_selector(exact_id=args.exact_dialog_id, dialog=args.dialog)
     except DialogSelectorError as exc:
-        raise ValueError(f"{exc.code}: {exc}") from exc
+        raise ToolArgumentError(f"{exc.code}: {exc}") from exc
 
 
 def _validate_topic_selectors(args: ListMessages) -> None:
     if args.topic is not None and args.exact_topic_id is not None:
-        raise ValueError("topic and exact_topic_id are mutually exclusive.")
+        raise ToolArgumentError("topic and exact_topic_id are mutually exclusive.")
 
 
 def _validate_context_selector(args: ListMessages) -> None:
     if args.anchor_message_id is not None and (
         args.sender is not None or args.topic is not None or args.exact_topic_id is not None or args.unread
     ):
-        raise ValueError("anchor_message_id cannot be combined with sender, topic, exact_topic_id, or unread.")
+        raise ToolArgumentError("anchor_message_id cannot be combined with sender, topic, exact_topic_id, or unread.")
     if args.message_state != "sent" and args.anchor_message_id is not None:
-        raise ValueError('anchor_message_id requires message_state="sent"; retry with message_state="sent".')
+        raise ToolArgumentError('anchor_message_id requires message_state="sent"; retry with message_state="sent".')
 
 
 def _validate_message_state_selector(args: ListMessages) -> None:
     _validate_context_selector(args)
     if args.unread and args.message_state in {"scheduled", "draft"}:
-        raise ValueError('unread requires message_state="sent" or "all".')
+        raise ToolArgumentError('unread requires message_state="sent" or "all".')
     if args.message_state != "sent" and args.topic is not None:
-        raise ValueError(
+        raise ToolArgumentError(
             'natural topic resolution requires message_state="sent"; retry with message_state="sent" or use exact_topic_id.'
         )
 
@@ -1306,7 +1307,7 @@ def _validate_utc_range(since_utc: str | None, until_utc: str | None) -> None:
     since = parse_utc_boundary(since_utc, field="since_utc")
     until = parse_utc_boundary(until_utc, field="until_utc")
     if since is not None and until is not None and since >= until:
-        raise ValueError("since_utc must be earlier than until_utc.")
+        raise ToolArgumentError("since_utc must be earlier than until_utc.")
 
 
 async def _resolve_topic_id(

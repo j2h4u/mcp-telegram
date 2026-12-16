@@ -17,6 +17,7 @@ from ._base import (
     DaemonNotRunningError,
     ToolAnnotations,
     ToolArgs,
+    ToolArgumentError,
     ToolResult,
     _check_daemon_response,
     _daemon_not_running_text,
@@ -344,11 +345,11 @@ class TraceAccountMessages(ToolArgs):
         try:
             optional_dialog_selector(exact_id=self.exact_dialog_id, dialog=self.dialog)
         except DialogSelectorError as exc:
-            raise ValueError(f"{exc.code}: {exc}") from exc
+            raise ToolArgumentError(f"{exc.code}: {exc}") from exc
         if self.exact_topic_id is not None and self.dialog is None and self.exact_dialog_id is None:
-            raise ValueError("exact_topic_id requires dialog or exact_dialog_id")
+            raise ToolArgumentError("exact_topic_id requires dialog or exact_dialog_id")
         if self.account is not None and self.exact_account_id is not None:
-            raise ValueError("account and exact_account_id are mutually exclusive")
+            raise ToolArgumentError("account and exact_account_id are mutually exclusive")
         return self
 
 

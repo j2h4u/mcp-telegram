@@ -16,7 +16,9 @@ class ListContacts(ContactListArguments, ToolArgs):
 class ManageContact(ContactCommandArguments, ToolArgs):
     """Create, rename or delete one contact using its version from get_entity_info.
 
-    Telegram does not provide atomic compare-and-swap. Reuse the operation key to inspect an unknown outcome.
+    Use entity_id and contact.expected_version from get_entity_info. Create requires first_name; update
+    requires first_name or last_name; delete accepts neither. Repeat the exact same command with the same
+    operation_key when its outcome is unknown. Telegram does not provide atomic compare-and-swap.
     A rename carries the locally known phone when available. If it is unknown, the result does not confirm whether
     Telegram preserved the hidden phone value.
     """

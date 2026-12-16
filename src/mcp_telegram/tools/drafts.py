@@ -59,14 +59,12 @@ class GetDraft(ToolArgs):
 class ManageDraft(GetDraft):
     """Create, update, clear or restore a native cloud draft; never sends it.
 
-    The user can edit and send the draft in Telegram. Create refuses an existing
-    draft. Read get_draft first and pass expected_version for update, clear or
-    restore. Observed replaced states are retained temporarily for undo; an
-    unseen simultaneous edit from another device cannot be protected by Telegram
-    version checks. Reuse the same operation_key when checking an interrupted
-    operation; never blindly repeat an uncertain write with a new key. Successful
-    changes are checked against an authoritative snapshot before returning when
-    possible; verification reports whether the observed state matches.
+    The user can edit and send the draft in Telegram. Read get_draft for the same dialog and topic.
+    Pass current.expected_version for update, clear or restore. Restore also needs history_id from history.
+    Create and update require text. Clear and restore reject text. Create refuses an existing draft.
+    Observed replaced states are retained temporarily for undo. Another device can still edit the draft
+    between the version check and the write. Repeat the exact same command with the same operation_key
+    when an outcome is unknown. Verification reports whether the observed state matches when a check is possible.
     """
 
     action: Literal["create", "update", "clear", "restore"]

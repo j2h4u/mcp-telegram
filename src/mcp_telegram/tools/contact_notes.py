@@ -32,9 +32,10 @@ def _note_schema(schema: dict[str, object]) -> None:
 class ManageContactNote(ToolArgs):
     """Change one contact note using its version from get_entity_info.
 
-    Telegram has no atomic compare-and-swap: another client can change a note
-    between preflight and the write. Reuse the operation key to inspect an
-    interrupted operation instead of starting a second write.
+    Use entity_id from get_entity_info as dialog_id and its contact_note.expected_version. Create and update require text;
+    clear accepts no text or drop_formatting. Repeat the exact same command with the same operation_key
+    when its outcome is unknown. Telegram has no atomic compare-and-swap: another client can change a note
+    between preflight and the write.
     """
 
     model_config = ConfigDict(json_schema_extra=cast(JsonSchemaExtraCallable, _note_schema))

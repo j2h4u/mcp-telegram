@@ -222,3 +222,92 @@ async def test_get_entity_info_rejects_removed_story_sections(section: str, hand
     result = await server.call_tool("get_entity_info", {"entity": "123", "section": section})
     assert result.is_error is True
     handler.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments", "expected"),
+    [
+        ("search_messages", {}, "query"),
+        ("get_sync_status", {"private-key": "private-value"}, "remove unsupported fields"),
+        ("search_messages", {"query": "private-value", "limit": 0}, "limit"),
+    ],
+)
+async def test_wire_validation_guidance_does_not_echo_input(
+    name: str, arguments: dict[str, object], expected: str, handler: AsyncMock
+) -> None:
+    result = await server.call_tool(name, arguments)
+    assert result.is_error is True
+    content = cast(TextContent, result.content[0]).text
+    assert expected in content
+    assert "private-key" not in content
+    assert "private-value" not in content
+    handler.assert_not_awaited()
+
+
+async def test_nested_wire_validation_guidance_is_schema_derived(
+    monkeypatch: pytest.MonkeyPatch, handler: AsyncMock
+) -> None:
+    entry = ToolRegistryEntry(
+        cls=NestedToolArgs, posture="primary", annotations=None, exported_name="nested_test", title="Nested Test"
+    )
+    monkeypatch.setitem(tools.TOOL_REGISTRY, "nested_test", entry)
+    monkeypatch.setitem(server.tool_by_name, "nested_test", tool_description("nested_test", NestedToolArgs, entry))
+    result = await server.call_tool("nested_test", {"nested": {"private-key": "private-value"}, "metadata": {}})
+    assert result.is_error is True
+    content = cast(TextContent, result.content[0]).text
+    assert "nested" in content and ("count" in content or "at" in content)
+    assert "private-key" not in content and "private-value" not in content
+    handler.assert_not_awaited()
+
+
+async def test_inbox_time_combination_gives_safe_correction(handler: AsyncMock) -> None:
+    result = await server.call_tool("get_inbox", {"since_utc": "2026-01-01T00:00:00Z", "last_hours": 1})
+    assert result.is_error is True
+    content = cast(TextContent, result.content[0]).text
+    assert "since_utc" in content and "last_hours" in content and "mutually exclusive" in content
+    assert "2026-01-01" not in content
+    handler.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments", "expected"),
+    [
+        ("get_entity_info", {"entity": "private-name", "exact_entity_id": 123}, "exact_entity_id"),
+        (
+            "manage_contact",
+            {
+                "entity_id": 123,
+                "action": "delete",
+                "expected_version": "a" * 64,
+                "operation_key": "private-value",
+                "first_name": "private-name",
+            },
+            "first_name",
+        ),
+        (
+            "manage_contact",
+            {"entity_id": 123, "action": "update", "expected_version": "a" * 64, "operation_key": "private-value"},
+            "last_name",
+        ),
+        (
+            "manage_contact_note",
+            {
+                "dialog_id": 123,
+                "action": "clear",
+                "expected_version": "a" * 64,
+                "operation_key": "private-value",
+                "text": "private-name",
+            },
+            "text",
+        ),
+    ],
+)
+async def test_production_conditional_schema_rejects_before_dispatch(
+    name: str, arguments: dict[str, object], expected: str, handler: AsyncMock
+) -> None:
+    result = await server.call_tool(name, arguments)
+    assert result.is_error is True
+    content = cast(TextContent, result.content[0]).text
+    assert expected in content
+    assert "private-name" not in content and "private-value" not in content
+    handler.assert_not_awaited()

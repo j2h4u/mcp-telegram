@@ -525,6 +525,16 @@ def _uses_profile_collection(section: str, entity_type: DialogType) -> bool:
     )
 
 
+def _observed_common_chats(page: dict[str, object]) -> dict[str, object]:
+    if page["source"] == "none":
+        return {}
+    return {
+        "common_chats": [
+            item["value"] for item in cast(list[dict[str, object]], page["items"]) if item["state"] == "retained"
+        ]
+    }
+
+
 class DaemonEntityInfoService:
     """Entity-info extraction service used by ``DaemonAPIServer._get_entity_info``."""
 
@@ -830,7 +840,7 @@ class DaemonEntityInfoService:
 
         result = self._progressive_result(entity_id, detail, sections, now=now)
         if isinstance(result.get("data"), dict):
-            cast(dict[str, object], result["data"])["common_chats"] = []
+            cast(dict[str, object], result["data"]).pop("common_chats", None)
         owner = self._local_profile_owner(entity_id)
         if owner is None:
             if isinstance(result.get("data"), dict):
@@ -861,9 +871,7 @@ class DaemonEntityInfoService:
             data.update(projection)
             data["contact_state"] = read_contact_command_state(self._deps.conn, owner, entity_id)
             common = read_common_chats(self._deps.conn, owner, entity_id, now)
-            data["common_chats"] = [
-                item["value"] for item in cast(list[dict[str, object]], common["items"]) if item["state"] == "retained"
-            ]
+            data.update(_observed_common_chats(common))
             data["common_chats_page"] = common
         return result
 

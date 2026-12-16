@@ -242,7 +242,11 @@ def _truncate_usage_summary(summary: str) -> str:
 
 
 class GetUsageStats(ToolArgs):
-    """Get actionable usage statistics from telemetry (last 30 days)."""
+    """Get usage statistics for the last 30 days, measured from the time of the request.
+
+    Use history_segments to see the periods of telemetry coverage. empty is true when no
+    calls were observed in the window. Zero values in a nonempty result are ordinary counts.
+    """
 
 
 def _usage_structured_content(stats: dict, *, summary: str, empty: bool) -> dict[str, object]:
