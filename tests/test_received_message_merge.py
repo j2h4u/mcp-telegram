@@ -284,3 +284,108 @@ def test_own_only_accepts_new_canonical_outgoing_message(tmp_path: Path) -> None
         1,
     )
     conn.close()
+
+
+@pytest.mark.parametrize(
+    ("dialog_id", "forwarded", "direction", "expected"),
+    [(42, False, False, 1), (42, True, False, 0), (42, True, True, 1), (55, False, False, 0)],
+)
+def test_received_saved_direction_and_startup_repair(
+    tmp_path: Path, dialog_id: int, forwarded: bool, direction: bool | None, expected: int
+) -> None:
+    from mcp_telegram.daemon import _backfill_outgoing_dm
+
+    path = tmp_path / "saved.db"
+    ensure_sync_schema(path)
+    conn = sqlite3.connect(path)
+    cell = ScopeCell()
+    assert cell.publish(TelegramAuthScope(AUTH_SCOPE_VERSION, 42, 2, 99))
+    token = cell.capture()
+    assert token is not None
+    now = datetime.fromtimestamp(10, UTC)
+    forward = types.MessageFwdHeader(date=now, from_id=types.PeerUser(55)) if forwarded else None
+    raw = types.Message(
+        id=1, peer_id=types.PeerUser(dialog_id), date=now, message="plain", out=direction, fwd_from=forward
+    )
+    with write_transaction(conn):
+        conn.execute("UPDATE dialog_directory_state SET account_id=42 WHERE singleton=1")
+        conn.execute("INSERT INTO synced_dialogs(dialog_id,status) VALUES (?,'synced')", (dialog_id,))
+        conn.execute("INSERT INTO full_history_enrollment(dialog_id,enabled,updated_at) VALUES (?,1,0)", (dialog_id,))
+        if dialog_id == 42 and not forwarded and direction is False:
+            conn.execute("INSERT INTO messages(dialog_id,message_id,sent_at,text,out) VALUES(42,1,10,'old',1)")
+        assert (
+            persist_received_messages(
+                conn,
+                extract_received_messages([raw]),
+                scope=token,
+                claim_scope=cell.claim,
+                observation_order=allocate_observation_order(conn),
+                expected_dialog_id=dialog_id,
+            )
+            == 1
+        )
+    assert conn.execute("SELECT out FROM messages WHERE dialog_id=? AND message_id=1", (dialog_id,)).fetchone() == (
+        expected,
+    )
+    _backfill_outgoing_dm(conn, 42)
+    assert conn.execute("SELECT out FROM messages WHERE dialog_id=? AND message_id=1", (dialog_id,)).fetchone() == (
+        expected,
+    )
+    conn.close()
+
+
+def test_startup_repair_preserves_forwarded_saved_and_repairs_other_dm(tmp_path: Path) -> None:
+    from mcp_telegram.daemon import _backfill_outgoing_dm
+
+    path = tmp_path / "repair.db"
+    ensure_sync_schema(path)
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "INSERT INTO messages(dialog_id,message_id,sent_at,out,sender_id) VALUES (42,1,10,0,42),(55,2,10,0,42)"
+    )
+    conn.execute("UPDATE dialog_directory_state SET account_id=42 WHERE singleton=1")
+    conn.execute("INSERT INTO message_forwards(dialog_id,message_id) VALUES (42,1)")
+    conn.commit()
+    assert _backfill_outgoing_dm(conn, 42) == 1
+    assert conn.execute("SELECT dialog_id,out FROM messages ORDER BY dialog_id").fetchall() == [(42, 0), (55, 1)]
+    statements: list[str] = []
+    conn.set_trace_callback(statements.append)
+    assert _backfill_outgoing_dm(conn, 42) == 0
+    assert not any("UPDATE messages SET out" in sql for sql in statements)
+    conn.close()
+
+
+def test_raw_activity_search_uses_saved_direction(tmp_path: Path) -> None:
+    from mcp_telegram.activity_sync import _extract_own_message_rows, _persist_own_message_rows
+    from mcp_telegram.hydration_queue import HydrationPriority
+
+    path = tmp_path / "activity.db"
+    ensure_sync_schema(path)
+    conn = sqlite3.connect(path)
+    raw = types.Message(
+        id=1, peer_id=types.PeerUser(42), date=datetime.fromtimestamp(10, UTC), message="saved", out=False
+    )
+    with write_transaction(conn):
+        conn.execute("UPDATE dialog_directory_state SET account_id=42 WHERE singleton=1")
+        _persist_own_message_rows(conn, _extract_own_message_rows([raw]), priority=HydrationPriority.BACKFILL)
+    assert conn.execute("SELECT out FROM messages WHERE dialog_id=42 AND message_id=1").fetchone() == (1,)
+    conn.close()
+
+
+def test_startup_repair_fences_account_and_rolls_back_receipt(tmp_path: Path) -> None:
+    from mcp_telegram.daemon import _backfill_outgoing_dm
+
+    path = tmp_path / "repair_failure.db"
+    ensure_sync_schema(path)
+    conn = sqlite3.connect(path)
+    conn.execute("UPDATE dialog_directory_state SET account_id=42 WHERE singleton=1")
+    conn.execute("INSERT INTO messages(dialog_id,message_id,sent_at,out,sender_id) VALUES (55,1,10,0,42)")
+    conn.execute("CREATE TRIGGER fail_repair BEFORE UPDATE OF out ON messages BEGIN SELECT RAISE(ABORT, 'failed'); END")
+    conn.commit()
+    with pytest.raises(ValueError, match="bound account"):
+        _backfill_outgoing_dm(conn, 43)
+    with pytest.raises(sqlite3.IntegrityError, match="failed"):
+        _backfill_outgoing_dm(conn, 42)
+    assert conn.execute("SELECT value FROM daemon_state WHERE key='outgoing_dm_normalized_v1'").fetchone() is None
+    assert conn.execute("SELECT out FROM messages WHERE dialog_id=55 AND message_id=1").fetchone() == (0,)
+    conn.close()
