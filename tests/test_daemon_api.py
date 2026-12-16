@@ -3518,7 +3518,7 @@ async def test_get_sync_status_overcount_omits_impossible_coverage(tmp_path: Pat
     assert result["ok"] is True
     data = cast(dict[str, object], result["data"])
     assert data["saved_message_count"] == 150
-    assert data["sync_progress"] == 420
+    assert "sync_progress" not in data
     assert data["sync_progress_message_id"] == 420
     assert data["total_messages"] == 100
     assert data["sync_coverage_pct"] is None
@@ -8136,6 +8136,29 @@ async def test_get_my_recent_activity_never_run() -> None:
     assert data["comments"] == []
     assert data["has_more_local_matches"] is False
     assert "scan_status" not in data and "scanned_at" not in data
+
+
+@pytest.mark.asyncio
+async def test_recent_activity_explicit_historical_bound_does_not_apply_default_window() -> None:
+    server = make_server(_make_db_with_activity())
+    with server._conn:
+        server._conn.execute(
+            "INSERT INTO messages (dialog_id, message_id, sent_at, text, out, is_service, is_deleted) "
+            "VALUES (42, 1, 1704067200, 'old', 1, 0, 0)"
+        )
+    request = {"method": "get_my_recent_activity", "dialog_kinds": ["all"], "sent_after": "2024-01-01T00:00:00Z"}
+    response = await server._dispatch(request)
+    assert [row["text"] for row in cast(list[dict[str, object]], _activity_data(response)["comments"])] == ["old"]
+    response = await server._dispatch({**request, "since_hours": 168})
+    assert _activity_data(response)["comments"] == []
+    response = await server._dispatch(
+        {**request, "sent_after": "2024-01-01T01:00:00+01:00", "sent_before": "2024-01-01T00:00:00Z"}
+    )
+    assert len(cast(list[dict[str, object]], _activity_data(response)["comments"])) == 1
+    response = await server._dispatch({**request, "sent_after": "2024-01-01T00:00:00.1Z"})
+    assert _activity_data(response)["comments"] == []
+    response = await server._dispatch({**request, "sent_before": "2023-12-31T23:59:59Z"})
+    assert response["error"] == "invalid_time_bound"
 
 
 @pytest.mark.asyncio

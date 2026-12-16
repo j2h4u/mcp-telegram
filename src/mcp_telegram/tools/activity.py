@@ -24,7 +24,10 @@ from .structured import MEDIA_OUTPUT_SCHEMA, SerializedMessageContent, serialize
 GET_MY_RECENT_ACTIVITY_OUTPUT_SCHEMA = {
     "type": "object",
     "properties": {
-        "since_hours": {"type": "integer"},
+        "since_hours": {
+            "type": ["integer", "null"],
+            "description": "Effective relative look-back in hours; omitted when explicit sent-time bounds apply without a relative window.",
+        },
         "limit": {"type": "integer"},
         "dialog_kinds": {"type": "array", "items": {"type": "string"}},
         "sent_after": {"type": ["string", "null"]},
@@ -145,6 +148,8 @@ class GetMyRecentActivity(ToolArgs):
     """Show messages the connected account sent in recent non-DM chats by default.
 
     Searches locally retained messages. Coverage of the full period is unknown.
+    reply_count is the maximum of the Telegram counter and locally retained replies;
+    zero means no replies were observed in available evidence, not that none exist.
     Returns one block per sent message with dialog kind/category, reply_count, reactions, and
     navigation arguments for list_messages. Default dialog_kinds=["group",
     "forum"] excludes DMs; pass ["user","bot"], ["channel"], or ["all"] when
@@ -155,7 +160,7 @@ class GetMyRecentActivity(ToolArgs):
         default=168,
         ge=1,
         le=8760,
-        description="Look-back window in hours. Default 168 = 7 days.",
+        description="Look-back window in hours. Defaults to 168 unless a sent-time bound is supplied; explicitly supplied values intersect those bounds.",
     )
     limit: int = Field(
         default=500,
@@ -174,11 +179,11 @@ class GetMyRecentActivity(ToolArgs):
     )
     sent_after: str | None = Field(
         default=None,
-        description="Optional lower sent-time bound. ISO-8601 strings are accepted.",
+        description="Inclusive lower sent-time bound as ISO-8601; timestamps without an offset are UTC.",
     )
     sent_before: str | None = Field(
         default=None,
-        description="Optional upper sent-time bound. ISO-8601 strings are accepted.",
+        description="Inclusive upper sent-time bound as ISO-8601; timestamps without an offset are UTC.",
     )
     text_query: str | None = Field(
         default=None,
@@ -289,6 +294,12 @@ def _chronological_comments(comments: list[Mapping[str, object]]) -> list[Mappin
     )
 
 
+def _effective_since_hours(args: GetMyRecentActivity) -> int | None:
+    if "since_hours" in args.model_fields_set or not (args.sent_after or args.sent_before):
+        return args.since_hours
+    return None
+
+
 @mcp_tool(
     name="get_my_recent_activity",
     title="Recent Activity",
@@ -301,6 +312,7 @@ def _chronological_comments(comments: list[Mapping[str, object]]) -> list[Mappin
     output_schema=GET_MY_RECENT_ACTIVITY_OUTPUT_SCHEMA,
 )
 async def get_my_recent_activity(args: GetMyRecentActivity) -> ToolResult:
+    since_hours = _effective_since_hours(args)
     try:
         async with daemon_connection() as conn:
             context_options: _ContextOptions = {}
@@ -309,7 +321,7 @@ async def get_my_recent_activity(args: GetMyRecentActivity) -> ToolResult:
             if args.include_replies_outside_window:
                 context_options["include_replies_outside_window"] = True
             response = await conn.get_my_recent_activity(
-                since_hours=args.since_hours,
+                since_hours=since_hours,
                 limit=args.limit,
                 dialog_kinds=args.dialog_kinds,
                 sent_after=args.sent_after,
@@ -328,7 +340,7 @@ async def get_my_recent_activity(args: GetMyRecentActivity) -> ToolResult:
     dialog_kinds = data.get("dialog_kinds") or args.dialog_kinds
     structured_comments = [_structured_comment(comment) for comment in _chronological_comments(comments)]
     structured_content = {
-        "since_hours": args.since_hours,
+        "since_hours": since_hours,
         "limit": args.limit,
         "dialog_kinds": dialog_kinds,
         "sent_after": data.get("sent_after", args.sent_after),

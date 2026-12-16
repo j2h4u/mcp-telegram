@@ -2562,7 +2562,6 @@ class DaemonAPIServer:
             "dialog_id": dialog_id,
             "latest_retained_message": None if latest is None else {"message_id": latest[0], "sent_at": latest[1]},
             "delta_refresh_requested_at": delta_refresh_requested_at,
-            "sync_progress": sync_progress,
             "sync_progress_message_id": sync_progress,
             "delete_detection": (
                 "reliable (channel)"

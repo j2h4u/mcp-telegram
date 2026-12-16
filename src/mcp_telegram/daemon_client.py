@@ -671,7 +671,7 @@ class DaemonConnection:
     async def get_my_recent_activity(  # noqa: PLR0913
         self,
         *,
-        since_hours: int = 168,
+        since_hours: int | None = 168,
         limit: int = 500,
         dialog_kinds: list[str] | None = None,
         sent_after: str | None = None,
@@ -689,9 +689,10 @@ class DaemonConnection:
         """
         payload = {
             "method": "get_my_recent_activity",
-            "since_hours": int(since_hours),
             "limit": int(limit),
         }
+        if since_hours is not None:
+            payload["since_hours"] = int(since_hours)
         if dialog_kinds is not None:
             payload["dialog_kinds"] = dialog_kinds
         if sent_after is not None:

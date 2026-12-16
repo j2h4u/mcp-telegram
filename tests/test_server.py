@@ -1560,7 +1560,7 @@ def test_list_tools_exposes_account_trace_schema_and_title() -> None:
     assert "coverage" in cast(list[str], output_schema["required"])
     assert "result_count_semantics" in cast(list[str], output_schema["required"])
     properties = cast(dict[str, object], output_schema["properties"])
-    assert "preview" in properties
+    assert "preview" not in properties
     assert "warnings" in properties
     assert "limits" in properties
     assert "navigation" in properties

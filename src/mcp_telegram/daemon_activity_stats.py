@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import math
 import sqlite3
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -237,7 +238,7 @@ def _query_usage_stats(cursor: sqlite3.Cursor, since: int) -> dict[str, object]:
     }
 
 
-def _parse_recent_activity_time_bound(value: object) -> int | None:
+def _parse_recent_activity_time_bound(value: object) -> float | None:
     if value is None:
         return None
     if not isinstance(value, str):
@@ -251,7 +252,7 @@ def _parse_recent_activity_time_bound(value: object) -> int | None:
         return None
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=UTC)
-    return int(parsed.timestamp())
+    return parsed.timestamp()
 
 
 def _recent_activity_time_error(field: str) -> dict[str, object]:
@@ -265,21 +266,43 @@ def _recent_activity_text_query(value: object) -> str | None:
     return normalized or None
 
 
+def _activity_time_bounds(
+    sent_after: object, sent_before: object
+) -> tuple[int | None, int | None, dict[str, object] | None]:
+    sent_after_ts = _parse_recent_activity_time_bound(sent_after)
+    if sent_after is not None and sent_after_ts is None:
+        return None, None, _recent_activity_time_error("sent_after")
+    sent_before_ts = _parse_recent_activity_time_bound(sent_before)
+    if sent_before is not None and sent_before_ts is None:
+        return None, None, _recent_activity_time_error("sent_before")
+    if sent_after_ts is not None and sent_before_ts is not None and sent_after_ts > sent_before_ts:
+        return (
+            None,
+            None,
+            {"ok": False, "error": "invalid_time_bound", "message": "sent_after must be no later than sent_before"},
+        )
+    return (
+        math.ceil(sent_after_ts) if sent_after_ts is not None else None,
+        math.floor(sent_before_ts) if sent_before_ts is not None else None,
+        None,
+    )
+
+
 def _parse_recent_activity_bounds(
     req: Mapping[str, object],
 ) -> tuple[int | None, int | None, str | None, dict[str, object] | None]:
-    sent_after = req.get("sent_after")
-    sent_before = req.get("sent_before")
+    sent_after_ts, sent_before_ts, error = _activity_time_bounds(req.get("sent_after"), req.get("sent_before"))
+    if error is not None:
+        return None, None, None, error
     text_query = req.get("text_query")
-    sent_after_ts = _parse_recent_activity_time_bound(sent_after)
-    if sent_after is not None and sent_after_ts is None:
-        return None, None, None, _recent_activity_time_error("sent_after")
-    sent_before_ts = _parse_recent_activity_time_bound(sent_before)
-    if sent_before is not None and sent_before_ts is None:
-        return None, None, None, _recent_activity_time_error("sent_before")
     if text_query is not None and not isinstance(text_query, str):
         return None, None, None, {"ok": False, "error": "invalid_text_query", "message": "text_query must be a string"}
-    return sent_after_ts, sent_before_ts, _recent_activity_text_query(text_query), None
+    return (
+        sent_after_ts,
+        sent_before_ts,
+        _recent_activity_text_query(text_query),
+        None,
+    )
 
 
 def _parse_recent_activity_limits(
@@ -353,6 +376,12 @@ def _parse_activity_context(req: Mapping[str, object]) -> tuple[int | None, bool
     return cast(int | None, context), cast(bool, outside), None
 
 
+def _activity_since_timestamp(req: Mapping[str, object], since_hours: int) -> int:
+    if "since_hours" not in req and (req.get("sent_after") is not None or req.get("sent_before") is not None):
+        return -(2**63)
+    return int(time.time()) - since_hours * 3600
+
+
 def _build_recent_activity_request(req: Mapping[str, object]) -> tuple[_RecentActivityRequest | None, dict | None]:
     context, outside, error = _parse_activity_context(req)
     if error is not None:
@@ -369,7 +398,7 @@ def _build_recent_activity_request(req: Mapping[str, object]) -> tuple[_RecentAc
     sent_after_raw = req.get("sent_after")
     sent_before_raw = req.get("sent_before")
 
-    since_ts = int(time.time()) - since_hours * 3600
+    since_ts = _activity_since_timestamp(req, since_hours)
     typed_activity_filter_sql, kinded_activity_filter_sql, query_params = _recent_activity_query_parts(
         _RecentActivityQueryParts(
             since_ts=since_ts,
@@ -656,7 +685,7 @@ def _activity_context_for_comment(
     )
     assert root is not None
     sent_at, parent, parent_peer, topic = root
-    lower = max(request.since_ts, request.sent_after_ts or request.since_ts)
+    lower = max(request.since_ts, request.sent_after_ts if request.sent_after_ts is not None else request.since_ts)
     upper = request.sent_before_ts if request.sent_before_ts is not None else 2**63 - 1
     candidates = _activity_direct_context(
         conn, dialog_id, message_id, parent, parent_peer, request, lower, upper, remaining
