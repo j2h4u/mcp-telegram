@@ -43,10 +43,6 @@ search_no_hits_text  # unused function (src/mcp_telegram/errors.py:217)
 format_search_message_groups  # unused function (src/mcp_telegram/formatter.py:340)
 format_unread_messages_grouped  # unused function (src/mcp_telegram/formatter.py:610)
 
-# --- tools/reading.py: str-returning message/search text formatters ---
-_format_daemon_messages  # unused function (src/mcp_telegram/tools/reading.py:64)
-_format_search_results  # unused function (src/mcp_telegram/tools/reading.py:868)
-
 # ---------------------------------------------------------------------------
 # Confirmed false positives — used via frameworks/external consumers/tests that
 # vulture's static scan cannot see. NOT the text layer; triaged individually.

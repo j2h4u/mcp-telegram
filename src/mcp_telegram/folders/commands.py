@@ -2,8 +2,8 @@
 
 import sqlite3
 from collections.abc import Callable, Mapping
-from dataclasses import replace
-from typing import Protocol, SupportsBytes, cast
+from dataclasses import dataclass, replace
+from typing import Protocol, Self, SupportsBytes, cast
 
 from telethon.tl.types import TypeInputPeer, TypeMessageEntity
 
@@ -552,13 +552,40 @@ def _update_folder_rule(
     return changed
 
 
-def _operation_fingerprint(request: dict[str, object]) -> str:
-    import hashlib
-    import json
+@dataclass(frozen=True)
+class FolderCommand:
+    action: str
+    operation_key: str
+    version: str | None
+    folder_id: int | None
+    title: str | None
+    dialog_ids: tuple[int, ...]
+    add_dialog_ids: tuple[int, ...]
+    remove_dialog_ids: tuple[int, ...]
+    clear_excluded_dialog_ids: tuple[int, ...]
+    fingerprint: str
 
-    return hashlib.sha256(
-        json.dumps(request, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
-    ).hexdigest()
+    @classmethod
+    def from_request(cls, request: Mapping[str, object]) -> Self:
+        import hashlib
+        import json
+
+        fingerprint = hashlib.sha256(
+            json.dumps(dict(request), sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
+        ).hexdigest()
+        version = request.get("expected_catalog_version", request.get("expected_version"))
+        return cls(
+            cast(str, request["action"]),
+            cast(str, request["operation_key"]),
+            version if isinstance(version, str) else None,
+            cast(int | None, request.get("folder_id")),
+            cast(str | None, request.get("title")),
+            tuple(cast(list[int], request.get("dialog_ids") or [])),
+            tuple(cast(list[int], request.get("add_dialog_ids") or [])),
+            tuple(cast(list[int], request.get("remove_dialog_ids") or [])),
+            tuple(cast(list[int], request.get("clear_excluded_dialog_ids") or [])),
+            fingerprint,
+        )
 
 
 def _snapshot(conn: sqlite3.Connection, account_id: int) -> tuple[str | None, tuple[FolderRule, ...]]:
@@ -618,21 +645,25 @@ class FolderCommandOwner:
                     demand_context(DemandKind.FOLDER_COMMAND, deadline=deadline),
                     rpc_attempt_budget(RpcAttemptBudget(3)),
                 ):
-                    return await self._execute(dict(request), deadline)
+                    try:
+                        command = FolderCommand.from_request(request)
+                    except TypeError, ValueError:
+                        return _folder_error("unsupported_or_unavailable", "Check the folder and retained peer access.")
+                    return await self._execute(command, deadline)
         except TimeoutError:
             return _folder_error("completion_unconfirmed", "Repeat the exact operation with the same key.")
 
-    async def _execute(self, request: dict[str, object], deadline: float) -> dict[str, object]:  # noqa: PLR0911 - each refusal has a distinct reason.
+    async def _execute(self, request: FolderCommand, deadline: float) -> dict[str, object]:  # noqa: PLR0911 - each refusal has a distinct reason.
         from .command_receipts import find_operation
 
         scope = self._client.retained_auth_scope()
         if scope is None:
             return _folder_error("account_unverified", "Verify the connected account.")
-        version = request.get("expected_catalog_version", request.get("expected_version"))
+        version = request.version
         if not isinstance(version, str) or not version.startswith(f"folder-v1:{scope.account_id}:"):
             return _folder_error("account_mismatch", "Read the current folder before retrying.")
-        operation_key = str(request["operation_key"])
-        fingerprint = _operation_fingerprint(request)
+        operation_key = str(request.operation_key)
+        fingerprint = request.fingerprint
         previous = await self._writer.run(lambda conn: find_operation(conn, scope.account_id, operation_key))
         if self._client.retained_auth_scope() != scope:
             return _folder_error("account_mismatch", "Verify the connected account before retrying.")
@@ -671,7 +702,7 @@ class FolderCommandOwner:
 
     async def _mutate(  # noqa: PLR0913 - command scope and fence are explicit
         self,
-        request: dict[str, object],
+        request: FolderCommand,
         scope: TelegramAuthScope,
         rules: tuple[FolderRule, ...],
         *,
@@ -781,9 +812,7 @@ class FolderCommandOwner:
             except Exception:  # noqa: BLE001 - composition reports failure without changing the receipt.
                 pass
 
-    async def _command_result(
-        self, account_id: int, operation_key: str, request: dict[str, object]
-    ) -> dict[str, object]:
+    async def _command_result(self, account_id: int, operation_key: str, request: FolderCommand) -> dict[str, object]:
         from .command_receipts import find_operation
 
         row = await self._writer.run(lambda conn: find_operation(conn, account_id, operation_key))
@@ -883,7 +912,7 @@ def _folder_error(code: str, action: str) -> dict[str, object]:
 
 
 def _operation_result(
-    account_id: int, operation_key: str, row: tuple[object, ...], request: dict[str, object]
+    account_id: int, operation_key: str, row: tuple[object, ...], request: FolderCommand
 ) -> dict[str, object]:
     outcome = "not_sent" if row[5] else str(row[2])
     dispatched = row[4] is not None and outcome != "not_sent"
@@ -915,31 +944,31 @@ def _receipt_wire_state(outcome: str, dispatched: bool) -> tuple[str, str]:
     return ("unknown" if outcome in {"pending", "unknown"} else "sent"), acknowledgement
 
 
-def _preserved_overrides(request: dict[str, object], before: object) -> list[int] | None:
+def _preserved_overrides(request: FolderCommand, before: object) -> list[int] | None:
     from .sqlite_repository import decode_folder_definition
 
-    clears = cast(list[int], request.get("clear_excluded_dialog_ids") or [])
+    clears = request.clear_excluded_dialog_ids
     if not clears or not isinstance(before, str):
         return None
     rule = decode_folder_definition(before)
     return list(dict.fromkeys(value for value in clears if value in rule.explicit_ids))
 
 
-def _plan_request(request: dict[str, object], target: int, before: FolderRule | None) -> FolderRule | None:
+def _plan_request(request: FolderCommand, target: int, before: FolderRule | None) -> FolderRule | None:
     return plan_folder_change(
-        cast(str, request["action"]),
+        request.action,
         target,
         before,
-        title=cast(str | None, request.get("title")),
-        dialog_ids=tuple(cast(list[int], request.get("dialog_ids") or [])),
-        add_dialog_ids=tuple(cast(list[int], request.get("add_dialog_ids") or [])),
-        remove_dialog_ids=tuple(cast(list[int], request.get("remove_dialog_ids") or [])),
-        clear_excluded_dialog_ids=tuple(cast(list[int], request.get("clear_excluded_dialog_ids") or [])),
+        title=request.title,
+        dialog_ids=request.dialog_ids,
+        add_dialog_ids=request.add_dialog_ids,
+        remove_dialog_ids=request.remove_dialog_ids,
+        clear_excluded_dialog_ids=request.clear_excluded_dialog_ids,
     )
 
 
 def _prepare_native_intent(
-    request: dict[str, object],
+    request: FolderCommand,
     scope: TelegramAuthScope,
     rules: tuple[FolderRule, ...],
     resolve: Callable[[int], object | None],
@@ -947,8 +976,10 @@ def _prepare_native_intent(
     from ..native_write_fence import NativeWriteReceiptBinding
     from .sqlite_repository import encode_folder_definition
 
-    action = cast(str, request["action"])
-    target = _new_folder_id(rules) if action == "create" else cast(int, request["folder_id"])
+    action = request.action
+    target = _new_folder_id(rules) if action == "create" else request.folder_id
+    if target is None:
+        raise ValueError("missing folder target")
     before_rule = _rule_for_id(rules, target)
     intended_rule = _plan_request(request, target, before_rule)
     native = native_folder_request(action, target, intended_rule, resolve)
@@ -959,7 +990,7 @@ def _prepare_native_intent(
         scope.account_id,
         scope.dc_id,
         scope.auth_key_id,
-        cast(str, request["operation_key"]),
+        request.operation_key,
         action,
         target,
         folder_intent_fingerprint(action, target, before, intended),

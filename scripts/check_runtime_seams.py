@@ -33,7 +33,16 @@ DTO_BOUNDARIES = (
     ),
     ("reading/service.py", "", "", "", "DirectoryReadContext"),
     ("reading/service.py", "", "", "", "DirectoryInputError"),
+    ("reading/service.py", "", "", "", "_UnreadPage"),
+    ("reading/service.py", "", "", "", "_UnreadEntry"),
+    ("reading/service.py", "", "", "", "InboxRequest"),
+    ("reading/service.py", "", "", "", "UnreadSummaryRequest"),
     ("inbox_projection.py", "", "", "", "InboxProjectionOptions"),
+    ("folders/commands.py", "", "", "", "FolderCommand"),
+    ("daemon_activity_stats.py", "", "", "", "_DialogStatsRequest"),
+    ("daemon_account_trace.py", "", "", "", "_TraceAccountMessagesRequest"),
+    ("entity_profile/reader.py", "", "", "", "ProfileReadRequest"),
+    ("telegram_rpc.py", "", "", "", "_SafetyRecordView"),
 )
 
 

@@ -49,7 +49,7 @@ Current Phase 52 completion status:
 
 | Signal family | Current text source | Target structured path |
 | --- | --- | --- |
-| `read_state` | `formatter._render_read_state_header`, `reading._format_search_results`, `unread.format_unread_messages_grouped` | `read_state` and `read_state_per_dialog.{dialog_id}` with cursor states, unread counts, anchors, oldest unread timestamps, rendered state |
+| `read_state` | `formatter._render_read_state_header`, `unread.format_unread_messages_grouped` | `read_state` and `read_state_per_dialog.{dialog_id}` with cursor states, unread counts, anchors, oldest unread timestamps, rendered state |
 | `inline_markers` | `formatter._compute_inline_markers` appended to message lines | `messages[].inline_markers[] {kind,label,side,anchor_message_id}` |
 | `next_navigation` | `list_messages`, `search_messages`, `trace_account_messages` text suffix | top-level `next_navigation` plus `navigation.kind`, `has_more`, `result_count_semantics` |
 | `archived_warning` | `reading._format_archived_warning` | `coverage.archived_warning (local archive notice; history boundary uses observation_horizon_at, not last_event_at)` |

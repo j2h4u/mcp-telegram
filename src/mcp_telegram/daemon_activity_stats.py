@@ -72,6 +72,12 @@ class DaemonActivityStatsDeps:
 
 
 @dataclass(frozen=True, slots=True)
+class _DialogStatsRequest:
+    selector: DialogSelector
+    limit: int
+
+
+@dataclass(frozen=True, slots=True)
 class _RecentActivityRequest:
     since_hours: int
     limit: int
@@ -773,12 +779,14 @@ class DaemonActivityStatsService:
 
     async def get_dialog_stats(self, req: Mapping[str, object]) -> dict[str, object]:
         try:
-            selector = required_dialog_selector(exact_id=req.get("dialog_id"), dialog=req.get("dialog"))
+            request = _DialogStatsRequest(
+                selector=required_dialog_selector(exact_id=req.get("dialog_id"), dialog=req.get("dialog")),
+                limit=_clamp(_coerce_int(req.get("limit", 5), 5), 1, 20),
+            )
         except DialogSelectorError as exc:
             return {"ok": False, "error": exc.code, "message": str(exc)}
-        limit = _clamp(_coerce_int(req.get("limit", 5), 5), 1, 20)
 
-        resolved = await self._deps.resolve_dialog_id(selector)
+        resolved = await self._deps.resolve_dialog_id(request.selector)
         if isinstance(resolved, dict):
             return resolved
         dialog_id = resolved
@@ -794,28 +802,28 @@ class DaemonActivityStatsService:
             {"emoji": r[0], "count": int(cast(int | str, r[1]))}
             for r in cast(
                 list[tuple[object, object]],
-                self._deps.conn.execute(_GET_DIALOG_TOP_REACTIONS_SQL, (dialog_id, limit)).fetchall(),
+                self._deps.conn.execute(_GET_DIALOG_TOP_REACTIONS_SQL, (dialog_id, request.limit)).fetchall(),
             )
         ]
         mentions = [
             {"value": r[0], "count": int(cast(int | str, r[1]))}
             for r in cast(
                 list[tuple[object, object]],
-                self._deps.conn.execute(_GET_DIALOG_TOP_MENTIONS_SQL, (dialog_id, limit)).fetchall(),
+                self._deps.conn.execute(_GET_DIALOG_TOP_MENTIONS_SQL, (dialog_id, request.limit)).fetchall(),
             )
         ]
         hashtags = [
             {"value": r[0], "count": int(cast(int | str, r[1]))}
             for r in cast(
                 list[tuple[object, object]],
-                self._deps.conn.execute(_GET_DIALOG_TOP_HASHTAGS_SQL, (dialog_id, limit)).fetchall(),
+                self._deps.conn.execute(_GET_DIALOG_TOP_HASHTAGS_SQL, (dialog_id, request.limit)).fetchall(),
             )
         ]
         forwards = [
             {"peer_id": r[0], "name": r[1], "count": int(cast(int | str, r[2]))}
             for r in cast(
                 list[tuple[object, object, object]],
-                self._deps.conn.execute(_GET_DIALOG_TOP_FORWARDS_SQL, (dialog_id, limit)).fetchall(),
+                self._deps.conn.execute(_GET_DIALOG_TOP_FORWARDS_SQL, (dialog_id, request.limit)).fetchall(),
             )
         ]
         data: dict[str, object] = {

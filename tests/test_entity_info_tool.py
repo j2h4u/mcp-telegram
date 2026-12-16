@@ -912,6 +912,18 @@ async def test_resolve_entity_lookup_daemon_not_running_returns_error_result() -
     assert result.is_error is True
 
 
+@pytest.mark.parametrize("name", [None, ""])
+def test_numeric_lookup_keeps_fallback_when_name_missing(name: str | None) -> None:
+    payload = _entity_structured_content(
+        args=GetEntityInfo(exact_entity_id=7),
+        data={"type": "unknown", "name": name},
+        entity_id=7,
+        display_name="7",
+        resolution="exact_entity_id",
+    )
+    assert payload["display_name"] == "7"
+
+
 def test_entity_structured_content_uses_exact_input_for_numeric_lookup() -> None:
     payload = _entity_structured_content(
         args=GetEntityInfo(exact_entity_id=7),

@@ -538,6 +538,22 @@ def _finite_safety_number(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0
 
 
+@dataclass(frozen=True, slots=True)
+class _SafetyScope:
+    dc_id: int
+    key_id: int | None
+    account_id: int | None
+
+
+def _decode_safety_scope(value: object) -> _SafetyScope:
+    scope = cast(dict[str, object], value)
+    return _SafetyScope(
+        dc_id=cast(int, scope["dc_id"]),
+        key_id=cast(int | None, scope["key_id"]),
+        account_id=cast(int | None, scope["account_id"]),
+    )
+
+
 def _validate_safety_scope(value: object) -> bool:
     if not isinstance(value, dict) or set(value) != {"stage", "dc_id", "key_id", "account_id"}:
         return False
@@ -596,6 +612,31 @@ def _validate_safety_record(value: object) -> bool:
             _valid_safety_transition(value["transition"]),
             _valid_method_episodes(value.get("methods", {}), version=cast(int, value["version"])),
         )
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _SafetyRecordView:
+    scope: _SafetyScope
+    floor: RecoveryFloor
+
+
+def _decode_safety_record(value: object, *, boot_id: str) -> _SafetyRecordView:
+    if not _validate_safety_record(value):
+        raise ValueError("invalid Telegram safety receipt")
+    record = cast(dict[str, object], value)
+    return _SafetyRecordView(
+        scope=_decode_safety_scope(record["scope"]),
+        floor=_decode_safety_floor(cast(dict[str, object], record["floor"]), boot_id=boot_id),
+    )
+
+
+def _decode_safety_floor(floor: dict[str, object], *, boot_id: str) -> RecoveryFloor:
+    return RecoveryFloor(
+        until_monotonic=float(cast(float, floor["until_monotonic"])),
+        until_utc=float(cast(float, floor["until_utc"])),
+        remaining_seconds=float(cast(float, floor["remaining_seconds"])),
+        same_boot=floor["boot_id"] == boot_id,
     )
 
 
@@ -1230,8 +1271,7 @@ class TelegramRpcSafetyLedger:
             self._initialize_record(dc_id, key_id)
             return
         decoded = cast(object, json.loads(self._encoded))
-        if not _validate_safety_record(decoded):
-            raise ValueError("invalid Telegram safety receipt")
+        view = _decode_safety_record(decoded, boot_id=self._boot_id)
         self._record = cast(dict[str, object], decoded)
         self._migrate_safety_record()
         for intent in cast(dict[str, dict[str, object]], self._record["intents"]).values():
@@ -1239,7 +1279,7 @@ class TelegramRpcSafetyLedger:
             if isinstance(native, dict):
                 native["contained"] = False
         scope = cast(dict[str, object], self._record.get("scope", {}))
-        self._startup_hold = self._scope_startup_hold(scope, dc_id, key_id)
+        self._startup_hold = self._scope_startup_hold(view.scope, dc_id, key_id)
         self._restore_startup_protection(scope)
         self._rebase_safety_record()
         self._retain_method_bindings(self._record)
@@ -1317,16 +1357,15 @@ class TelegramRpcSafetyLedger:
             "transition": None,
             "methods": {},
         }
-        if not _validate_safety_record(self._record):
-            raise ValueError("invalid initial transport safety scope")
+        _decode_safety_record(self._record, boot_id=self._boot_id)
         if key_id is None and any(owner is not None for owner in owners):
             self._startup_hold = "new_key_conflicts_with_owned_state"
 
-    def _scope_startup_hold(self, scope: dict[str, object], dc_id: int, key_id: int | None) -> str | None:
-        if (scope["dc_id"], scope["key_id"]) != (dc_id, key_id):
+    def _scope_startup_hold(self, scope: _SafetyScope, dc_id: int, key_id: int | None) -> str | None:
+        if (scope.dc_id, scope.key_id) != (dc_id, key_id):
             return "safety_auth_scope_mismatch"
-        if scope["stage"] == "verified" and any(
-            owner is not None and owner != scope["account_id"] for owner in self._store.canonical_owners()
+        if scope.account_id is not None and any(
+            owner is not None and owner != scope.account_id for owner in self._store.canonical_owners()
         ):
             return "safety_canonical_owner_mismatch"
         return None
@@ -1380,12 +1419,7 @@ class TelegramRpcSafetyLedger:
         )
 
     def _recovery_floor(self, floor: dict[str, object]) -> RecoveryFloor:
-        return RecoveryFloor(
-            until_monotonic=float(cast(float, floor["until_monotonic"])),
-            until_utc=float(cast(float, floor["until_utc"])),
-            remaining_seconds=float(cast(float, floor["remaining_seconds"])),
-            same_boot=floor["boot_id"] == self._boot_id,
-        )
+        return _decode_safety_floor(floor, boot_id=self._boot_id)
 
     def method_release_at(self, method: str | None, attempt_id: str | None = None) -> float:
         if self._storage_failed:

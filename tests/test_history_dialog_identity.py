@@ -6,6 +6,7 @@ import asyncio
 import sqlite3
 import time
 from collections.abc import Callable
+from dataclasses import asdict
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import cast
@@ -96,10 +97,10 @@ async def test_history_workers_publish_orphan_identity_without_overwriting_refre
     )
     entries, counts = ReadingService._collect_unread_dialogs(service, 100)
     assert counts == {PEER: 1}
-    assert entries[0]["dialog_type"] == "unknown"
-    assert entries[0]["display_name_source"] == "numeric"
-    assert entries[0]["name_unavailable_reason"] == "identity_not_observed"
-    dialog, _, _ = _structured_inbox_group({**entries[0], "dialog_id": PEER})
+    assert entries[0].dialog_type == "unknown"
+    assert entries[0].display_name_source == "numeric"
+    assert entries[0].name_unavailable_reason == "identity_not_observed"
+    dialog, _, _ = _structured_inbox_group({**asdict(entries[0]), "dialog_id": PEER})
     assert dialog["entity"] == {"display_name": str(PEER), "telegram_id": PEER}
     assert dialog["name_unavailable_reason"] == "identity_not_observed"
     assert dialog["category"] == "unknown"

@@ -10,6 +10,7 @@ from telethon.tl.types import InputPeerUser
 
 from mcp_telegram.auth_scope import TelegramAuthScope
 from mcp_telegram.folders.commands import (
+    FolderCommand,
     FolderCommandClient,
     FolderCommandOwner,
     FolderReceiptClient,
@@ -100,7 +101,7 @@ async def test_mutation_cancellation_during_receipt_insert(tmp_path: Path, mode:
     request = {"action": "update", "operation_key": "op", "folder_id": 4, "add_dialog_ids": [43]}
     task = asyncio.create_task(
         owner._mutate(
-            request,
+            FolderCommand.from_request(request),
             TelegramAuthScope(1, 1, 2, 3),
             (FolderRule(4, "Old", included_ids=(42,)),),
             fingerprint="hash",

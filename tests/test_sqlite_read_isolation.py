@@ -61,7 +61,7 @@ def _operation(
     server: DaemonAPIServer, method: str
 ) -> Callable[[dict[str, object]], Coroutine[None, None, Mapping[str, object]]]:
     if method == "get_inbox":
-        return server._get_reading_service().list_unread_messages
+        return server._list_unread_messages
     return server._get_activity_stats_service().get_my_recent_activity
 
 
@@ -150,8 +150,8 @@ async def test_projection_uses_one_snapshot_while_daemon_writes(
         assert release.wait(timeout=5)
         if isinstance(request, daemon_activity_stats._RecentActivityRequest):
             return activity_projection(conn, request)
-        assert isinstance(request, dict)
-        return inbox_projection(conn, cast(dict[str, object], request))
+        assert isinstance(request, reading_service.InboxRequest)
+        return inbox_projection(conn, request)
 
     monkeypatch.setattr(service_type, projection_name, staticmethod(project_snapshot))
     task = asyncio.create_task(_operation(server, method)({}))
@@ -427,7 +427,9 @@ async def test_inbox_executor_wait_uses_submission_time_and_propagates_context(
     service = make_server(writer)._get_reading_service()
     with timing_context("1" * 32) as timing:
         assert timing is not None
-        await asyncio.to_thread(service._list_unread_messages_from_reader, path, {}, time.monotonic() - 1)
+        request = service.decode_inbox({})
+        assert isinstance(request, reading_service.InboxRequest)
+        await asyncio.to_thread(service._list_unread_messages_from_reader, path, request, time.monotonic() - 1)
         queue_ms = timing.nested_phases["local_projection"]["executor_queue"]
         assert queue_ms >= 1000
         assert timing._active_phases == []

@@ -112,7 +112,30 @@ class _LocalSearchIndexUnavailableError(Exception):
     """A local sent-message FTS query could not be executed."""
 
 
-class _UnreadEntry(TypedDict):
+@dataclass(frozen=True)
+class _ReadProjectionContext:
+    coverage: DialogDirectoryCoverage | None
+    dialog_id: int | None = None
+
+
+@dataclass(frozen=True)
+class InboxRequest:
+    limit: int
+    page: int
+    group_size_threshold: int
+    include_dialog_types: tuple[DialogType, ...] | None
+    since_utc: int | None
+    dialogs_per_page: int
+    messages_per_dialog: int
+
+
+@dataclass(frozen=True)
+class UnreadSummaryRequest:
+    limit: int
+
+
+@dataclass(frozen=True)
+class _UnreadEntry:
     chat_id: int
     display_name: str
     username: str | None
@@ -127,9 +150,10 @@ class _UnreadEntry(TypedDict):
     tier: int
 
 
-class _UnreadPage(TypedDict):
-    entries: list[_UnreadEntry]
-    counts: dict[int, int]
+@dataclass(frozen=True)
+class _UnreadPage:
+    entries: tuple[_UnreadEntry, ...]
+    counts: tuple[tuple[int, int], ...]
     page_size: int
     total_dialog_count: int
     remaining_dialog_count: int
@@ -3134,17 +3158,12 @@ class ReadingService:
                 read_scope="dialog",
                 direction=direction,
             )
-            if result.get("ok"):
-                result["data"]["dialog_id"] = dialog_id
-            with timing_phase("response_shape"):
-                return self._attach_directory_coverage(result, getattr(resolved, "coverage", None))
-        result = await self._list_messages_for_state(dialog_id, request, direction)
-        if result.get("ok"):
-            data = result.get("data")
-            if isinstance(data, dict):
-                data["dialog_id"] = dialog_id
+        else:
+            result = await self._list_messages_for_state(dialog_id, request, direction)
         with timing_phase("response_shape"):
-            return self._attach_directory_coverage(result, getattr(resolved, "coverage", None))
+            return self._project_read_result(
+                result, _ReadProjectionContext(getattr(resolved, "coverage", None), dialog_id)
+            )
 
     async def _search_messages_scoped_for_state(
         self,
@@ -3162,15 +3181,16 @@ class ReadingService:
             return dict(navigation_result)
         request = navigation_result
         if request.message_state == "scheduled":
-            return self._attach_directory_coverage(
-                cast(dict[str, object], self._search_scheduled_messages(request)), directory_coverage
+            return self._project_read_result(
+                cast(dict[str, object], self._search_scheduled_messages(request)),
+                _ReadProjectionContext(directory_coverage),
             )
         if request.message_state == "all":
             sent_result = await self._search_messages_scoped_result(
                 dataclasses.replace(request, offset=0, limit=request.offset + request.limit),
                 stemmed,
             )
-            return self._attach_directory_coverage(
+            return self._project_read_result(
                 cast(
                     dict[str, object],
                     self._merge_search_results(
@@ -3181,25 +3201,29 @@ class ReadingService:
                         request,
                     ),
                 ),
-                directory_coverage,
+                _ReadProjectionContext(directory_coverage),
             )
-        return self._attach_directory_coverage(
-            cast(dict[str, object], await self._search_messages_scoped_result(request, stemmed)), directory_coverage
+        return self._project_read_result(
+            cast(dict[str, object], await self._search_messages_scoped_result(request, stemmed)),
+            _ReadProjectionContext(directory_coverage),
         )
 
     @staticmethod
-    def _attach_directory_coverage(
+    def _project_read_result(
         result: dict,
-        coverage: DialogDirectoryCoverage | None,
+        context: _ReadProjectionContext,
     ) -> dict:
         """Carry selector coverage alongside successful local read results."""
-        if coverage is None or not result.get("ok"):
+        if not result.get("ok"):
             return result
         data = result.get("data")
-        if isinstance(data, dict):
-            data["directory_coverage"] = coverage.to_wire()
-        else:
-            result["directory_coverage"] = coverage.to_wire()
+        if isinstance(data, dict) and context.dialog_id is not None:
+            data["dialog_id"] = context.dialog_id
+        if context.coverage is not None:
+            if isinstance(data, dict):
+                data["directory_coverage"] = context.coverage.to_wire()
+            else:
+                result["directory_coverage"] = context.coverage.to_wire()
         return result
 
     async def _search_messages_for_state(
@@ -3335,10 +3359,42 @@ class ReadingService:
                 "required_action": "Use list_messages to read retained local messages.",
             }
         if selector is None:
-            result = self._attach_directory_coverage(result, read_dialog_directory_coverage(self._conn))
+            result = self._project_read_result(
+                result, _ReadProjectionContext(read_dialog_directory_coverage(self._conn))
+            )
         return result
 
-    async def list_unread_messages(self, req: dict[str, object]) -> _InboxResult:
+    @staticmethod
+    def decode_inbox(req: dict[str, object]) -> InboxRequest | _InboxError:
+        if "scope" in req:
+            return {
+                "ok": False,
+                "error": "invalid_input",
+                "message": "scope is not supported by get_inbox; use get_unread_summary for an overview",
+            }
+        try:
+            include_dialog_types = ReadingService._parse_dialog_type_allowlist(req.get("include_dialog_types"))
+            since_utc = _parse_request_boundary(req, "since_utc")
+        except ValueError as exc:
+            return {"ok": False, "error": "invalid_input", "message": str(exc)}
+        return InboxRequest(
+            limit=_clamp(_coerce_int(req.get("limit", 40), 40), 1, 100),
+            page=_clamp(_coerce_int(req.get("page", 1), 1), 1, 2_147_483_647),
+            group_size_threshold=_coerce_int(req.get("group_size_threshold", 100), 100),
+            include_dialog_types=include_dialog_types,
+            since_utc=since_utc,
+            dialogs_per_page=_clamp(_coerce_int(req.get("dialogs_per_page", 20), 20), 1, 20),
+            messages_per_dialog=_clamp(_coerce_int(req.get("messages_per_dialog", 5), 5), 1, 20),
+        )
+
+    @staticmethod
+    def decode_unread_summary(req: dict[str, object]) -> UnreadSummaryRequest | dict[str, object]:
+        raw_limit = req.get("limit", 50)
+        if isinstance(raw_limit, bool) or not isinstance(raw_limit, int):
+            return {"ok": False, "error": "invalid_input", "message": "limit must be an integer"}
+        return UnreadSummaryRequest(limit=_clamp(raw_limit, 1, 200))
+
+    async def list_unread_messages(self, req: InboxRequest) -> _InboxResult:
         """Return prioritized unread messages across dialogs from sync.db."""
         timing = current_timing()
         if timing is not None:
@@ -3349,9 +3405,7 @@ class ReadingService:
                 return await asyncio.to_thread(self._list_unread_messages_from_reader, db_path, req, time.monotonic())
             return self._list_unread_messages_sync(self._conn, req)
 
-    def _list_unread_messages_from_reader(
-        self, db_path: Path, req: dict[str, object], submitted_at: float
-    ) -> _InboxResult:
+    def _list_unread_messages_from_reader(self, db_path: Path, req: InboxRequest, submitted_at: float) -> _InboxResult:
         timing = current_timing()
         if timing is not None:
             timing.add_nested_phase("local_projection", "executor_queue", (time.monotonic() - submitted_at) * 1000)
@@ -3364,41 +3418,27 @@ class ReadingService:
         finally:
             conn.close()
 
-    def _list_unread_messages_sync(self, conn: sqlite3.Connection, req: dict[str, object]) -> _InboxResult:
-        if "scope" in req:
-            return {
-                "ok": False,
-                "error": "invalid_input",
-                "message": "scope is not supported by get_inbox; use get_unread_summary for an overview",
-            }
-        limit = _clamp(_coerce_int(req.get("limit", 40), 40), 1, 100)
-        page = _clamp(_coerce_int(req.get("page", 1), 1), 1, 2_147_483_647)
-        group_size_threshold = _coerce_int(req.get("group_size_threshold", 100), 100)
-        try:
-            include_dialog_types = self._parse_dialog_type_allowlist(req.get("include_dialog_types"))
-        except ValueError as exc:
-            return {"ok": False, "error": "invalid_input", "message": str(exc)}
-        try:
-            since_utc = _parse_request_boundary(req, "since_utc")
-        except ValueError as exc:
-            return {"ok": False, "error": "invalid_input", "message": str(exc)}
+    def _list_unread_messages_sync(self, conn: sqlite3.Connection, req: InboxRequest) -> _InboxResult:
+        limit = req.limit
+        page = req.page
+        group_size_threshold = req.group_size_threshold
+        include_dialog_types = req.include_dialog_types
+        since_utc = req.since_utc
         with timing_phase("dialog_selection", parent="local_projection"):
             entries, counts = self._collect_unread_dialogs(
                 group_size_threshold, since_utc, include_dialog_types, conn=conn
             )
             self._rank_unread_entries(entries)
-            page_data = self._paginate_unread_entries(
-                entries, counts, page, _clamp(_coerce_int(req.get("dialogs_per_page", 20), 20), 1, 20)
-            )
+            page_data = self._paginate_unread_entries(entries, counts, page, req.dialogs_per_page)
         with timing_phase("message_projection", parent="local_projection"):
             groups = self._fetch_unread_groups(
                 conn,
-                page_data["entries"],
+                page_data.entries,
                 allocate_message_budget_round_robin(
-                    page_data["counts"],
+                    dict(page_data.counts),
                     limit,
-                    tiers={entry["chat_id"]: entry["tier"] for entry in page_data["entries"]},
-                    max_per_chat=_clamp(_coerce_int(req.get("messages_per_dialog", 5), 5), 1, 20),
+                    tiers={entry.chat_id: entry.tier for entry in page_data.entries},
+                    max_per_chat=req.messages_per_dialog,
                 ),
                 since_utc,
             )
@@ -3425,12 +3465,12 @@ class ReadingService:
             "data": {
                 "groups": groups,
                 "page": page,
-                "page_size": page_data["page_size"],
-                "total_dialog_count": page_data["total_dialog_count"],
-                "remaining_dialog_count": page_data["remaining_dialog_count"],
-                "next_page": page_data["next_page"],
+                "page_size": page_data.page_size,
+                "total_dialog_count": page_data.total_dialog_count,
+                "remaining_dialog_count": page_data.remaining_dialog_count,
+                "next_page": page_data.next_page,
                 "total_message_count": sum(counts.values()),
-                "page_message_count": sum(page_data["counts"].values()),
+                "page_message_count": sum(count for _, count in page_data.counts),
                 "read_position_pending_count": pending_count,
                 "read_position_pending_entities": pending_entities,
             },
@@ -3443,16 +3483,16 @@ class ReadingService:
         total_dialog_count = len(entries)
         page_start = (page - 1) * page_size
         page_entries = entries[page_start : page_start + page_size]
-        page_counts = {int(entry["chat_id"]): counts[int(entry["chat_id"])] for entry in page_entries}
+        page_counts = {int(entry.chat_id): counts[int(entry.chat_id)] for entry in page_entries}
         shown_dialog_count = len(page_entries)
-        return {
-            "entries": page_entries,
-            "counts": page_counts,
-            "page_size": page_size,
-            "total_dialog_count": total_dialog_count,
-            "remaining_dialog_count": max(0, total_dialog_count - page_start - shown_dialog_count),
-            "next_page": page + 1 if page_start + shown_dialog_count < total_dialog_count else None,
-        }
+        return _UnreadPage(
+            entries=tuple(page_entries),
+            counts=tuple(page_counts.items()),
+            page_size=page_size,
+            total_dialog_count=total_dialog_count,
+            remaining_dialog_count=max(0, total_dialog_count - page_start - shown_dialog_count),
+            next_page=page + 1 if page_start + shown_dialog_count < total_dialog_count else None,
+        )
 
     @staticmethod
     def _parse_dialog_type_allowlist(raw: object) -> tuple[DialogType, ...] | None:
@@ -3554,20 +3594,20 @@ class ReadingService:
             category = identity.dialog_type
             mention_count = mention_counts.get(dialog_id_i, 0)
             entries.append(
-                {
-                    "chat_id": dialog_id_i,
-                    "display_name": identity.display_name,
-                    "username": identity.username,
-                    "display_name_source": identity.display_name_source,
-                    "name_unavailable_reason": identity.name_unavailable_reason,
-                    "dialog_type": category.value,
-                    "unread_count": unread_count_i,
-                    "unread_mentions_count": mention_count,
-                    "category": category,
-                    "date": row[2],
-                    "read_inbox_max_id": row[1],
-                    "tier": unread_chat_tier({"unread_mentions_count": mention_count, "category": category}),
-                }
+                _UnreadEntry(
+                    chat_id=dialog_id_i,
+                    display_name=identity.display_name,
+                    username=identity.username,
+                    display_name_source=identity.display_name_source,
+                    name_unavailable_reason=identity.name_unavailable_reason,
+                    dialog_type=category.value,
+                    unread_count=unread_count_i,
+                    unread_mentions_count=mention_count,
+                    category=category,
+                    date=row[2],
+                    read_inbox_max_id=row[1],
+                    tier=unread_chat_tier({"unread_mentions_count": mention_count, "category": category}),
+                )
             )
             counts[dialog_id_i] = unread_count_i
         return entries, counts
@@ -3589,30 +3629,30 @@ class ReadingService:
 
     @staticmethod
     def _rank_unread_entries(entries: list[_UnreadEntry]) -> None:
-        entries.sort(key=lambda entry: (entry["tier"], -(entry["date"] or 0), entry["chat_id"]))
+        entries.sort(key=lambda entry: (entry.tier, -(entry.date or 0), entry.chat_id))
 
     def _fetch_unread_groups(
         self,
         conn: sqlite3.Connection,
-        entries: list[_UnreadEntry],
+        entries: tuple[_UnreadEntry, ...],
         allocation: dict[int, int],
         since_utc: int | None = None,
     ) -> list[_UnreadGroup]:
         groups: list[_UnreadGroup] = []
         for entry in entries:
-            chat_id = int(entry["chat_id"])
+            chat_id = int(entry.chat_id)
             budget = allocation.get(chat_id, 0)
-            dialog_type = entry["dialog_type"]
+            dialog_type = entry.dialog_type
             group: _UnreadGroup = {
                 "dialog_id": chat_id,
-                "display_name": entry["display_name"],
-                "username": entry["username"],
-                "display_name_source": entry["display_name_source"],
-                "name_unavailable_reason": entry["name_unavailable_reason"],
-                "tier": entry["tier"],
-                "category": entry["category"],
-                "unread_count": entry["unread_count"],
-                "unread_mentions_count": entry["unread_mentions_count"],
+                "display_name": entry.display_name,
+                "username": entry.username,
+                "display_name_source": entry.display_name_source,
+                "name_unavailable_reason": entry.name_unavailable_reason,
+                "tier": entry.tier,
+                "category": entry.category,
+                "unread_count": entry.unread_count,
+                "unread_mentions_count": entry.unread_mentions_count,
                 "dialog_type": dialog_type,
                 "read_state": _read_state_for_dialog(conn, chat_id, dialog_type),
                 "messages": [],
@@ -3624,7 +3664,7 @@ class ReadingService:
                         _FETCH_UNREAD_MESSAGES_SQL,
                         {
                             "dialog_id": chat_id,
-                            "after_msg_id": entry["read_inbox_max_id"],
+                            "after_msg_id": entry.read_inbox_max_id,
                             "limit": budget,
                             "self_id": self._deps.self_id,
                             "since_utc": since_utc,
@@ -3660,7 +3700,7 @@ class ReadingService:
         with timing_phase("local_projection"):
             return await self._list_dialogs(req)
 
-    async def get_unread_summary(self, req: dict[str, object]) -> dict:
+    async def get_unread_summary(self, req: UnreadSummaryRequest) -> dict:
         return await self._get_unread_summary(req)
 
     async def list_messages_context_window(self, *, dialog_id: int, anchor_message_id: int, context_size: int) -> dict:
@@ -3704,7 +3744,7 @@ class ReadingService:
                 self._logger.debug("list_dialogs_sql_reader completed in %.3fms%s", elapsed_ms, self._deps.rid())
         return self._list_dialogs_sync(self._conn, req)
 
-    async def _get_unread_summary(self, req: dict) -> dict:
+    async def _get_unread_summary(self, req: UnreadSummaryRequest) -> dict:
         """Return the bounded unread overview from the Dialog projection.
 
         This path deliberately does not inspect messages, read cursors, or
@@ -3722,7 +3762,7 @@ class ReadingService:
                 self._logger.info("get_unread_summary_sql_reader completed in %.3fms%s", elapsed_ms, self._deps.rid())
         return self._get_unread_summary_sync(self._conn, req)
 
-    def _get_unread_summary_from_reader(self, db_path: Path, req: dict) -> dict:
+    def _get_unread_summary_from_reader(self, db_path: Path, req: UnreadSummaryRequest) -> dict:
         conn = open_sync_db_reader(db_path)
         try:
             conn.row_factory = sqlite3.Row
@@ -3731,11 +3771,8 @@ class ReadingService:
             conn.close()
 
     @staticmethod
-    def _get_unread_summary_sync(conn: sqlite3.Connection, req: dict) -> dict:
-        raw_limit = req.get("limit", 50)
-        if isinstance(raw_limit, bool) or not isinstance(raw_limit, int):
-            return {"ok": False, "error": "invalid_input", "message": "limit must be an integer"}
-        limit = _clamp(raw_limit, 1, 200)
+    def _get_unread_summary_sync(conn: sqlite3.Connection, req: UnreadSummaryRequest) -> dict:
+        limit = req.limit
         began_transaction = not conn.in_transaction
         if began_transaction:
             conn.execute("BEGIN")

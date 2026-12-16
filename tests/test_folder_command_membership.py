@@ -109,7 +109,7 @@ def test_title_mention_and_formatted_date_preserve_native_fields() -> None:
 
 
 def test_clear_exclusion_preserves_independent_override_and_reports_it() -> None:
-    from mcp_telegram.folders.commands import _operation_result, plan_folder_change
+    from mcp_telegram.folders.commands import FolderCommand, _operation_result, plan_folder_change
     from mcp_telegram.folders.sqlite_repository import encode_folder_definition
 
     original = FolderRule(
@@ -120,5 +120,38 @@ def test_clear_exclusion_preserves_independent_override_and_reports_it() -> None
     assert updated.included_ids == (42,) and updated.pinned_ids == (43,)
     assert updated.excluded_ids == () and updated.exclude_read
     row = ("fp", 4, "acknowledged", "matched", "attempt", 0, encode_folder_definition(original))
-    result = _operation_result(1, "op", row, {"clear_excluded_dialog_ids": [42, 43, 44, 42]})
+    result = _operation_result(
+        1,
+        "op",
+        row,
+        FolderCommand.from_request(
+            {"action": "update", "operation_key": "op", "clear_excluded_dialog_ids": [42, 43, 44, 42]}
+        ),
+    )
     assert result["preserved_overrides"] == [42, 43]
+
+
+def test_folder_command_preserves_stored_fingerprint_and_owns_membership() -> None:
+    from mcp_telegram.folders.commands import FolderCommand
+
+    ids = [1, 2]
+    request = {
+        "action": "update",
+        "operation_key": "op",
+        "expected_version": "folder-v1:42:1:x",
+        "folder_id": 4,
+        "add_dialog_ids": ids,
+    }
+    command = FolderCommand.from_request(request)
+    assert command.fingerprint == "12344b7169c272126af7f945e34dbeb4365fab25e6fe5f34c5f18ac6ae252f81"
+    ids.append(3)
+    assert command.add_dialog_ids == (1, 2)
+    assert FolderCommand.from_request(request).fingerprint != command.fingerprint
+
+
+def test_folder_command_create_has_no_target() -> None:
+    from mcp_telegram.folders.commands import FolderCommand
+
+    command = FolderCommand.from_request({"action": "create", "operation_key": "op", "dialog_ids": [1]})
+    assert command.folder_id is None
+    assert command.dialog_ids == (1,)
