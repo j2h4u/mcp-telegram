@@ -16,6 +16,7 @@ class RealtimeHistoryCoverage(StrEnum):
     FULL_HISTORY = "full_history"
     OWN_OUTGOING = "own_outgoing"
     RETAINED = "retained"
+    RECENT = "window"
     NO_REALTIME_HISTORY = "no_realtime_history"
 
 
@@ -50,7 +51,7 @@ def realtime_history_coverage(status: str | None, enrollment_enabled: bool) -> R
 def allows_new_message(coverage: RealtimeHistoryCoverage, *, outgoing: bool) -> bool:
     """Return whether a NewMessage body may be inserted."""
 
-    if coverage is RealtimeHistoryCoverage.FULL_HISTORY:
+    if coverage in (RealtimeHistoryCoverage.FULL_HISTORY, RealtimeHistoryCoverage.RECENT):
         return True
     return coverage is RealtimeHistoryCoverage.OWN_OUTGOING and outgoing
 
@@ -80,7 +81,11 @@ def allows_existing_body_update(
 
     if coverage is RealtimeHistoryCoverage.FULL_HISTORY:
         return True
-    return coverage in (RealtimeHistoryCoverage.OWN_OUTGOING, RealtimeHistoryCoverage.RETAINED)
+    return coverage in (
+        RealtimeHistoryCoverage.OWN_OUTGOING,
+        RealtimeHistoryCoverage.RETAINED,
+        RealtimeHistoryCoverage.RECENT,
+    )
 
 
 __all__ = [

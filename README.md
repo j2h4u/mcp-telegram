@@ -436,6 +436,8 @@ current workflow guide and important interpretation rules.
    docker compose -f /opt/docker/mcp-telegram/docker-compose.yml ps mcp-telegram
    ```
 
+The `[scheduling.recent_history]` settings define `min_messages` (default 100) and `days` (default 7) for recent history collection. Both values must be positive integers.
+
 ## MCP Client Configuration
 
 Configure MCP clients with this Streamable HTTP endpoint:

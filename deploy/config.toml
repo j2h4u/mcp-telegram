@@ -88,6 +88,10 @@ activity_cold_backfill_batch_pause_seconds = 5
 activity_cold_enroll_seconds = 1800
 activity_cold_access_retry_seconds = 3600
 
+[scheduling.recent_history]
+min_messages = 100
+days = 7
+
 [scheduling.automatic_group_history]
 # Automatically full-sync only small groups with recent bounded history.
 max_members = 100

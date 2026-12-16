@@ -23,6 +23,7 @@ from mcp_telegram.config import (
     HttpServerConfig,
     InboxConfig,
     ReadReceiptsConfig,
+    RecentHistoryConfig,
     RuntimeObservationConfig,
     SchedulingConfig,
     StateConfig,
@@ -71,6 +72,7 @@ def test_load_config_uses_frozen_typed_defaults(tmp_path: Path) -> None:
     assert config.scheduling.fact_hydration.max_requests_per_cycle == 4
     assert config.scheduling.fact_hydration.pause_between_requests_seconds == 5.0
     assert config.scheduling.automatic_group_history == AutomaticGroupHistoryConfig()
+    assert config.scheduling.recent_history == RecentHistoryConfig(min_messages=100, days=7)
     assert config.http == HttpServerConfig()
     assert config.logging.daemon_api_slow_request_seconds == 1.0
     with pytest.raises(FrozenInstanceError):
@@ -698,4 +700,25 @@ def test_load_config_rejects_removed_entity_refresh_concurrency(tmp_path: Path) 
         "\n[entity_profile]\nmax_concurrent_refreshes = 1\n"
     )
     with pytest.raises(ConfigError, match="max_concurrent_refreshes"):
+        load_config(path)
+
+
+def test_load_config_reads_recent_history(tmp_path: Path) -> None:
+    path = _write_config(
+        tmp_path, '[state]\ndir = "/state"\n[scheduling.recent_history]\nmin_messages = 23\ndays = 4\n'
+    )
+    assert load_config(path).scheduling.recent_history == RecentHistoryConfig(min_messages=23, days=4)
+
+
+@pytest.mark.parametrize("key", ["min_messages", "days"])
+@pytest.mark.parametrize("value", ["0", "-1", "true", "1.5", '"2"'])
+def test_load_config_rejects_invalid_recent_history(tmp_path: Path, key: str, value: str) -> None:
+    path = _write_config(tmp_path, f'[state]\ndir = "/state"\n[scheduling.recent_history]\n{key} = {value}\n')
+    with pytest.raises(ConfigError, match=f"scheduling.recent_history.{key}"):
+        load_config(path)
+
+
+def test_load_config_rejects_unknown_recent_history_setting(tmp_path: Path) -> None:
+    path = _write_config(tmp_path, '[state]\ndir = "/state"\n[scheduling.recent_history]\nunknown = 1\n')
+    with pytest.raises(ConfigError, match="scheduling.recent_history"):
         load_config(path)

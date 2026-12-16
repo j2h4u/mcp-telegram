@@ -23,6 +23,7 @@ from telethon.tl.types import (  # type: ignore[import-untyped]
 )
 
 from .access_lifecycle import not_access_lost_sql
+from .demand_wiring import DemandOfferSink, offer_durable_demand
 from .dialog_directory_tl import (
     DialogCursor,
     RawDialogFact,
@@ -1059,7 +1060,7 @@ class CanonicalDialogDirectory:
             "archived=CASE WHEN staged.archived_observation_order IS NULL THEN staged.archived ELSE current.archived END, "
             "pinned=CASE WHEN EXISTS (SELECT 1 FROM dialog_directory_pins pin WHERE pin.generation=staged.generation AND pin.folder_id=0 AND pin.dialog_id=staged.dialog_id) THEN 1 ELSE 0 END, "
             "members=staged.members, created=COALESCE(staged.created,current.created), "
-            "last_message_at=staged.last_message_at, "
+            "last_message_at=staged.last_message_at, top_message_id=NULLIF(staged.top_message,0), "
             "snapshot_at=staged.snapshot_at, unread_mentions_count=staged.unread_mentions_count, "
             "unread_reactions_count=staged.unread_reactions_count, "
             "read_inbox_max_id=CASE WHEN staged.read_inbox_max_id IS NULL THEN current.read_inbox_max_id "
@@ -1091,10 +1092,10 @@ class CanonicalDialogDirectory:
         )
         inserted_ids = {dialog_id for (dialog_id,) in inserted_rows}
         conn.execute(
-            "INSERT INTO dialogs(dialog_id,archived,pinned,members,created,last_message_at,snapshot_at,needs_refresh,unread_mentions_count,unread_reactions_count,unread_count,unread_mark,unread_count_observed_at,unread_mark_observed_at,read_inbox_max_id,read_outbox_max_id) "
+            "INSERT INTO dialogs(dialog_id,archived,pinned,members,created,last_message_at,top_message_id,snapshot_at,needs_refresh,unread_mentions_count,unread_reactions_count,unread_count,unread_mark,unread_count_observed_at,unread_mark_observed_at,read_inbox_max_id,read_outbox_max_id) "
             "SELECT staged.dialog_id,staged.archived,"
             "CASE WHEN EXISTS (SELECT 1 FROM dialog_directory_pins pin WHERE pin.generation=staged.generation AND pin.folder_id=0 AND pin.dialog_id=staged.dialog_id) THEN 1 ELSE 0 END,"
-            "staged.members,staged.created,staged.last_message_at,"
+            "staged.members,staged.created,staged.last_message_at,NULLIF(staged.top_message,0),"
             "staged.snapshot_at,0,staged.unread_mentions_count,staged.unread_reactions_count,staged.unread_count,staged.unread_mark,"
             "CASE WHEN staged.unread_count IS NULL THEN NULL ELSE staged.snapshot_at END,"
             "CASE WHEN staged.unread_mark IS NULL THEN NULL ELSE staged.snapshot_at END,"
@@ -1254,6 +1255,10 @@ class CanonicalDialogDirectoryDemandAdapter:
     def __init__(self, directory: CanonicalDialogDirectory, conn: sqlite3.Connection) -> None:
         self._directory = directory
         self._conn = conn
+        self._demand_sink: DemandOfferSink | None = None
+
+    def bind_demand_sink(self, sink: DemandOfferSink) -> None:
+        self._demand_sink = sink
 
     def status(self, now: float, *, excluded: frozenset[WorkRevision] = frozenset()) -> DemandStatus | None:
         return self._directory.status(now, self._conn, excluded=excluded)
@@ -1269,6 +1274,7 @@ class CanonicalDialogDirectoryDemandAdapter:
             return SliceOutcome(selected, SliceOutcomeKind.STALE)
         if budget.exhausted and not budget.can_prepare_retry:
             return SliceOutcome(selected, SliceOutcomeKind.DEFERRED)
+        before = self._directory._load_state(self._conn)
         with durable_demand_context(self.demand_kind):
             with acquisition_context(AcquisitionKind.DIALOG_TRAVERSAL):
                 with rpc_attempt_budget(budget):
@@ -1276,7 +1282,17 @@ class CanonicalDialogDirectoryDemandAdapter:
                         successor = await self._directory.run_slice()
         if successor is None:
             return SliceOutcome(selected, SliceOutcomeKind.NO_PROGRESS)
+        self._offer_after_publication(before)
         return SliceOutcome(selected, SliceOutcomeKind.PROGRESSED, successor)
+
+    def _offer_after_publication(self, before: _DirectoryState) -> None:
+        after = self._directory._load_state(self._conn)
+        if (
+            self._demand_sink is not None
+            and after.status == "complete"
+            and (before.status != "complete" or before.generation != after.generation)
+        ):
+            offer_durable_demand(self._demand_sink, DemandKind.FULL_SYNC_PAGE)
 
 
 def _directory_work_revision(state: _DirectoryState) -> str:

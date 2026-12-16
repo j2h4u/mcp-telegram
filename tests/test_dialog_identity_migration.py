@@ -25,6 +25,25 @@ from mcp_telegram.sync_db import (
 )
 
 
+def test_top_message_update_advances_revision_after_upgrade(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import mcp_telegram.sync_db as schema
+
+    path = tmp_path / "sync.db"
+    with monkeypatch.context() as old:
+        old.setattr(schema, "_CURRENT_SCHEMA_VERSION", 113)
+        ensure_sync_schema(path)
+    ensure_sync_schema(path)
+    conn = _open_sync_db(path)
+    try:
+        conn.execute("INSERT INTO dialogs(dialog_id) VALUES(1)")
+        before = cast(tuple[int], conn.execute("SELECT revision FROM dialogs WHERE dialog_id=1").fetchone())[0]
+        conn.execute("UPDATE dialogs SET top_message_id=9 WHERE dialog_id=1")
+        after = cast(tuple[int], conn.execute("SELECT revision FROM dialogs WHERE dialog_id=1").fetchone())[0]
+        assert after == before + 1
+    finally:
+        conn.close()
+
+
 def _create_paused_v77_database(db_path: Path) -> None:
     with patch("mcp_telegram.sync_db._CURRENT_SCHEMA_VERSION", 79):
         ensure_sync_schema(db_path)

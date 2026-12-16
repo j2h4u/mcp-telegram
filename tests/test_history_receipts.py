@@ -2,6 +2,9 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
+import pytest
+
+import mcp_telegram.sync_db as schema
 from mcp_telegram.history_receipts import HistoryReceipt, load_history_receipt, save_history_receipt
 from mcp_telegram.sync_db import ensure_sync_schema
 
@@ -37,17 +40,12 @@ def test_receipts_follow_history_and_caller_transaction(tmp_path: Path) -> None:
         assert load_history_receipt(conn, dialog_id=1, request_key="a") is None
 
 
-def test_upgrade_from_previous_schema(tmp_path: Path) -> None:
+def test_upgrade_from_previous_schema(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     path = tmp_path / "sync.db"
+    with monkeypatch.context() as old:
+        old.setattr(schema, "_CURRENT_SCHEMA_VERSION", 112)
+        ensure_sync_schema(path)
     ensure_sync_schema(path)
     with closing(sqlite3.connect(path)) as conn, conn:
-        conn.execute("DROP TRIGGER history_receipts_message_delete")
-        conn.execute("DROP TRIGGER history_receipts_message_deleted")
-        conn.execute("DROP TRIGGER history_receipts_dialog_delete")
-        conn.execute("DROP TRIGGER history_receipts_dialog_update")
-        conn.execute("DROP TABLE history_receipts")
-        conn.execute("DELETE FROM schema_version WHERE version=113")
-    ensure_sync_schema(path)
-    with closing(sqlite3.connect(path)) as conn, conn:
-        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone() == (113,)
+        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone() == (114,)
         assert conn.execute("SELECT COUNT(*) FROM history_receipts").fetchone() == (0,)

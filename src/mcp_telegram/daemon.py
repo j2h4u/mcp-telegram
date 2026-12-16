@@ -1317,6 +1317,10 @@ def _message_fact_refresh_policy_from_config(
     )
 
 
+def _recent_access_cooldown(scheduling: SchedulingConfig) -> int | None:
+    return scheduling.access_probe_cooldown_seconds if scheduling.access_probe_enabled else None
+
+
 def _access_probe_policy_from_scheduling(scheduling: SchedulingConfig) -> AccessProbePolicy:
     return AccessProbePolicy(
         enabled=scheduling.access_probe_enabled,
@@ -2997,6 +3001,9 @@ async def sync_main() -> None:  # noqa: PLR0915 - composition root owns startup 
             ctx.shutdown_event,
             total_messages_probe=history_access_probe,
             automatic_group_history=ctx.scheduling.automatic_group_history,
+            recent_history=ctx.scheduling.recent_history,
+            recent_history_port=TelethonFullHistoryPageAdapter(ctx.client, resolve_forward_names=False),
+            recent_history_access_cooldown_seconds=_recent_access_cooldown(ctx.scheduling),
             writer=ctx.writer,
         )
         history_runtime = _HistorySyncRuntime(worker, delta_worker, history_access_probe)

@@ -98,6 +98,7 @@ DIALOG_IDENTITY_ROLE_FUNCTIONS: Mapping[str, Mapping[str, frozenset[str]]] = {
     # peer is eligible for reaction scheduling.
     "message_fact_refresh.py": {name: frozenset({"type"}) for name in ("_REACTION_CANDIDATES_SQL",)},
     "scheduled_messages.py": {"ScheduledMessageReconciler._discover_eligibility": frozenset({"type"})},
+    "recent_history.py": {name: frozenset({"type"}) for name in ("_FROM", "is_window_dialog", "next_window")},
     "sync_worker.py": {
         "FullSyncWorker._consume_dm_publication": frozenset({"name", "type"}),
         "FullSyncWorker._automatic_group_retry_candidate": frozenset({"type"}),

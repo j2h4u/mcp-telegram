@@ -436,6 +436,7 @@ def build_durable_coordinator(
         prepare_durable_retry=dependencies.client.prepare_durable_retry,
         status_readers=status_readers,
     )
+    cast(CanonicalDialogDirectoryDemandAdapter, adapters[DemandKind.DIALOG_BOOTSTRAP]).bind_demand_sink(coordinator)
     dependencies.client.set_rpc_eligibility_observer(coordinator.eligibility_changed)
     return coordinator
 

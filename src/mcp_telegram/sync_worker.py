@@ -42,10 +42,11 @@ from .history_enrollment import (
 )
 from .hydration_queue import HydrationPriority
 from .image_authorization import ScopeToken
-from .message_contracts import TOPIC_ATTRIBUTION_EXTRACTOR_VERSION
+from .message_contracts import TOPIC_ATTRIBUTION_EXTRACTOR_VERSION, ReceivedMessage
 from .message_contracts import ExtractedMessage as _ExtractedMessage
 from .message_history.contracts import (
     MESSAGE_HISTORY_PAGE_SIZE,
+    FullHistoryPage,
     HistoryAccessObservation,
     HistoryAccessProbeResult,
     MessageHistoryAccessLostError,
@@ -62,6 +63,7 @@ from .observation_order import allocate_observation_order
 from .reactions.contracts import ReactionAggregateSource, ReactionObservationBoundary
 from .reactions.persistence import allocate_observation_boundary
 from .read_state import apply_read_cursor
+from .recent_history import Window, accept_window_page, defer_window, next_window
 from .resolver import latinize
 from .sqlite_writer import SQLiteWriter
 from .sync_transactions import note_activity_fact_change, read_snapshot, require_write_transaction, write_transaction
@@ -94,6 +96,13 @@ _BATCH_SIZE = MESSAGE_HISTORY_PAGE_SIZE
 _DM_ENROLLMENT_KEY_LAST_PUBLICATION_GENERATION = "full_sync_dm_enrollment_last_publication_generation"
 _TOTAL_MESSAGES_REPAIR_GATE_STATE_KEY = "full_sync_total_messages_repair_retry_at"
 _TOTAL_MESSAGES_REPAIR_FAILURE_DELAY_S = 60
+
+
+class RecentHistoryPolicy(Protocol):
+    @property
+    def min_messages(self) -> int: ...
+    @property
+    def days(self) -> int: ...
 
 
 class AutomaticGroupHistoryPolicy(Protocol):
@@ -203,6 +212,46 @@ class _FetchedBatchPage:
     scope: ScopeToken | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class _RecentPage:
+    page: FullHistoryPage
+    scope: ScopeToken
+    order: int
+    reactions: ReactionObservationBoundary
+
+
+def _recent_messages(window: Window, page: FullHistoryPage) -> tuple[_ExtractedMessage, ...]:
+    return tuple(
+        item
+        for index, item in enumerate(page.messages)
+        if (window.stop_at_message_id is None or item.message.message_id > window.stop_at_message_id)
+        and (index < window.remaining_count or item.message.sent_at >= window.cutoff)
+    )
+
+
+def _recent_cursor(window: Window, page: FullHistoryPage, count: int) -> int | None:
+    stalled = (
+        window.before_message_id > 0
+        and page.next_before_message_id is not None
+        and page.next_before_message_id >= window.before_message_id
+    )
+    if not stalled and window.stop_at_message_id is None and count < len(page.messages):
+        return None
+    return page.next_before_message_id
+
+
+def _excluded_recent(excluded: frozenset[WorkRevision], account_id: int) -> frozenset[tuple[int, int]]:
+    return frozenset(
+        (int(item.key.target.removeprefix("recent:")), int(item.revision))
+        for item in excluded
+        if item.key.demand_kind is DemandKind.FULL_SYNC_PAGE
+        and item.key.account_id == account_id
+        and item.key.target.startswith("recent:")
+        and item.key.target.removeprefix("recent:").lstrip("-").isdecimal()
+        and item.revision.isdecimal()
+    )
+
+
 def _dm_enrollment_state(conn: sqlite3.Connection, key: str) -> str | None:
     row = cast(
         tuple[str | None] | None, conn.execute("SELECT value FROM daemon_state WHERE key = ?", (key,)).fetchone()
@@ -275,10 +324,16 @@ class FullSyncWorker:
         writer: SQLiteWriter,
         total_messages_probe: TotalMessagesProbe | None = None,
         automatic_group_history: AutomaticGroupHistoryPolicy | None = None,
+        recent_history: RecentHistoryPolicy | None = None,
+        recent_history_port: FullHistoryPagePort | None = None,
+        recent_history_access_cooldown_seconds: int | None = None,
     ) -> None:
         self._history_port = history_port
         self._total_messages_probe = total_messages_probe
         self._automatic_group_history = automatic_group_history
+        self._recent_history = recent_history
+        self._recent_history_port = recent_history_port or history_port
+        self._recent_history_access_cooldown_seconds = recent_history_access_cooldown_seconds
         self._conn = conn
         self._writer = writer
         self._shutdown_event = shutdown_event
@@ -1153,6 +1208,106 @@ class FullSyncWorker:
                 f"{int(row[0] or 0)}:{int(full_history_enabled(conn, dialog_id))}:{row[1]}"
             )
 
+    @_full_sync_rpc_scope(DemandKind.FULL_SYNC_PAGE, AcquisitionKind.MESSAGE_HISTORY_PAGE)
+    async def fetch_recent_window(self, window: Window) -> SliceOutcomeKind:
+        """Acquire one recent page without changing full-history enrollment."""
+        port = self._recent_history_port
+        scope = port.capture_scope()
+        if scope is None or scope.scope.account_id != window.account_id:
+            return SliceOutcomeKind.STALE
+
+        identity_revision, order, reactions = await self._writer.run(
+            lambda conn: self._prepare_recent_observation(conn, window.dialog_id)
+        )
+        try:
+            page = await port.fetch_page(window.dialog_id, before_message_id=window.before_message_id)
+        except (MessageHistoryAccessLostError, MessageHistoryUnavailableError, TimeoutError) as exc:
+            access_denied = isinstance(exc, MessageHistoryAccessLostError)
+
+            await self._writer.run(lambda conn: self._defer_recent_window(conn, window, scope, access_denied))
+            return SliceOutcomeKind.RETRYABLE_FAILURE
+        accepted = await self._writer.run(
+            lambda conn: publish_page_identities(
+                conn,
+                port,
+                scope,
+                page,
+                dialog_id=window.dialog_id,
+                identity_revision=identity_revision,
+                observation_order=order,
+            )
+        )
+        if not accepted:
+            return SliceOutcomeKind.STALE
+        return await self._writer.run(
+            lambda conn: self._store_recent_window(conn, window, _RecentPage(page, scope, order, reactions))
+        )
+
+    @staticmethod
+    def _prepare_recent_observation(
+        conn: sqlite3.Connection, dialog_id: int
+    ) -> tuple[int, int, ReactionObservationBoundary]:
+        with write_transaction(conn):
+            return (
+                ensure_dialog_identity_baseline(conn, dialog_id),
+                allocate_observation_order(conn),
+                allocate_observation_boundary(conn, ReactionAggregateSource.HISTORY),
+            )
+
+    def _defer_recent_window(
+        self, conn: sqlite3.Connection, window: Window, scope: ScopeToken, access_denied: bool
+    ) -> None:
+        with write_transaction(conn):
+            if bound_profile_account(conn) == scope.scope.account_id and self._recent_history_port.claim_scope(scope):
+                defer_window(
+                    conn,
+                    window,
+                    now=int(time.time()),
+                    access_denied=access_denied,
+                    access_cooldown_seconds=self._recent_history_access_cooldown_seconds,
+                )
+
+    def _store_recent_window(
+        self,
+        conn: sqlite3.Connection,
+        window: Window,
+        observed: _RecentPage,
+    ) -> SliceOutcomeKind:
+        port = self._recent_history_port
+        page, scope = observed.page, observed.scope
+        messages = _recent_messages(window, page)
+        cursor = _recent_cursor(window, page, len(messages))
+        try:
+            with write_transaction(conn):
+                if bound_profile_account(conn) != scope.scope.account_id or not port.claim_scope(scope):
+                    raise ReceivedMessageScopeChangedError
+                if not accept_window_page(
+                    conn,
+                    window,
+                    message_ids_and_dates=tuple((item.message.message_id, item.message.sent_at) for item in messages),
+                    next_before_message_id=cursor,
+                    now=int(time.time()),
+                ):
+                    return SliceOutcomeKind.STALE
+                if messages:
+                    conn.execute(
+                        "INSERT OR IGNORE INTO synced_dialogs(dialog_id,status) VALUES (?, 'fragment')",
+                        (window.dialog_id,),
+                    )
+                persist_received_messages(
+                    conn,
+                    tuple(ReceivedMessage(item, bool(item.message.out)) for item in messages),
+                    scope=scope,
+                    claim_scope=port.claim_scope,
+                    observation_order=observed.order,
+                    expected_dialog_id=window.dialog_id,
+                    reaction_boundary=observed.reactions,
+                    requested_history=True,
+                )
+        except ReceivedMessageScopeChangedError:
+            return SliceOutcomeKind.STALE
+        return SliceOutcomeKind.PROGRESSED
+
     def _begin_topic_attribution_pass(
         self, conn: sqlite3.Connection, dialog_id: int, sync_progress: int, observed_at: int
     ) -> None:
@@ -1200,6 +1355,37 @@ class FullSyncDemandAdapter:
     def _revision(self, target: str, revision: str) -> WorkRevision:
         return WorkRevision(WorkKey(self.demand_kind, self._account_id, target), revision)
 
+    def _recent_window(
+        self,
+        conn: sqlite3.Connection,
+        now: float,
+        *,
+        excluded_revisions: frozenset[tuple[int, int]] = frozenset(),
+        dialog_id: int | None = None,
+    ) -> Window | None:
+        policy = self._worker._recent_history
+        if policy is None:
+            return None
+        return next_window(
+            conn,
+            min_messages=policy.min_messages,
+            days=policy.days,
+            now=int(now),
+            excluded_revisions=excluded_revisions,
+            dialog_id=dialog_id,
+            access_probe_enabled=self._worker._recent_history_access_cooldown_seconds is not None,
+        )
+
+    def _recent_status(
+        self, conn: sqlite3.Connection, now: float, excluded: frozenset[WorkRevision]
+    ) -> DemandStatus | None:
+        excluded_revisions = _excluded_recent(excluded, self._account_id)
+        window = self._recent_window(conn, now, excluded_revisions=excluded_revisions)
+        if window is None or window.account_id != self._account_id or window.release_at == 2**63 - 1:
+            return None
+        selected = self._revision(f"recent:{window.dialog_id}", str(window.revision))
+        return None if selected in excluded else DemandStatus(release_at=float(window.release_at), selected=selected)
+
     def status(self, now: float, *, excluded: frozenset[WorkRevision] = frozenset()) -> DemandStatus | None:
         """Report pending history without changing local or Telegram state."""
         return self._status(self._worker._conn, now, excluded)
@@ -1220,6 +1406,7 @@ class FullSyncDemandAdapter:
             for status in (
                 self._automatic_group_status(conn, now, excluded),
                 self._total_repair_status(conn, now, excluded),
+                self._recent_status(conn, now, excluded),
             )
             if status is not None
         ]
@@ -1322,6 +1509,8 @@ class FullSyncDemandAdapter:
         validation = await self._validate_before_launch(selected)
         if validation is not None:
             return validation
+        if selected.key.target.startswith("recent:"):
+            return await self._run_recent_window(selected, budget)
         token = _FULL_MEMBERSHIP_OBSERVER.set(self._membership_observer)
         access_token = _FULL_ACCESS_LOSS_OBSERVER.set(self._access_loss_observer)
         try:
@@ -1332,6 +1521,18 @@ class FullSyncDemandAdapter:
         if stale:
             return SliceOutcome(selected, SliceOutcomeKind.STALE)
         return self._outcome_for_selected(selected)
+
+    async def _run_recent_window(self, selected: WorkRevision, budget: RpcAttemptBudget) -> SliceOutcome:
+        dialog_id = int(selected.key.target.removeprefix("recent:"))
+        window = self._recent_window(self._worker._conn, time.time(), dialog_id=dialog_id)
+        if window is None or selected != self._revision(f"recent:{window.dialog_id}", str(window.revision)):
+            return SliceOutcome(selected, SliceOutcomeKind.STALE)
+        with _full_sync_root_scope(DemandKind.FULL_SYNC_PAGE):
+            with rpc_attempt_budget(budget):
+                kind = await self._worker.fetch_recent_window(window)
+        if kind is SliceOutcomeKind.PROGRESSED:
+            return SliceOutcome(selected, kind, str(window.revision + 1))
+        return SliceOutcome(selected, kind)
 
     async def _validate_before_launch(self, selected: WorkRevision) -> SliceOutcome | None:
         if self._validation_reader is None:
@@ -1368,6 +1569,21 @@ class FullSyncDemandAdapter:
             return self._validate_automatic_group(conn, selected, now)
         if target.startswith("total:"):
             return self._validate_total_repair(conn, selected, now)
+        return (
+            self._validate_recent(conn, selected, now)
+            if target.startswith("recent:")
+            else SliceOutcome(selected, SliceOutcomeKind.STALE)
+        )
+
+    def _validate_recent(self, conn: sqlite3.Connection, selected: WorkRevision, now: float) -> SliceOutcome | None:
+        dialog_id = int(selected.key.target.removeprefix("recent:"))
+        window = self._recent_window(conn, now, dialog_id=dialog_id)
+        if (
+            window is not None
+            and window.account_id == self._account_id
+            and selected == self._revision(f"recent:{window.dialog_id}", str(window.revision))
+        ):
+            return SliceOutcome(selected, SliceOutcomeKind.RETRYABLE_FAILURE) if window.release_at > now else None
         return SliceOutcome(selected, SliceOutcomeKind.STALE)
 
     def _validate_dialog(self, conn: sqlite3.Connection, selected: WorkRevision, now: float) -> SliceOutcome | None:

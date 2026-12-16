@@ -158,7 +158,7 @@ def test_v107_upgrade_preserves_v106_catalogue_without_inventing_history(
         conn.execute("INSERT INTO entity_profile_field_observations VALUES (42,'name',7,5,124,'rpc')")
         conn.commit()
         before = {table: _fetchall_rows(conn, f"SELECT * FROM {table}") for table in tables}
-        before["dialogs"] = [(*row, None, None) for row in before["dialogs"]]
+        before["dialogs"] = [(*row, None, None, None) for row in before["dialogs"]]
 
     ensure_sync_schema(db_path)
     with _sqlite_connection(db_path) as conn:

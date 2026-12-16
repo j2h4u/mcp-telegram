@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
+import time
 from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
@@ -19,7 +20,7 @@ from telethon.tl.functions.messages import GetHistoryRequest  # type: ignore[imp
 from telethon.tl.types import PeerChannel  # type: ignore[import-untyped]
 
 from helpers import MockTotalList, build_mock_message
-from mcp_telegram.config import SchedulingConfig, resolve_scheduling_config
+from mcp_telegram.config import RecentHistoryConfig, SchedulingConfig, resolve_scheduling_config
 from mcp_telegram.daemon import _access_probe_policy_from_scheduling
 from mcp_telegram.delta_sync import (
     AccessProbePolicy,
@@ -224,6 +225,127 @@ async def test_full_sync_adapter_status_is_read_only_and_slice_has_precise_scope
     assert scope.acquisition_kind is AcquisitionKind.MESSAGE_HISTORY_PAGE
     assert scope.attempt_budget is budget
     assert adapter.status(500.0) is None
+
+
+@pytest.mark.asyncio
+async def test_recent_window_stores_only_requested_old_messages_without_enrollment(conn: sqlite3.Connection) -> None:
+    conn.execute("INSERT INTO dialogs(dialog_id,type) VALUES (101,'group')")
+    conn.execute("INSERT INTO dialog_listing_observations VALUES (123,101,'returned','completed_directory',1,1)")
+    conn.commit()
+
+    async def get_messages(**_kwargs: object) -> MockTotalList:
+        messages = [build_mock_message(id=i) for i in range(100, 0, -1)]
+        messages[0].fwd_from = SimpleNamespace(
+            from_id=PeerChannel(channel_id=123), from_name=None, date=None, channel_post=None
+        )
+        return MockTotalList(messages, total=100)
+
+    client = _RawHistoryClient(get_messages)
+    port = TelethonFullHistoryPageAdapter(client, resolve_forward_names=False)
+    worker = FullSyncWorker(
+        port,
+        conn,
+        asyncio.Event(),
+        writer=inline_writer(conn),
+        recent_history=RecentHistoryConfig(min_messages=3, days=1),
+    )
+    adapter = FullSyncDemandAdapter(worker, account_id=123)
+    changes = conn.total_changes
+    status = adapter.status(time.time())
+    assert status is not None and status.selected is not None
+    assert status.selected.key.target == "recent:101"
+    assert conn.total_changes == changes
+    outcome = await adapter.run_slice(RpcAttemptBudget(limit=1, selected=status.selected))
+    assert outcome.kind is SliceOutcomeKind.PROGRESSED
+    assert conn.execute("SELECT message_id FROM messages WHERE dialog_id=101 ORDER BY message_id DESC").fetchall() == [
+        (100,),
+        (99,),
+        (98,),
+    ]
+    assert conn.execute("SELECT count(*) FROM full_history_enrollment WHERE dialog_id=101").fetchone() == (0,)
+    assert conn.execute("SELECT status,sync_progress FROM synced_dialogs WHERE dialog_id=101").fetchone() == (
+        "fragment",
+        0,
+    )
+    assert adapter.status(time.time()) is None
+
+
+@pytest.mark.asyncio
+async def test_recent_window_retry_remains_scheduled_without_other_work(conn: sqlite3.Connection) -> None:
+    conn.execute("INSERT INTO dialogs(dialog_id,type) VALUES (101,'group')")
+    conn.execute("INSERT INTO dialog_listing_observations VALUES (123,101,'returned','completed_directory',1,1)")
+    conn.commit()
+
+    async def unavailable(**_kwargs: object) -> MockTotalList:
+        raise TimeoutError
+
+    port = TelethonFullHistoryPageAdapter(_RawHistoryClient(unavailable), resolve_forward_names=False)
+    worker = FullSyncWorker(
+        port,
+        conn,
+        asyncio.Event(),
+        writer=inline_writer(conn),
+        recent_history=RecentHistoryConfig(min_messages=3, days=1),
+    )
+    adapter = FullSyncDemandAdapter(worker, account_id=123)
+    status = adapter.status(time.time())
+    assert status is not None and status.selected is not None
+    outcome = await adapter.run_slice(RpcAttemptBudget(limit=1, selected=status.selected))
+    assert outcome.kind is SliceOutcomeKind.RETRYABLE_FAILURE
+    retry = adapter.status(time.time())
+    assert retry is not None and retry.release_at > time.time()
+    assert conn.execute("SELECT count(*) FROM full_history_enrollment WHERE dialog_id=101").fetchone() == (0,)
+
+
+def test_recent_window_selection_skips_excluded_dialog(conn: sqlite3.Connection) -> None:
+    conn.executemany("INSERT INTO dialogs(dialog_id,type) VALUES (?,'group')", [(101,), (102,)])
+    conn.executemany(
+        "INSERT INTO dialog_listing_observations VALUES (123,?,'returned','completed_directory',1,1)", [(101,), (102,)]
+    )
+    conn.commit()
+    worker = FullSyncWorker(
+        cast(FullHistoryPagePort, object()),
+        conn,
+        asyncio.Event(),
+        writer=inline_writer(conn),
+        recent_history=RecentHistoryConfig(min_messages=3, days=1),
+    )
+    adapter = FullSyncDemandAdapter(worker, account_id=123)
+    first = adapter.status(time.time())
+    assert first is not None and first.selected is not None
+    second = adapter.status(time.time(), excluded=frozenset({first.selected}))
+    assert second is not None and second.selected is not None
+    assert first.selected.key.target != second.selected.key.target
+
+
+@pytest.mark.asyncio
+async def test_recent_window_rejects_page_after_account_scope_changes(conn: sqlite3.Connection) -> None:
+    conn.execute("INSERT INTO dialogs(dialog_id,type) VALUES (101,'group')")
+    conn.execute("INSERT INTO dialog_listing_observations VALUES (123,101,'returned','completed_directory',1,1)")
+    conn.commit()
+    client: _RawHistoryClient
+
+    async def fetch(**_kwargs: object) -> MockTotalList:
+        change = client.cell.begin_change()
+        client.cell.end_change(change)
+        return MockTotalList([build_mock_message(id=1)])
+
+    client = _RawHistoryClient(fetch)
+    port = TelethonFullHistoryPageAdapter(client, resolve_forward_names=False)
+    worker = FullSyncWorker(
+        port,
+        conn,
+        asyncio.Event(),
+        writer=inline_writer(conn),
+        recent_history=RecentHistoryConfig(min_messages=3, days=1),
+    )
+    adapter = FullSyncDemandAdapter(worker, account_id=123)
+    status = adapter.status(time.time())
+    assert status is not None and status.selected is not None
+    outcome = await adapter.run_slice(RpcAttemptBudget(limit=1, selected=status.selected))
+    assert outcome.kind is SliceOutcomeKind.STALE
+    assert conn.execute("SELECT count(*) FROM messages WHERE dialog_id=101").fetchone() == (0,)
+    assert conn.execute("SELECT count(*) FROM recent_history_windows WHERE dialog_id=101").fetchone() == (0,)
 
 
 @pytest.mark.asyncio
