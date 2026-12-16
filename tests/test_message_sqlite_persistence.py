@@ -1690,7 +1690,7 @@ def test_same_revision_rich_enrichment_does_not_create_history(conn: sqlite3.Con
 
 def test_received_same_second_rich_edit_is_archived(conn: sqlite3.Connection) -> None:
     cell = ScopeCell()
-    assert cell.publish(TelegramAuthScope(1, 42, 2, 99))
+    assert cell.publish(TelegramAuthScope(1, 77, 2, 99))
     scope = cell.capture()
     assert scope is not None
     old = _message(336, text="same")
@@ -1700,10 +1700,11 @@ def test_received_same_second_rich_edit_is_archived(conn: sqlite3.Connection) ->
     )
     with write_transaction(conn):
         _seed_human_dm(conn)
-        conn.execute("UPDATE dialog_directory_state SET account_id=42 WHERE singleton=1")
+        conn.execute("UPDATE dialog_directory_state SET account_id=77 WHERE singleton=1")
         conn.execute("INSERT INTO synced_dialogs(dialog_id,status) VALUES (42,'synced')")
         conn.execute("INSERT INTO full_history_enrollment(dialog_id,enabled,updated_at) VALUES (42,1,1)")
         insert_messages_with_fts(conn, [old])
+        assert conn.execute("SELECT out FROM messages WHERE dialog_id=42 AND message_id=336").fetchone() == (0,)
         order = allocate_observation_order(conn)
         assert (
             persist_received_messages(
