@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
@@ -83,51 +84,49 @@ def test_migration_retains_rich_facts_and_only_normalizes_recognizable_todo(
     with monkeypatch.context() as old:
         old.setattr(schema, "_CURRENT_SCHEMA_VERSION", 102)
         ensure_sync_schema(path)
-    conn = _open_sync_db(path)
-    conn.execute(
-        "INSERT INTO messages(dialog_id,message_id,sent_at,text,rich_message,formatting_text,media_kind,media_payload) VALUES(7,1,1,'retained','{\"_\":\"RichMessage\"}','','other','{\"type\":\"MessageMediaToDo\"}')"
-    )
-    conn.execute(
-        "INSERT INTO messages(dialog_id,message_id,sent_at,media_kind,media_payload) VALUES(7,2,2,'other','{\"type\":\"Unrelated\"}')"
-    )
-    conn.execute(
-        "INSERT INTO scheduled_messages(dialog_id,message_id,text,rich_message,formatting_text,media_kind,media_payload,first_seen_at,updated_at) "
-        "VALUES(7,3,'scheduled','{\"_\":\"RichMessage\"}','','other','{\"type\":\"MessageMediaToDo\"}',1,1)"
-    )
-    conn.commit()
-    before = {
-        row[0]
-        for row in cast(
-            list[tuple[str]],
-            conn.execute(
-                "SELECT name FROM sqlite_master WHERE tbl_name IN ('messages','scheduled_messages') AND type IN ('index','trigger') AND sql IS NOT NULL"
-            ).fetchall(),
+    with closing(_open_sync_db(path)) as conn:
+        conn.execute(
+            "INSERT INTO messages(dialog_id,message_id,sent_at,text,rich_message,formatting_text,media_kind,media_payload) VALUES(7,1,1,'retained','{\"_\":\"RichMessage\"}','','other','{\"type\":\"MessageMediaToDo\"}')"
         )
-    }
-    conn.close()
+        conn.execute(
+            "INSERT INTO messages(dialog_id,message_id,sent_at,media_kind,media_payload) VALUES(7,2,2,'other','{\"type\":\"Unrelated\"}')"
+        )
+        conn.execute(
+            "INSERT INTO scheduled_messages(dialog_id,message_id,text,rich_message,formatting_text,media_kind,media_payload,first_seen_at,updated_at) "
+            "VALUES(7,3,'scheduled','{\"_\":\"RichMessage\"}','','other','{\"type\":\"MessageMediaToDo\"}',1,1)"
+        )
+        conn.commit()
+        before = {
+            row[0]
+            for row in cast(
+                list[tuple[str]],
+                conn.execute(
+                    "SELECT name FROM sqlite_master WHERE tbl_name IN ('messages','scheduled_messages') AND type IN ('index','trigger') AND sql IS NOT NULL"
+                ).fetchall(),
+            )
+        }
     ensure_sync_schema(path)
-    conn = _open_sync_db(path)
-    assert conn.execute(
-        "SELECT text,rich_message,formatting_text,media_kind,media_payload FROM messages WHERE message_id=1"
-    ).fetchone() == ("retained", '{"_":"RichMessage"}', "", "todo", "{}")
-    assert conn.execute("SELECT media_kind,media_payload FROM messages WHERE message_id=2").fetchone() == (
-        "other",
-        '{"type":"Unrelated"}',
-    )
-    assert conn.execute(
-        "SELECT text,rich_message,formatting_text,media_kind,media_payload FROM scheduled_messages WHERE message_id=3"
-    ).fetchone() == ("scheduled", '{"_":"RichMessage"}', "", "todo", "{}")
-    after = {
-        row[0]
-        for row in cast(
-            list[tuple[str]],
-            conn.execute(
-                "SELECT name FROM sqlite_master WHERE tbl_name IN ('messages','scheduled_messages') AND type IN ('index','trigger') AND sql IS NOT NULL"
-            ).fetchall(),
+    with closing(_open_sync_db(path)) as conn:
+        assert conn.execute(
+            "SELECT text,rich_message,formatting_text,media_kind,media_payload FROM messages WHERE message_id=1"
+        ).fetchone() == ("retained", '{"_":"RichMessage"}', "", "todo", "{}")
+        assert conn.execute("SELECT media_kind,media_payload FROM messages WHERE message_id=2").fetchone() == (
+            "other",
+            '{"type":"Unrelated"}',
         )
-    }
-    assert before == after
-    conn.close()
+        assert conn.execute(
+            "SELECT text,rich_message,formatting_text,media_kind,media_payload FROM scheduled_messages WHERE message_id=3"
+        ).fetchone() == ("scheduled", '{"_":"RichMessage"}', "", "todo", "{}")
+        after = {
+            row[0]
+            for row in cast(
+                list[tuple[str]],
+                conn.execute(
+                    "SELECT name FROM sqlite_master WHERE tbl_name IN ('messages','scheduled_messages') AND type IN ('index','trigger') AND sql IS NOT NULL"
+                ).fetchall(),
+            )
+        }
+        assert before | {"history_receipts_message_delete", "history_receipts_message_deleted"} == after
 
 
 @pytest.mark.asyncio

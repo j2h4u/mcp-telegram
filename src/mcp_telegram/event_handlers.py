@@ -1864,7 +1864,15 @@ class EventHandlerManager:
         if next_ver is None:
             return None
         self._offer_message_ingestion()
+        self._log_edit_reactions(dialog_id, msg, old_text, extracted.message.text, len(extracted.reactions))
         return next_ver
+
+    @staticmethod
+    def _log_edit_reactions(
+        dialog_id: int, msg: _MessageLike, old_text: str | None, new_text: str | None, count: int
+    ) -> None:
+        if msg.reactions is not None and old_text == new_text:
+            logger.debug("event_edit_reactions dialog_id=%d message_id=%d count=%d", dialog_id, int(msg.id), count)
 
     @_demand_root(DemandKind.REALTIME_EVENT_ACQUISITION)
     async def on_message_deleted(self, event: _DeletedMessagesEvent) -> None:
