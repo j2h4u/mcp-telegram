@@ -582,6 +582,7 @@ def _user_or_bot_structured(
         "relationship": _contact_relationship(data),
         "bot_info": _bot_info_structured(data.get("bot_info")),
         "business": _business_structured(data),
+        **({"common_chats": data["common_chats"]} if isinstance(data.get("common_chats"), list) else {}),
         "restrictions": _restriction_payloads(data.get("restriction_reason"), base_path="type_specific.restrictions"),
         "folder": {
             "folder_id": data.get("folder_id"),

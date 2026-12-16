@@ -724,6 +724,7 @@ async def test_unobserved_common_chats_stay_unknown_through_mcp_projection() -> 
         resolution="exact_entity_id",
     )
     assert "common_chats" not in _dict(result["relationships"])
+    assert "common_chats" not in _dict(result["type_specific"])
 
 
 @pytest.mark.asyncio

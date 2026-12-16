@@ -394,6 +394,7 @@ async def test_relationships_preserve_known_empty_and_false() -> None:
     assert payload is not None
     relationships = _dict_at(payload, "relationships")
     assert relationships["common_chats"] == []
+    assert _dict_at(payload, "type_specific")["common_chats"] == []
     assert relationships["membership"] == {"is_member": False}
     assert _dict_at(relationships, "contacts_subscribed")["reason"] == "partial_access"
     assert "my_membership" not in _dict_at(payload, "common")
