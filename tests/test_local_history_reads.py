@@ -350,15 +350,31 @@ async def test_fractional_bounds_filter_integer_timestamps_and_empty_page(local_
     conn.execute(MESSAGES_FTS_DDL)
     for message_id, timestamp in ((1, 100), (2, 101), (3, 102)):
         _insert_message(conn, 42, message_id, sent_at=timestamp, text="needle")
-        conn.execute("INSERT INTO messages_fts (dialog_id, message_id, stemmed_text) VALUES (42, ?, 'needle')", (message_id,))
+        conn.execute(
+            "INSERT INTO messages_fts (dialog_id, message_id, stemmed_text) VALUES (42, ?, 'needle')", (message_id,)
+        )
     result = await _read(local_reader, since_utc="1970-01-01T00:01:40.1Z", until_utc="1970-01-01T00:01:41.1Z")
     assert [message["message_id"] for message in _response_messages(result)] == [2]
     empty = await _read(local_reader, since_utc="1970-01-01T00:01:40.1Z", until_utc="1970-01-01T00:01:40.9Z")
     assert _response_messages(empty) == []
     assert _response_data(empty)["next_navigation"] is None
-    searched = await server._search_messages({"query": "needle", "dialog_id": 42, "since_utc": "1970-01-01T00:01:40.1Z", "until_utc": "1970-01-01T00:01:41.1Z"})
+    searched = await server._search_messages(
+        {
+            "query": "needle",
+            "dialog_id": 42,
+            "since_utc": "1970-01-01T00:01:40.1Z",
+            "until_utc": "1970-01-01T00:01:41.1Z",
+        }
+    )
     assert [message["message_id"] for message in _response_messages(searched)] == [2]
-    searched_empty = await server._search_messages({"query": "needle", "dialog_id": 42, "since_utc": "1970-01-01T00:01:40.1Z", "until_utc": "1970-01-01T00:01:40.9Z"})
+    searched_empty = await server._search_messages(
+        {
+            "query": "needle",
+            "dialog_id": 42,
+            "since_utc": "1970-01-01T00:01:40.1Z",
+            "until_utc": "1970-01-01T00:01:40.9Z",
+        }
+    )
     assert _response_messages(searched_empty) == []
     assert _response_data(searched_empty)["next_navigation"] is None
 
