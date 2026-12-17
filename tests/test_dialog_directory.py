@@ -2928,12 +2928,13 @@ async def test_coordinator_retries_persisted_directory_pause(  # noqa: PLR0915
             )
             assert progress == []
             count = len(client.requests)
-            deadline = conn.execute("SELECT retry_at FROM dialog_directory_state").fetchone()[0]
-            now = deadline - 1
+            row = cast(tuple[int | None] | None, conn.execute("SELECT retry_at FROM dialog_directory_state").fetchone())
+            assert row is not None and row[0] is not None
+            now = float(row[0] - 1)
             coordinator.scan()
             assert DemandKind.DIALOG_BOOTSTRAP not in coordinator.ready_kinds
             assert len(client.requests) == count
-            now = float(deadline)
+            now = float(row[0])
         coordinator.scan()
         assert DemandKind.DIALOG_BOOTSTRAP in coordinator.ready_kinds
         await coordinator._execute_slice(DemandKind.DIALOG_BOOTSTRAP)
