@@ -12,6 +12,7 @@ import pytest
 from jsonschema import validate
 
 from mcp_telegram.daemon_api import DaemonAPIServer
+from mcp_telegram.fts import MESSAGES_FTS_DDL
 from mcp_telegram.pagination import HistoryDirection, encode_history_navigation
 from mcp_telegram.temporal import normalize_temporal_output_schema
 from mcp_telegram.tools.reading import LIST_MESSAGES_OUTPUT_SCHEMA, ListMessages, list_messages
@@ -342,6 +343,52 @@ async def test_local_history_time_bounds_are_inclusive_exclusive(local_reader: L
         local_reader, direction="oldest", since_utc="1970-01-01T00:01:40Z", until_utc="1970-01-01T00:03:20Z"
     )
     assert [message["message_id"] for message in _response_messages(result)] == [2, 3]
+
+
+async def test_fractional_bounds_filter_integer_timestamps_and_empty_page(local_reader: LocalReader) -> None:
+    conn, server = local_reader
+    conn.execute(MESSAGES_FTS_DDL)
+    for message_id, timestamp in ((1, 100), (2, 101), (3, 102)):
+        _insert_message(conn, 42, message_id, sent_at=timestamp, text="needle")
+        conn.execute(
+            "INSERT INTO messages_fts (dialog_id, message_id, stemmed_text) VALUES (42, ?, 'needle')", (message_id,)
+        )
+    result = await _read(local_reader, since_utc="1970-01-01T00:01:40.1Z", until_utc="1970-01-01T00:01:41.1Z")
+    assert [message["message_id"] for message in _response_messages(result)] == [2]
+    empty = await _read(local_reader, since_utc="1970-01-01T00:01:40.1Z", until_utc="1970-01-01T00:01:40.9Z")
+    assert _response_messages(empty) == []
+    assert _response_data(empty)["next_navigation"] is None
+    searched = await server._search_messages(
+        {
+            "query": "needle",
+            "dialog_id": 42,
+            "since_utc": "1970-01-01T00:01:40.1Z",
+            "until_utc": "1970-01-01T00:01:41.1Z",
+        }
+    )
+    assert [message["message_id"] for message in _response_messages(searched)] == [2]
+    searched_empty = await server._search_messages(
+        {
+            "query": "needle",
+            "dialog_id": 42,
+            "since_utc": "1970-01-01T00:01:40.1Z",
+            "until_utc": "1970-01-01T00:01:40.9Z",
+        }
+    )
+    assert _response_messages(searched_empty) == []
+    assert _response_data(searched_empty)["next_navigation"] is None
+
+
+async def test_fractional_bounds_survive_navigation(local_reader: LocalReader) -> None:
+    conn, _ = local_reader
+    _insert_message(conn, 42, 1, sent_at=101)
+    _insert_message(conn, 42, 2, sent_at=101)
+    bounds = {"since_utc": "1970-01-01T00:01:40.1Z", "until_utc": "1970-01-01T00:01:41.1Z"}
+    first = await _read(local_reader, limit=1, **bounds)
+    token = _response_data(first)["next_navigation"]
+    assert isinstance(token, str)
+    second = await _read(local_reader, limit=1, navigation=token, **bounds)
+    assert [m["message_id"] for m in _response_messages(first) + _response_messages(second)] == [2, 1]
 
 
 async def test_navigation_does_not_cross_local_time_scope(local_reader: LocalReader) -> None:

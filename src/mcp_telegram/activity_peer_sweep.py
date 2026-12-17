@@ -584,6 +584,11 @@ async def _persist_searched_page(  # noqa: PLR0913, PLR0917 - page observation c
     rpc_duration_s = search.rpc_duration_s
     classified = _classify_search_page(search.result)
     if classified is None:
+        logger.info(
+            "activity_search_page_inconclusive response_type=%s raw_count=%d",
+            type(search.result).__name__,
+            len(getattr(search.result, "messages", None) or ()),
+        )
         return SweepResult(0, None, None, skip_reason=SkipReason.INCONCLUSIVE, rpc_calls=rpc_calls)
     batch, complete = classified
     identity = observe_response_dialog_identity(

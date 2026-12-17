@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -201,3 +202,18 @@ def test_deleted_identity_requires_authoritative_account_scoped_evidence(tmp_pat
         assert not read_dialog_directory_coverage(conn, now=101).lookup_complete
     finally:
         conn.close()
+
+
+def test_lookup_freshness_handles_missing_observations_and_empty_directory(tmp_path: Path) -> None:
+    path = tmp_path / "sync.db"
+    ensure_sync_schema(path)
+    with closing(sqlite3.connect(path)) as conn:
+        conn.execute("UPDATE dialog_directory_publication SET observation_started_at=100")
+        assert read_dialog_directory_coverage(conn, now=100).lookup_fresh
+        conn.execute("INSERT INTO dialogs(dialog_id,identity_complete,identity_observed_at) VALUES (1,1,NULL)")
+        assert not read_dialog_directory_coverage(conn, now=100).lookup_fresh
+        conn.execute("INSERT INTO dialogs(dialog_id,identity_complete,identity_observed_at) VALUES (2,1,100)")
+        assert read_dialog_directory_coverage(conn, now=100).lookup_fresh
+        conn.execute("UPDATE dialogs SET identity_complete=0 WHERE dialog_id=1")
+        coverage = read_dialog_directory_coverage(conn, now=100)
+        assert not coverage.lookup_complete and not coverage.lookup_fresh

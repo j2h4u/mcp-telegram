@@ -13,15 +13,46 @@ DEFAULT_TIMEZONE = "UTC"
 response_timezone: ContextVar[str] = ContextVar("response_timezone", default=DEFAULT_TIMEZONE)
 
 # Keep the input contract narrower than ``datetime.fromisoformat``.  The
-# public boundary fields document RFC 3339 UTC timestamps with an explicit
-# ``T`` separator and either ``Z`` or ``+00:00``; Python's ISO parser also
-# accepts space separators, comma fractions, and compact offsets.  Datetime
+# Existing UTC-only boundaries require ``Z`` or ``+00:00``; reading boundaries
+# also accept explicit numeric offsets. Both require an RFC 3339 ``T`` separator;
+# Python's ISO parser also accepts space separators, comma fractions, and compact offsets. Datetime
 # stores microseconds, so accepting at most six fractional digits avoids
 # silently losing precision during epoch conversion.
 _RFC3339_DATETIME_PATTERN = r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?"
 _RFC3339_DATETIME_RE = re.compile(_RFC3339_DATETIME_PATTERN)
 _RFC3339_OFFSET_RE = re.compile(_RFC3339_DATETIME_PATTERN + r"[+-][0-9]{2}:[0-9]{2}")
 _RFC3339_UTC_RE = re.compile(_RFC3339_DATETIME_PATTERN + r"(?:Z|\+00:00)")
+_RFC3339_READ_RE = re.compile(_RFC3339_DATETIME_PATTERN + r"(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])")
+
+
+def normalize_read_boundary(value: str | None, *, field: str) -> str | None:
+    """Normalize an explicitly offset reading boundary for the UTC-only daemon."""
+    if value is None:
+        return None
+    if value.endswith("-00:00") or _RFC3339_READ_RE.fullmatch(value) is None:
+        raise ValueError(f"{field} must be RFC 3339 with an offset, for example 2026-01-01T00:00:00Z")
+    try:
+        return datetime.fromisoformat(value).astimezone(UTC).isoformat()
+    except (ValueError, OverflowError) as exc:
+        raise ValueError(f"{field} must be RFC 3339 with an offset, for example 2026-01-01T00:00:00Z") from exc
+
+
+def read_time_bounds(since: str | None, until: str | None) -> tuple[int | None, int | None]:
+    """Validate instants and map the half-open interval to integer message seconds."""
+    lower = normalize_read_boundary(since, field="since_utc")
+    upper = normalize_read_boundary(until, field="until_utc")
+    start = datetime.fromisoformat(lower) if lower is not None else None
+    end = datetime.fromisoformat(upper) if upper is not None else None
+    if start is not None and end is not None and start >= end:
+        raise ValueError("since_utc must be earlier than until_utc.")
+
+    def ceil_seconds(value: datetime | None) -> int | None:
+        if value is None:
+            return None
+        delta = value - datetime(1970, 1, 1, tzinfo=UTC)
+        return delta.days * 86400 + delta.seconds + bool(delta.microseconds)
+
+    return ceil_seconds(start), ceil_seconds(end)
 
 
 def validate_timezone(value: str) -> str:

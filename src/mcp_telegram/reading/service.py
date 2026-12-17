@@ -53,7 +53,7 @@ from ..sync_read_model import (
     local_history_coverage,
 )
 from ..sync_transactions import read_snapshot
-from ..temporal import parse_utc_boundary
+from ..temporal import parse_utc_boundary, read_time_bounds
 from .draft_projection import draft_message_key, read_drafts
 from .query_records import read_message_from_row, row_value
 from .scheduled_projection import (
@@ -392,11 +392,6 @@ def _parse_request_boundary(req: Mapping[str, object], field: str) -> int | None
     if raw is not None and not isinstance(raw, str):
         raise ValueError(f"{field} must be an RFC3339 UTC timestamp")
     return parse_utc_boundary(cast(str | None, raw), field=field)
-
-
-def _validate_time_bounds(since_utc: int | None, until_utc: int | None) -> None:
-    if since_utc is not None and until_utc is not None and since_utc >= until_utc:
-        raise ValueError("since_utc must be earlier than until_utc")
 
 
 def _bound_response_rows[T](
@@ -858,9 +853,9 @@ class ReadingService:
         direction = _read_string_argument(req, "direction", "newest")
         message_state = _read_string_argument(req, "message_state", "all")
         read_scope = _read_string_argument(req, "read_scope", "dialog")
-        since_utc = _parse_request_boundary(req, "since_utc")
-        until_utc = _parse_request_boundary(req, "until_utc")
-        _validate_time_bounds(since_utc, until_utc)
+        since_utc, until_utc = read_time_bounds(
+            _read_string_argument(req, "since_utc"), _read_string_argument(req, "until_utc")
+        )
         return _ListMessagesRequest(
             limit=_clamp(_read_int_argument(req, "limit", 50), 1, 500),
             navigation=navigation,
@@ -3319,9 +3314,9 @@ class ReadingService:
             if not isinstance(query, str):
                 raise _InvalidReadArgumentError("query must be a string")
             selector = optional_dialog_selector(exact_id=req.get("dialog_id"), dialog=req.get("dialog"))
-            since_utc = _parse_request_boundary(req, "since_utc")
-            until_utc = _parse_request_boundary(req, "until_utc")
-            _validate_time_bounds(since_utc, until_utc)
+            since_utc, until_utc = read_time_bounds(
+                _read_string_argument(req, "since_utc"), _read_string_argument(req, "until_utc")
+            )
             request = _SearchMessagesRequest(
                 dialog_id=_read_optional_int_argument(req, "dialog_id") or 0,
                 dialog=_read_string_argument(req, "dialog"),

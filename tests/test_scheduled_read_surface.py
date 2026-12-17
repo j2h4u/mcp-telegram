@@ -75,10 +75,10 @@ async def test_list_dialogs_reuses_directory_coverage_in_scheduled_projection(
         calls = 0
         original = dialog_directory_coverage.read_dialog_identity_coverage_aggregate
 
-        def count_aggregate(reader: sqlite3.Connection) -> tuple[object, object, object, object] | None:
+        def count_aggregate(reader: sqlite3.Connection, published_started: int | None) -> tuple[bool, bool]:
             nonlocal calls
             calls += 1
-            return original(reader)
+            return original(reader, published_started)
 
         monkeypatch.setattr(dialog_directory_coverage, "read_dialog_identity_coverage_aggregate", count_aggregate)
         result = await daemon._list_dialogs(arguments)

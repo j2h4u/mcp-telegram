@@ -46,7 +46,7 @@ from mcp_telegram.image_authorization import ScopeCell, ScopeToken
 from mcp_telegram.sqlite_writer import SQLiteWriter
 from mcp_telegram.sync_db import _open_sync_db, ensure_sync_schema
 from mcp_telegram.sync_transactions import write_transaction
-from mcp_telegram.telegram_demand import RpcAttemptBudget
+from mcp_telegram.telegram_demand import DurableDemandAdapter, RpcAttemptBudget
 from mcp_telegram.telegram_demand_progress import SliceOutcomeKind
 from mcp_telegram.telegram_rpc_consumers import DemandKind
 
@@ -2874,5 +2874,128 @@ async def test_raw_directory_saved_message_retains_outgoing_direction(tmp_path: 
         ).fetchall()
         assert order is not None
         assert facts == [("archived", order[0]), ("mute_until", order[0])]
+    finally:
+        conn.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["pinned", "ordinary"])
+async def test_coordinator_retries_persisted_directory_pause(  # noqa: PLR0915
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str
+) -> None:
+    from mcp_telegram.telegram_demand_coordinator import TelegramDemandCoordinator
+    from tests.test_telegram_demand_coordinator import _adapters
+
+    class FailingClient(_FakeClient):
+        async def __call__(self, request: object) -> object:
+            self.requests.append(request)
+            response = self.responses.pop(0)
+            if isinstance(response, Exception):
+                raise response
+            return response
+
+    db_path = tmp_path / "sync.db"
+    ensure_sync_schema(db_path)
+    now = 1000.0
+    monkeypatch.setattr("mcp_telegram.dialog_directory.time.time", lambda: now)
+    prior = [_pinned_response(), _pinned_response(), _response([_dialog(1, 8)])]
+    prefix = (
+        [_pinned_response()]
+        if phase == "pinned"
+        else [_pinned_response(), _pinned_response(), _response([_dialog(2, 9)], terminal=False)]
+    )
+    suffix = [_pinned_response(), _response([_dialog(2, 10)])] if phase == "pinned" else [_response([_dialog(3, 10)])]
+    client = FailingClient(prior + prefix + [OSError(), OSError()] + suffix)
+    directory = CanonicalDialogDirectory(client, db_path, asyncio.Event(), writer=_writer(db_path))
+    await _run_slices(directory, 3)
+    now = 2000.0
+    await _run_slices(directory, len(prefix))
+    conn = _open_sync_db(db_path)
+    try:
+        adapter = CanonicalDialogDirectoryDemandAdapter(directory, conn)
+        adapters: dict[DemandKind, DurableDemandAdapter] = dict(_adapters())
+        adapters[DemandKind.DIALOG_BOOTSTRAP] = adapter
+        coordinator = TelegramDemandCoordinator(adapters, clock=lambda: now, monotonic_clock=lambda: now)
+        progress: list[bool] = []
+        coordinator.bind_canonical_progress(lambda: progress.append(True))
+        for retry in range(2):
+            coordinator.scan()
+            assert DemandKind.DIALOG_BOOTSTRAP in coordinator.ready_kinds
+            await coordinator._execute_slice(DemandKind.DIALOG_BOOTSTRAP)
+            coordinator._active_kind = None
+            assert conn.execute("SELECT observation_completed_at FROM dialog_directory_publication").fetchone() == (
+                1000,
+            )
+            assert progress == []
+            count = len(client.requests)
+            row = cast(tuple[int | None] | None, conn.execute("SELECT retry_at FROM dialog_directory_state").fetchone())
+            assert row is not None and row[0] is not None
+            now = float(row[0] - 1)
+            coordinator.scan()
+            assert DemandKind.DIALOG_BOOTSTRAP not in coordinator.ready_kinds
+            assert len(client.requests) == count
+            now = float(row[0])
+        coordinator.scan()
+        assert DemandKind.DIALOG_BOOTSTRAP in coordinator.ready_kinds
+        await coordinator._execute_slice(DemandKind.DIALOG_BOOTSTRAP)
+        coordinator._active_kind = None
+        if phase == "pinned":
+            coordinator.scan()
+            await coordinator._execute_slice(DemandKind.DIALOG_BOOTSTRAP)
+        assert conn.execute("SELECT status FROM dialog_directory_state").fetchone() == ("complete",)
+        assert conn.execute("SELECT observation_completed_at FROM dialog_directory_publication").fetchone() == (
+            int(now),
+        )
+        requests = client.requests[len(prior) + len(prefix) :][:3]
+        assert (
+            len(
+                {
+                    (type(request), getattr(request, "offset_id", None), getattr(request, "folder_id", None))
+                    for request in requests
+                }
+            )
+            == 1
+        )
+    finally:
+        conn.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["pinned", "ordinary"])
+async def test_directory_not_modified_reports_saved_retry(tmp_path: Path, phase: str) -> None:
+    db_path = tmp_path / "sync.db"
+    ensure_sync_schema(db_path)
+    prefix = [] if phase == "pinned" else [_pinned_response(), _pinned_response()]
+    client = _FakeClient([*prefix, types.messages.DialogsNotModified(count=1)])
+    directory = CanonicalDialogDirectory(client, db_path, asyncio.Event(), writer=_writer(db_path))
+    await directory.bind_account_id(100)
+    await _run_slices(directory, len(prefix))
+    conn = _open_sync_db(db_path)
+    try:
+        adapter = CanonicalDialogDirectoryDemandAdapter(directory, conn)
+        status = adapter.status(time.time())
+        assert status is not None and status.selected is not None
+        outcome = await adapter.run_slice(RpcAttemptBudget(limit=1, selected=status.selected))
+        assert outcome.kind is SliceOutcomeKind.RETRYABLE_FAILURE
+        assert conn.execute("SELECT retry_at FROM dialog_directory_state").fetchone()[0] is not None
+    finally:
+        conn.close()
+
+
+@pytest.mark.asyncio
+async def test_stale_directory_failure_does_not_save_retry(tmp_path: Path) -> None:
+    db_path = tmp_path / "sync.db"
+    ensure_sync_schema(db_path)
+    client = _FakeClient([_pinned_response(), _pinned_response()])
+    directory = CanonicalDialogDirectory(client, db_path, asyncio.Event(), writer=_writer(db_path))
+    await directory.run_slice()
+    conn = _open_sync_db(db_path)
+    try:
+        stale = directory._load_state(conn)
+        await directory.run_slice()
+        scope = client.capture_image_scope()
+        assert scope is not None
+        assert not directory._mark_source_incomplete(conn, stale, "stale", 100, scope)
+        assert conn.execute("SELECT retry_at, reason FROM dialog_directory_state").fetchone() == (None, None)
     finally:
         conn.close()

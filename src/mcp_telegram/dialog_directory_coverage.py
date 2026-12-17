@@ -76,24 +76,6 @@ def _read_coverage_sources(
     return publication, state
 
 
-def _lookup_coverage(
-    identity_row: tuple[object, object, object, object] | None, published_started: int | None
-) -> tuple[bool, bool]:
-    candidate_count = _int_or_none(identity_row[0]) if identity_row is not None else 0
-    unknown_count = (_int_or_none(identity_row[1]) or 0) if identity_row is not None else 0
-    lookup_complete = unknown_count == 0
-    min_identity_observed = _int_or_none(identity_row[3]) if identity_row is not None else None
-    lookup_fresh = lookup_complete and (
-        candidate_count == 0
-        or (
-            published_started is not None
-            and min_identity_observed is not None
-            and min_identity_observed >= published_started
-        )
-    )
-    return lookup_complete, lookup_fresh
-
-
 def _coverage_status(
     published_started: int | None,
     acquisition_started: int | None,
@@ -133,7 +115,7 @@ def read_dialog_directory_coverage(
     acquisition_started = _int_or_none(state[2]) if state is not None else None
     observation_started_at = published_started
 
-    lookup_complete, lookup_fresh = _lookup_coverage(read_dialog_identity_coverage_aggregate(conn), published_started)
+    lookup_complete, lookup_fresh = read_dialog_identity_coverage_aggregate(conn, published_started)
     status, age_seconds = _coverage_status(published_started, acquisition_started, refresh_status, current)
 
     return DialogDirectoryCoverage(

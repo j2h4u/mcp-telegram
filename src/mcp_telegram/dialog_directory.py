@@ -11,6 +11,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
+from enum import Enum, auto
 from pathlib import Path
 from typing import Protocol, cast
 
@@ -75,6 +76,10 @@ from .telethon_dialog import DialogDates, extract_dialog_dates, observe_dialog_i
 from .unread_state import apply_unread_facts
 
 logger = logging.getLogger(__name__)
+
+
+class _SavedRetry(Enum):
+    RETRY = auto()
 
 
 class DialogDirectoryClient(Protocol):
@@ -338,7 +343,7 @@ class CanonicalDialogDirectory:
         release_at = state.observation_started_at + interval
         return DemandStatus(release_at=release_at, freshness_deadline=release_at, selected=selected)
 
-    async def run_slice(self) -> str | None:  # noqa: PLR0911
+    async def run_slice(self) -> str | _SavedRetry | None:  # noqa: PLR0911
         """Run exactly one pinned or ordinary raw request, then commit its result."""
         if self._shutdown_event.is_set():
             return None
@@ -494,7 +499,9 @@ class CanonicalDialogDirectory:
             (generation, started_at),
         )
 
-    async def _acquire_page(self, state: _DirectoryState, account_id: int, *, folder_id: int | None) -> str | None:
+    async def _acquire_page(
+        self, state: _DirectoryState, account_id: int, *, folder_id: int | None
+    ) -> str | _SavedRetry | None:
         scope = self._client.capture_image_scope()
         if scope is None or scope.scope.account_id != account_id:
             return None
@@ -506,8 +513,7 @@ class CanonicalDialogDirectory:
             self._propagate_policy_exception(exc)
             source = "ordinary" if folder_id is None else f"pinned_{folder_id}"
             reason = f"{source}:{type(exc).__name__}"
-            await self._record_acquisition_failure(state.generation, reason, account_id, scope)
-            return None
+            return await self._record_acquisition_failure(state, reason, account_id, scope)
         page = (
             normalize_dialogs_response(response, state.cursor)
             if folder_id is None
@@ -541,22 +547,26 @@ class CanonicalDialogDirectory:
         scope: ScopeToken,
         observation_order: int | None = None,
         field_observed_at: int | None = None,
-    ) -> tuple[str | None, str | None]:
+    ) -> tuple[str | None, str | _SavedRetry | None]:
+        column = "pinned_main_status" if folder_id == 0 else "pinned_archive_status"
         if page.kind == "invalid":
             self._latch_semantic_invalid(
                 conn, state.generation, f"pinned_{folder_id}", page.reason or "invalid", account_id, scope
             )
             return f"canonical dialog directory: invalid pinned_{folder_id} ({page.reason or 'invalid'})", None
         if page.kind == "not_modified":
-            self._mark_not_modified_without_cache(
+            saved = self._mark_not_modified_without_cache(
                 conn,
-                state.generation,
+                state,
                 f"pinned_{folder_id}:not_modified_without_cache",
                 account_id,
                 scope,
-                source_column="pinned_main_status" if folder_id == 0 else "pinned_archive_status",
+                source_column=column,
             )
-            return f"canonical dialog directory: retry (pinned_{folder_id}:not_modified_without_cache)", None
+            return (
+                f"canonical dialog directory: retry (pinned_{folder_id}:not_modified_without_cache)",
+                _SavedRetry.RETRY if saved else None,
+            )
         if page.kind not in {"terminal", "page"}:
             raise RuntimeError(f"unexpected normalized pinned response: {page.kind}")
         with write_transaction(conn), self._source_scope(scope, account_id):
@@ -579,7 +589,6 @@ class CanonicalDialogDirectory:
                 [fact.dialog_id for fact in page.facts],
                 observation_order=observation_order,
             )
-            column = "pinned_main_status" if folder_id == 0 else "pinned_archive_status"
             conn.execute(
                 f"UPDATE dialog_directory_state SET {column}='complete', retry_at=NULL WHERE singleton=1 AND account_id=? AND generation=?",
                 (account_id, state.generation),
@@ -588,13 +597,18 @@ class CanonicalDialogDirectory:
         return None, successor
 
     async def _record_acquisition_failure(
-        self, generation: int, reason: str, account_id: int, scope: ScopeToken
-    ) -> None:
+        self, state: _DirectoryState, reason: str, account_id: int, scope: ScopeToken
+    ) -> _SavedRetry | None:
         try:
-            await self._writer.run(lambda db: self._mark_source_incomplete(db, generation, reason, account_id, scope))
+            saved = await self._writer.run(
+                lambda db: self._mark_source_incomplete(db, state, reason, account_id, scope)
+            )
         except ReceivedMessageScopeChangedError:
-            return
-        self._set_detail(f"canonical dialog directory: retry ({reason})")
+            return None
+        if saved:
+            self._set_detail(f"canonical dialog directory: retry ({reason})")
+            return _SavedRetry.RETRY
+        return None
 
     @staticmethod
     def _reserve_received_order(conn: sqlite3.Connection) -> tuple[int, ReactionObservationBoundary]:
@@ -649,15 +663,17 @@ class CanonicalDialogDirectory:
         scope: ScopeToken,
         observation_order: int | None = None,
         field_observed_at: int | None = None,
-    ) -> tuple[str | None, str | None]:
-        if self._handle_ordinary_non_authoritative(conn, state, account_id, page, scope, observation_order):
-            return self._ordinary_non_authoritative_result(page)
+    ) -> tuple[str | None, str | _SavedRetry | None]:
+        handled = self._handle_ordinary_non_authoritative(conn, state, account_id, page, scope, observation_order)
+        if handled is not False:
+            detail, _ = self._ordinary_non_authoritative_result(page)
+            return detail, handled if isinstance(handled, _SavedRetry) else None
         return self._commit_ordinary_authoritative(
             conn, state, account_id, page, scope, observation_order, field_observed_at
         )
 
     @staticmethod
-    def _ordinary_non_authoritative_result(page: RawDialogPage) -> tuple[str | None, str | None]:
+    def _ordinary_non_authoritative_result(page: RawDialogPage) -> tuple[str | None, str | _SavedRetry | None]:
         if page.kind == "invalid":
             return f"canonical dialog directory: invalid ordinary ({page.reason or 'invalid'})", None
         if page.kind == "not_modified":
@@ -673,7 +689,7 @@ class CanonicalDialogDirectory:
         scope: ScopeToken,
         observation_order: int | None,
         field_observed_at: int | None,
-    ) -> tuple[str | None, str | None]:
+    ) -> tuple[str | None, str | _SavedRetry | None]:
         published = False
         with write_transaction(conn), self._source_scope(scope, account_id):
             if _directory_work_revision(self._load_state(conn)) != _directory_work_revision(state):
@@ -711,7 +727,7 @@ class CanonicalDialogDirectory:
         account_id: int,
         page: RawDialogPage,
         new_ids: set[int],
-    ) -> tuple[str | None, str | None]:
+    ) -> tuple[str | None, str | _SavedRetry | None]:
         if page.cursor is None:
             raise RuntimeError("ordinary page cannot commit without a cursor")
         self._save_cursor(conn, page.cursor, state.generation, account_id)
@@ -742,22 +758,22 @@ class CanonicalDialogDirectory:
         page: RawDialogPage,
         scope: ScopeToken,
         observation_order: int | None = None,
-    ) -> bool:
+    ) -> bool | _SavedRetry:
         if page.kind == "invalid":
             self._latch_semantic_invalid(
                 conn, state.generation, "ordinary", page.reason or "invalid", account_id, scope
             )
             return True
         if page.kind == "not_modified":
-            self._mark_not_modified_without_cache(
+            saved = self._mark_not_modified_without_cache(
                 conn,
-                state.generation,
+                state,
                 "ordinary:not_modified_without_cache",
                 account_id,
                 scope,
                 source_column="ordinary_status",
             )
-            return True
+            return _SavedRetry.RETRY if saved else True
         if page.kind != "incomplete":
             return False
         reason = page.reason or "incomplete_page"
@@ -780,39 +796,55 @@ class CanonicalDialogDirectory:
                 "WHERE singleton=1 AND account_id=? AND generation=?",
                 (reason, int(time.time()) + 900, account_id, state.generation),
             )
-        return True
+        return _SavedRetry.RETRY
 
     def _mark_source_incomplete(
         self,
         conn: sqlite3.Connection,
-        generation: int,
+        state: _DirectoryState,
         reason: str,
         account_id: int,
         scope: ScopeToken,
-    ) -> None:
+    ) -> bool:
         with write_transaction(conn), self._source_scope(scope, account_id):
-            conn.execute(
+            current = self._load_state(conn)
+            if (
+                current.account_id != account_id
+                or current.status not in {"in_progress", "incomplete"}
+                or _directory_work_revision(current) != _directory_work_revision(state)
+            ):
+                return False
+            updated = conn.execute(
                 "UPDATE dialog_directory_state SET status='incomplete', reason=?, retry_at=? "
                 "WHERE singleton=1 AND account_id=? AND generation=?",
-                (reason, int(time.time()) + 60, account_id, generation),
+                (reason, int(time.time()) + 60, account_id, state.generation),
             )
+            return updated.rowcount == 1
 
     def _mark_not_modified_without_cache(  # noqa: PLR0913
         self,
         conn: sqlite3.Connection,
-        generation: int,
+        state: _DirectoryState,
         reason: str,
         account_id: int,
         scope: ScopeToken,
         *,
         source_column: str,
-    ) -> None:
+    ) -> bool:
         with write_transaction(conn), self._source_scope(scope, account_id):
-            conn.execute(
+            current = self._load_state(conn)
+            if (
+                current.account_id != account_id
+                or current.status not in {"in_progress", "incomplete"}
+                or _directory_work_revision(current) != _directory_work_revision(state)
+            ):
+                return False
+            updated = conn.execute(
                 f"UPDATE dialog_directory_state SET status='incomplete', {source_column}='incomplete', reason=?, retry_at=? "
                 "WHERE singleton=1 AND account_id=? AND generation=?",
-                (reason, int(time.time()) + 900, account_id, generation),
+                (reason, int(time.time()) + 900, account_id, state.generation),
             )
+            return updated.rowcount == 1
 
     def _latch_semantic_invalid(  # noqa: PLR0913, PLR0917
         self, conn: sqlite3.Connection, generation: int, source: str, specific: str, account_id: int, scope: ScopeToken
@@ -1280,6 +1312,8 @@ class CanonicalDialogDirectoryDemandAdapter:
                 with rpc_attempt_budget(budget):
                     with rpc_scope(TelegramRpcSource.DIALOG_SYNC):
                         successor = await self._directory.run_slice()
+        if successor is _SavedRetry.RETRY:
+            return SliceOutcome(selected, SliceOutcomeKind.RETRYABLE_FAILURE)
         if successor is None:
             return SliceOutcome(selected, SliceOutcomeKind.NO_PROGRESS)
         self._offer_after_publication(before)
