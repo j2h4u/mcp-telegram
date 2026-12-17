@@ -363,6 +363,18 @@ async def test_fractional_bounds_filter_integer_timestamps_and_empty_page(local_
     assert _response_data(searched_empty)["next_navigation"] is None
 
 
+async def test_fractional_bounds_survive_navigation(local_reader: LocalReader) -> None:
+    conn, _ = local_reader
+    _insert_message(conn, 42, 1, sent_at=101)
+    _insert_message(conn, 42, 2, sent_at=101)
+    bounds = {"since_utc": "1970-01-01T00:01:40.1Z", "until_utc": "1970-01-01T00:01:41.1Z"}
+    first = await _read(local_reader, limit=1, **bounds)
+    token = _response_data(first)["next_navigation"]
+    assert isinstance(token, str)
+    second = await _read(local_reader, limit=1, navigation=token, **bounds)
+    assert [m["message_id"] for m in _response_messages(first) + _response_messages(second)] == [2, 1]
+
+
 async def test_navigation_does_not_cross_local_time_scope(local_reader: LocalReader) -> None:
     token = encode_history_navigation(7, 42, direction=HistoryDirection.NEWEST, message_state="sent", since_utc=100)
     result = await _read(local_reader, navigation=token, since_utc="1970-01-01T00:01:41Z")
