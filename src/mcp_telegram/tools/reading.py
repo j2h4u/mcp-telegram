@@ -1223,11 +1223,11 @@ class ListMessages(ToolArgs):
     )
     since_utc: str | None = Field(
         default=None,
-        description="Inclusive RFC3339 lower bound with explicit offset (for example 2026-01-01T00:00:00Z or 2026-01-01T00:00:00+05:00). Results use [since_utc, until_utc).",
+        description="Inclusive RFC3339 lower bound with explicit offset (for example 2026-01-01T00:00:00Z or 2026-01-01T00:00:00+05:00). Up to six fractional digits are supported. Results use [since_utc, until_utc).",
     )
     until_utc: str | None = Field(
         default=None,
-        description="Exclusive RFC3339 upper bound with explicit offset (for example 2026-01-01T00:00:00Z or 2026-01-01T00:00:00+05:00). Results use [since_utc, until_utc).",
+        description="Exclusive RFC3339 upper bound with explicit offset (for example 2026-01-01T00:00:00Z or 2026-01-01T00:00:00+05:00). Up to six fractional digits are supported. Results use [since_utc, until_utc).",
     )
     message_state: Literal["sent", "scheduled", "draft", "all"] = Field(
         default="all",
@@ -1791,11 +1791,11 @@ class SearchMessages(ToolArgs):
     )
     since_utc: str | None = Field(
         default=None,
-        description="Inclusive RFC3339 lower bound with explicit offset (for example 2026-01-01T00:00:00Z or 2026-01-01T00:00:00+05:00). Results use [since_utc, until_utc).",
+        description="Inclusive RFC3339 lower bound with explicit offset (for example 2026-01-01T00:00:00Z or 2026-01-01T00:00:00+05:00). Up to six fractional digits are supported. Results use [since_utc, until_utc).",
     )
     until_utc: str | None = Field(
         default=None,
-        description="Exclusive RFC3339 upper bound with explicit offset (for example 2026-01-01T00:00:00Z or 2026-01-01T00:00:00+05:00). Results use [since_utc, until_utc).",
+        description="Exclusive RFC3339 upper bound with explicit offset (for example 2026-01-01T00:00:00Z or 2026-01-01T00:00:00+05:00). Up to six fractional digits are supported. Results use [since_utc, until_utc).",
     )
 
     @field_validator("query", mode="before")

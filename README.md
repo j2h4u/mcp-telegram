@@ -250,7 +250,8 @@ for voice messages and round video messages.
 
 Both reading tools accept optional absolute `since_utc` (inclusive) and
 `until_utc` (exclusive) boundaries. Values must be RFC3339 timestamps with an
-explicit UTC offset (`Z` or `+00:00`), for example:
+explicit offset, such as `Z`, `+05:00`, or `-03:00`, and are converted to UTC
+for comparison. Up to six fractional-second digits are supported. For example:
 
 ```text
 search_messages(
