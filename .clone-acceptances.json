@@ -10,7 +10,7 @@
     ],
     "tools": {
       "pyscn": {
-        "version": "1.33.2",
+        "version": "1.33.4",
         "min_lines": 8,
         "min_nodes": 20,
         "max_edit_distance": 50,
