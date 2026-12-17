@@ -29,7 +29,7 @@ def test_reading_tools_accept_utc_bounds_and_reject_reversed_ranges(model: type,
     with pytest.raises(ValidationError, match="since_utc must be earlier than until_utc"):
         model(**kwargs, since_utc="2026-02-01T00:00:00Z", until_utc="2026-01-01T00:00:00Z")
 
-    with pytest.raises(ValidationError, match="UTC"):
+    with pytest.raises(ValidationError, match="with an offset"):
         model(**kwargs, since_utc="2026-01-01T00:00:00")
 
 
@@ -69,15 +69,23 @@ def test_reading_tools_reject_non_rfc3339_utc_bounds(
     ],
 )
 @pytest.mark.parametrize("field", ["since_utc", "until_utc"])
-@pytest.mark.parametrize("value", ["2026-01-01T00:00:00", "2026-01-01T00:00:00+01:00"])
-def test_reading_tools_reject_missing_or_non_utc_offsets(
+@pytest.mark.parametrize("value", ["2026-01-01T00:00:00", "2026-01-01T00:00:00-00:00"])
+def test_reading_tools_reject_missing_or_unknown_offsets(
     model: type,
     kwargs: dict,
     field: str,
     value: str,
 ) -> None:
-    with pytest.raises(ValidationError, match=r"must include the UTC offset Z or \+00:00"):
+    with pytest.raises(ValidationError, match="must be RFC 3339 with an offset"):
         model(**kwargs, **{field: value})
+
+
+@pytest.mark.parametrize("model,kwargs", [(ListMessages, {"exact_dialog_id": 17}), (SearchMessages, {"query": "x"})])
+def test_reading_ranges_compare_instants(model: type, kwargs: dict) -> None:
+    model(**kwargs, since_utc="2026-01-01T00:00:00+05:00", until_utc="2025-12-31T20:00:00Z")
+    for end in ("2025-12-31T19:00:00Z", "2025-12-31T18:00:00Z"):
+        with pytest.raises(ValidationError, match="since_utc must be earlier"):
+            model(**kwargs, since_utc="2026-01-01T00:00:00+05:00", until_utc=end)
 
 
 def test_daemon_request_parsers_normalize_utc_bounds_to_epoch_seconds() -> None:

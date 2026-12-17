@@ -158,6 +158,27 @@ async def test_json_enum_and_utc_time_forms_are_accepted(handler: AsyncMock) -> 
     assert args.since_utc == "2026-10-10T00:00:00Z"
 
 
+@pytest.mark.parametrize("name", ["list_messages", "search_messages"])
+@pytest.mark.parametrize("field", ["since_utc", "until_utc"])
+async def test_utc_boundary_errors_are_safe_and_actionable(
+    name: str, field: str, handler: AsyncMock, caplog: pytest.LogCaptureFixture
+) -> None:
+    schema = server.tool_by_name[name].input_schema
+    assert "explicit offset" in schema["properties"][field]["description"]
+    arguments = {**VALID_ARGUMENTS[name], field: "private-canary"}
+    with caplog.at_level("INFO", logger="mcp_telegram.server"):
+        result = await server.call_tool(name, arguments)
+    assert result.is_error is True
+    assert f"{field} must be RFC 3339 with an offset" in str(result.content)
+    assert f"reason={field}:timestamp_format" in caplog.text
+    assert "private-canary" not in caplog.text
+    assert "private-canary" not in str(result.content)
+    handler.assert_not_awaited()
+    arguments[field] = "2026-01-01T00:00:00+05:00"
+    assert (await server.call_tool(name, arguments)).is_error is False
+    handler.assert_awaited_once()
+
+
 class NestedInput(BaseModel):
     count: int
     at: datetime

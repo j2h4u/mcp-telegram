@@ -23,7 +23,7 @@ from ..formatter import (
 from ..message_contracts import TOPIC_ATTRIBUTION_EXTRACTOR_VERSION
 from ..models import DialogType, ReadMessage
 from ..search_contracts import SEARCHABLE_QUERY_TOKEN_PATTERN
-from ..temporal import parse_utc_boundary
+from ..temporal import normalize_read_boundary, parse_utc_boundary
 from ._base import (
     DEFAULT_DIRECTORY_COVERAGE,
     DaemonNotRunningError,
@@ -1223,11 +1223,11 @@ class ListMessages(ToolArgs):
     )
     since_utc: str | None = Field(
         default=None,
-        description="Inclusive RFC3339 UTC lower bound (Z or +00:00). Results use [since_utc, until_utc).",
+        description="Inclusive RFC3339 lower bound with explicit offset (for example 2026-01-01T00:00:00Z or 2026-01-01T00:00:00+05:00). Results use [since_utc, until_utc).",
     )
     until_utc: str | None = Field(
         default=None,
-        description="Exclusive RFC3339 UTC upper bound (Z or +00:00). Results use [since_utc, until_utc).",
+        description="Exclusive RFC3339 upper bound with explicit offset (for example 2026-01-01T00:00:00Z or 2026-01-01T00:00:00+05:00). Results use [since_utc, until_utc).",
     )
     message_state: Literal["sent", "scheduled", "draft", "all"] = Field(
         default="all",
@@ -1304,8 +1304,11 @@ def _validate_message_state_selector(args: ListMessages) -> None:
 
 
 def _validate_utc_range(since_utc: str | None, until_utc: str | None) -> None:
-    since = parse_utc_boundary(since_utc, field="since_utc")
-    until = parse_utc_boundary(until_utc, field="until_utc")
+    try:
+        since = parse_utc_boundary(normalize_read_boundary(since_utc, field="since_utc"), field="since_utc")
+        until = parse_utc_boundary(normalize_read_boundary(until_utc, field="until_utc"), field="until_utc")
+    except ValueError as exc:
+        raise ToolArgumentError(str(exc)) from exc
     if since is not None and until is not None and since >= until:
         raise ToolArgumentError("since_utc must be earlier than until_utc.")
 
@@ -1642,8 +1645,8 @@ async def _request_list_messages(
             context_size=args.context_size if args.anchor_message_id else None,
             message_state=args.message_state,
             read_scope=args.read_scope,
-            since_utc=args.since_utc,
-            until_utc=args.until_utc,
+            since_utc=normalize_read_boundary(args.since_utc, field="since_utc"),
+            until_utc=normalize_read_boundary(args.until_utc, field="until_utc"),
         )
 
 
@@ -1744,7 +1747,7 @@ class SearchMessages(ToolArgs):
     - With dialog: scoped to that dialog only.
 
     Optional ``since_utc`` (inclusive) and ``until_utc`` (exclusive) filters
-    require RFC3339 timestamps with an explicit UTC offset (``Z`` or ``+00:00``).
+    require RFC3339 timestamps with an explicit offset (for example ``Z`` or ``+05:00``).
 
     Each result is a compact one-liner with a msg_id: anchor:
       [Dialog] 2024-01-15 14:32 Ivan (msg_id:42): "...snippet..."
@@ -1791,11 +1794,11 @@ class SearchMessages(ToolArgs):
     )
     since_utc: str | None = Field(
         default=None,
-        description="Inclusive RFC3339 UTC lower bound (Z or +00:00). Results use [since_utc, until_utc).",
+        description="Inclusive RFC3339 lower bound with explicit offset (for example 2026-01-01T00:00:00Z or 2026-01-01T00:00:00+05:00). Results use [since_utc, until_utc).",
     )
     until_utc: str | None = Field(
         default=None,
-        description="Exclusive RFC3339 UTC upper bound (Z or +00:00). Results use [since_utc, until_utc).",
+        description="Exclusive RFC3339 upper bound with explicit offset (for example 2026-01-01T00:00:00Z or 2026-01-01T00:00:00+05:00). Results use [since_utc, until_utc).",
     )
 
     @field_validator("query", mode="before")
@@ -1845,8 +1848,8 @@ async def search_messages(args: SearchMessages) -> ToolResult:
                 offset=request_context.offset,
                 navigation=args.navigation,
                 message_state=args.message_state,
-                since_utc=args.since_utc,
-                until_utc=args.until_utc,
+                since_utc=normalize_read_boundary(args.since_utc, field="since_utc"),
+                until_utc=normalize_read_boundary(args.until_utc, field="until_utc"),
             )
     except DaemonNotRunningError as exc:
         return error_result(_daemon_not_running_text(exc), error_code=f"daemon_{exc.kind}")

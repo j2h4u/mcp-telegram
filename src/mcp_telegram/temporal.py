@@ -24,6 +24,20 @@ _RFC3339_OFFSET_RE = re.compile(_RFC3339_DATETIME_PATTERN + r"[+-][0-9]{2}:[0-9]
 _RFC3339_UTC_RE = re.compile(_RFC3339_DATETIME_PATTERN + r"(?:Z|\+00:00)")
 
 
+def normalize_read_boundary(value: str | None, *, field: str) -> str | None:
+    """Normalize an explicitly offset reading boundary for the UTC-only daemon."""
+    if value is None:
+        return None
+    if value.endswith("-00:00") or (
+        _RFC3339_UTC_RE.fullmatch(value) is None and _RFC3339_OFFSET_RE.fullmatch(value) is None
+    ):
+        raise ValueError(f"{field} must be RFC 3339 with an offset, for example 2026-01-01T00:00:00Z")
+    try:
+        return datetime.fromisoformat(value).astimezone(UTC).isoformat()
+    except (ValueError, OverflowError) as exc:
+        raise ValueError(f"{field} must be RFC 3339 with an offset, for example 2026-01-01T00:00:00Z") from exc
+
+
 def validate_timezone(value: str) -> str:
     """Validate and normalize an explicit IANA timezone identifier."""
     try:

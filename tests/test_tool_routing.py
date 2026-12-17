@@ -1805,6 +1805,17 @@ async def test_list_messages_via_daemon():
     conn.list_messages.assert_called_once()
 
 
+async def test_reading_tools_normalize_offsets_before_daemon():
+    conn = _make_daemon_conn({"ok": True, "data": {"messages": [], "source": "sync_db", "total": 0}})
+    with _patch_daemon(conn):
+        await list_messages(ListMessages(exact_dialog_id=123, since_utc="2026-01-01T00:00:00+05:00"))
+        await search_messages(SearchMessages(query="test", until_utc="2026-01-01T00:00:00-03:00"))
+    assert conn.list_messages.call_args is not None
+    assert conn.search_messages.call_args is not None
+    assert conn.list_messages.call_args[1]["since_utc"] == "2025-12-31T19:00:00+00:00"
+    assert conn.search_messages.call_args[1]["until_utc"] == "2026-01-01T03:00:00+00:00"
+
+
 async def test_list_messages_passes_dialog_name_to_daemon():
     """ListMessages passes dialog name to daemon when not a numeric ID."""
     conn = _make_daemon_conn({"ok": True, "data": {"messages": [], "source": "sync_db"}})

@@ -67,6 +67,10 @@ _LOCAL_READ_UNAVAILABLE_TEXT = (
 )
 _OPTIONAL_DAEMON_TIMEOUT_SECONDS = 1.0
 _TELEMETRY_OUTCOMES = frozenset({"success", "tool_error", "validation_error", "exception", "cancelled"})
+_UTC_ARGUMENT_ERRORS = {
+    f"{field} must be RFC 3339 with an offset, for example 2026-01-01T00:00:00Z": f"{field}:timestamp_format"
+    for field in ("since_utc", "until_utc")
+}
 _SLOW_TOOL_CALL_SECONDS = resolve_logging_config().daemon_api_slow_request_seconds
 
 
@@ -703,10 +707,11 @@ async def _execute_tool(
         telemetry.outcome = "validation_error"
         elapsed = time.monotonic() - started_at
         logger.info(
-            "call_tool[%s] validation_failed after %.3fs (%s)",
+            "call_tool[%s] validation_failed after %.3fs (%s, reason=%s)",
             name,
             elapsed,
             type(exc).__name__,
+            _UTC_ARGUMENT_ERRORS.get(str(exc), "other"),
         )
         return _error_call_result(
             _safe_boundary_error_text(tool_name=name, stage="validation", exc=exc),
