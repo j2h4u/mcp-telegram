@@ -514,23 +514,28 @@ def _accepted_message_bundles(
 def _note_new_message_keys(
     conn: sqlite3.Connection, projected: Sequence[_message_contracts.ExtractedMessage], evidence: _PageEvidence
 ) -> None:
-    for item in projected:
-        message = item.message
-        if message.out and not evidence.facts[(message.dialog_id, message.message_id)].exists:
-            conn.execute(
-                "UPDATE activity_dialog_state SET "
-                "cold_last_error=CASE WHEN cold_status='running' THEN 'evidence_changed' ELSE NULL END, "
-                "cold_next_retry_at=CASE WHEN cold_status='running' THEN cold_next_retry_at ELSE NULL END "
-                "WHERE dialog_id=? AND (cold_status='running' OR "
-                "(cold_status='pending' AND cold_last_error='inconclusive_held')) "
-                "AND (COALESCE(cold_offset_id,0)=0 OR ?<cold_offset_id)",
-                (message.dialog_id, message.message_id),
-            )
-    for dialog_id in {
-        item.message.dialog_id
+    new_messages = [
+        item.message
         for item in projected
         if not evidence.facts[(item.message.dialog_id, item.message.message_id)].exists
-    }:
+    ]
+    outgoing_min: dict[int, int] = {}
+    for message in new_messages:
+        if message.out:
+            outgoing_min[message.dialog_id] = min(
+                outgoing_min.get(message.dialog_id, message.message_id), message.message_id
+            )
+    for dialog_id, message_id in outgoing_min.items():
+        conn.execute(
+            "UPDATE activity_dialog_state SET "
+            "cold_last_error=CASE WHEN cold_status='running' THEN 'evidence_changed' ELSE NULL END, "
+            "cold_next_retry_at=CASE WHEN cold_status='running' THEN cold_next_retry_at ELSE NULL END "
+            "WHERE dialog_id=? AND (cold_status='running' OR "
+            "(cold_status='pending' AND cold_last_error='inconclusive_held')) "
+            "AND (COALESCE(cold_offset_id,0)=0 OR ?<cold_offset_id)",
+            (dialog_id, message_id),
+        )
+    for dialog_id in {message.dialog_id for message in new_messages}:
         note_activity_fact_change(dialog_id)
 
 

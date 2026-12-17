@@ -922,3 +922,17 @@ async def test_cold_hold_rearms_only_for_new_relevant_facts(monkeypatch: pytest.
         await run()
         assert (_get_state(conn, dialog_id)["cold_status"], calls) == ("complete", 3)
         conn.close()
+
+
+def test_new_message_batch_rearms_once_per_dialog() -> None:
+    with _make_db() as conn:
+        _enroll(conn, 42, cold_offset_id=500)
+        _save_dialog_state(conn, 42, cold_last_error="inconclusive_held")
+        statements: list[str] = []
+        conn.set_trace_callback(statements.append)
+        with write_transaction(conn):
+            insert_messages_with_fts(conn, [_message(i, text="evidence", out=1) for i in (700, 200, 600)])
+        conn.set_trace_callback(None)
+        updates = [sql for sql in statements if sql.startswith("UPDATE activity_dialog_state SET cold_last_error=CASE")]
+        assert len(updates) == 1
+        assert _get_state(conn, 42)["cold_last_error"] is None
