@@ -22,6 +22,7 @@ from collections.abc import Iterator
 from typing import cast
 
 import pytest
+from telethon.tl import types
 
 from mcp_telegram.activity_cold_backfill import (
     ColdBackfillHistoryPacing,
@@ -40,13 +41,16 @@ from mcp_telegram.activity_peer_sweep import (
     enroll_activity_dialog,
 )
 from mcp_telegram.daemon_activity_stats import DaemonActivityStatsService, _parse_recent_activity_request
+from mcp_telegram.messages.sqlite_bundle import insert_messages_with_fts
 from mcp_telegram.sync_db import _apply_migrations
+from mcp_telegram.sync_transactions import write_transaction
 from mcp_telegram.telegram_demand import AcquisitionKind, RpcAttemptBudget
 from mcp_telegram.telegram_demand_progress import SliceOutcomeKind
 from mcp_telegram.telegram_rpc_consumers import DemandKind
 from mcp_telegram.telegram_rpc_scheduler import current_rpc_scope
 from sqlite_writer_helpers import inline_writer
 from tests.history_scope_helpers import HistoryScope
+from tests.test_message_sqlite_persistence import _message
 
 _TEST_TIMEOUT_S = 120.0
 
@@ -655,10 +659,11 @@ async def test_access_skip_does_not_complete(monkeypatch: pytest.MonkeyPatch, re
         )
 
         # cold_next_retry_at must be set in the future
-        assert state["cold_next_retry_at"] is not None, (
-            "cold_next_retry_at must be set for transient backoff on ACCESS_SKIP"
-        )
-        assert cast(int, state["cold_next_retry_at"]) > before, "cold_next_retry_at must be in the future"
+        if reason is SkipReason.ACCESS_SKIP:
+            assert state["cold_next_retry_at"] is not None
+            assert cast(int, state["cold_next_retry_at"]) > before
+        else:
+            assert state["cold_next_retry_at"] is None
 
         # Peer must remain re-selectable (next_retry_at is in the future now,
         # but the field is set — a later pass after the backoff will re-select it)
@@ -849,3 +854,71 @@ async def test_no_due_peer_outcome_when_all_gated(monkeypatch: pytest.MonkeyPatc
         )
         assert result.outcome == ColdPassOutcome.NO_DUE_PEER
         assert result.persisted == 0
+
+
+@pytest.mark.asyncio
+async def test_cold_hold_rearms_only_for_new_relevant_facts(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    path = tmp_path / "cold.db"
+    with contextlib.closing(sqlite3.connect(path)) as conn:
+        _apply_migrations(conn)
+        conn.execute("UPDATE dialog_directory_state SET account_id=123 WHERE singleton=1")
+        conn.commit()
+        dialog_id = 42
+        _enroll(conn, dialog_id, cold_offset_id=500)
+        _save_dialog_state(conn, dialog_id, cold_last_error="inconclusive", cold_next_retry_at=1)
+        calls = 0
+
+        def persist(message_id: int, out: int = 1) -> None:
+            item = _message(message_id, text="evidence", out=out)
+            with write_transaction(conn):
+                insert_messages_with_fts(conn, [item])
+
+        async def resolve(client: object, dialog_id: int) -> object:
+            return object()
+
+        async def search(client: object, request: object, *, timeout_s: float) -> object:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                persist(400)
+            if calls == 3:
+                return types.messages.Messages(messages=[], topics=[], chats=[], users=[])
+            return types.messages.MessagesNotModified(count=10)
+
+        monkeypatch.setattr("mcp_telegram.activity_peer_sweep.resolve_input_peer", resolve)
+        monkeypatch.setattr("mcp_telegram.activity_peer_sweep.call_with_timeout", search)
+        shutdown = asyncio.Event()
+        writer = inline_writer(conn)
+
+        async def run() -> ColdPassResult:
+            return await run_cold_backfill_pass(
+                _FakeClient(),
+                conn,
+                shutdown,
+                pacing=_PACING,
+                timeout_s=_TEST_TIMEOUT_S,
+                writer=writer,
+                profile_owner_account_id=123,
+            )
+
+        await run()
+        assert _get_state(conn, dialog_id)["cold_last_error"] is None
+        await run()
+        assert _get_state(conn, dialog_id)["cold_last_error"] == "inconclusive_held"
+        assert (await run()).outcome is ColdPassOutcome.NO_DUE_PEER
+        conn.close()
+        conn = sqlite3.connect(path)
+        writer = inline_writer(conn)
+        adapter = ColdPeerPageDemandAdapter(
+            _FakeClient(), conn, shutdown, _PACING, _TEST_TIMEOUT_S, writer=writer, account_id=123
+        )
+        assert adapter._cold_peer_rows() == []
+        persist(400)  # duplicate
+        persist(600)  # newer than the held position
+        persist(300, out=0)  # unrelated author
+        assert (await run()).outcome is ColdPassOutcome.NO_DUE_PEER
+        persist(200)
+        assert _get_state(conn, dialog_id)["cold_last_error"] is None
+        await run()
+        assert (_get_state(conn, dialog_id)["cold_status"], calls) == ("complete", 3)
+        conn.close()

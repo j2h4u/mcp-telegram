@@ -511,7 +511,21 @@ def _accepted_message_bundles(
     return list(accepted_by_key.values())
 
 
-def _note_new_message_keys(projected: Sequence[_message_contracts.ExtractedMessage], evidence: _PageEvidence) -> None:
+def _note_new_message_keys(
+    conn: sqlite3.Connection, projected: Sequence[_message_contracts.ExtractedMessage], evidence: _PageEvidence
+) -> None:
+    for item in projected:
+        message = item.message
+        if message.out and not evidence.facts[(message.dialog_id, message.message_id)].exists:
+            conn.execute(
+                "UPDATE activity_dialog_state SET "
+                "cold_last_error=CASE WHEN cold_status='running' THEN 'evidence_changed' ELSE NULL END, "
+                "cold_next_retry_at=CASE WHEN cold_status='running' THEN cold_next_retry_at ELSE NULL END "
+                "WHERE dialog_id=? AND (cold_status='running' OR "
+                "(cold_status='pending' AND cold_last_error='inconclusive_held')) "
+                "AND (COALESCE(cold_offset_id,0)=0 OR ?<cold_offset_id)",
+                (message.dialog_id, message.message_id),
+            )
     for dialog_id in {
         item.message.dialog_id
         for item in projected
@@ -581,7 +595,7 @@ def insert_messages_with_fts(  # noqa: PLR0913
     )
     projected = _preserve_forward_names(conn, projected)
     _write_message_rows_and_fts(conn, projected, evidence, priority=priority)
-    _note_new_message_keys(projected, evidence)
+    _note_new_message_keys(conn, projected, evidence)
     _delete_entity_and_forward_projections(conn, projected)
     _replace_reaction_projections(conn, projected, source=reaction_source, observed_at=reaction_observed_at)
     _insert_entity_and_forward_projections(conn, projected)

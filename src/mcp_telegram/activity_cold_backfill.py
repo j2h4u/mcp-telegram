@@ -58,6 +58,7 @@ from .telegram_rpc_consumers import DemandKind
 from .telegram_rpc_scheduler import TelegramRpcSource, rpc_attempt_budget, rpc_scope
 
 logger = logging.getLogger(__name__)
+_COLD_EVIDENCE_CHANGED = "evidence_changed"
 
 _LOCAL_COVERAGE = """EXISTS (
     SELECT 1 FROM synced_dialogs sd JOIN dialog_directory_state ds ON ds.singleton=1
@@ -183,10 +184,10 @@ class ColdPeerPageDemandAdapter(DurableDemandAdapter):
             self.conn.execute(
                 f"SELECT dialog_id,COALESCE(cold_offset_id,0),CASE WHEN cold_status='pending' AND {_LOCAL_COVERAGE} "
                 "THEN 0 ELSE cold_next_retry_at END FROM activity_dialog_state "
-                "WHERE cold_status NOT IN ('complete','covered') "
+                f"WHERE cold_status NOT IN ('complete','covered') AND (cold_last_error IS NOT 'inconclusive_held' OR {_LOCAL_COVERAGE}) "
                 f"AND {not_access_lost_sql('activity_dialog_state.dialog_id')} "
                 "ORDER BY updated_at,dialog_id",
-                (self.account_id,),
+                (self.account_id, self.account_id),
             ).fetchall(),
         )
 
@@ -360,8 +361,9 @@ def _next_cold_release_at(conn: sqlite3.Connection, *, now: float, account_id: i
             LEFT JOIN synced_dialogs AS sd ON sd.dialog_id = activity_dialog_state.dialog_id
             WHERE activity_dialog_state.cold_status NOT IN ('complete','covered')
               AND COALESCE(sd.status, '') != ?
+              AND (activity_dialog_state.cold_last_error IS NOT 'inconclusive_held' OR {_LOCAL_COVERAGE})
             """,
-            (account_id, SyncStatus.ACCESS_LOST.value),
+            (account_id, SyncStatus.ACCESS_LOST.value, account_id),
         ).fetchone(),
     )
     if row is None or row[0] is None:
@@ -410,8 +412,9 @@ def _claim_cold_backfill_peer(  # noqa: PLR0913 - explicit claim and selection i
             return (*covered, True)
         if expected_dialog is not None:
             cursor = conn.execute(
-                "UPDATE activity_dialog_state SET cold_status='running',cold_next_retry_at=?,updated_at=? "
+                "UPDATE activity_dialog_state SET cold_status='running',cold_last_error=NULL,cold_next_retry_at=?,updated_at=? "
                 "WHERE dialog_id=? AND COALESCE(cold_offset_id,0)=? AND cold_status NOT IN ('complete','covered') "
+                "AND cold_last_error IS NOT 'inconclusive_held' "
                 "AND (cold_next_retry_at IS NULL OR cold_next_retry_at<=?) "
                 "AND COALESCE((SELECT status FROM synced_dialogs WHERE dialog_id=activity_dialog_state.dialog_id),'')!=? "
                 "RETURNING dialog_id,cold_offset_id",
@@ -425,6 +428,7 @@ def _claim_cold_backfill_peer(  # noqa: PLR0913 - explicit claim and selection i
                 """
                 UPDATE activity_dialog_state
                 SET cold_status = 'running',
+                    cold_last_error = NULL,
                     cold_next_retry_at = :claim_until,
                     updated_at = :now
                 WHERE dialog_id = (
@@ -432,6 +436,7 @@ def _claim_cold_backfill_peer(  # noqa: PLR0913 - explicit claim and selection i
                     FROM activity_dialog_state AS ads
                     LEFT JOIN synced_dialogs AS sd ON sd.dialog_id = ads.dialog_id
                     WHERE ads.cold_status NOT IN ('complete','covered')
+                      AND ads.cold_last_error IS NOT 'inconclusive_held'
                       AND (ads.cold_next_retry_at IS NULL OR ads.cold_next_retry_at <= :now)
                       AND COALESCE(sd.status, '') != :ineligible_status
                     ORDER BY ads.updated_at ASC, ads.dialog_id ASC
@@ -492,6 +497,41 @@ def _release_cold_claim(conn: sqlite3.Connection, *, dialog_id: int, claim_until
     return cursor.rowcount == 1
 
 
+def _finish_cold_skip(ctx: _ColdPeerFinishContext, pacing: ColdBackfillPacing) -> ColdPassResult:
+    result = ctx.result
+    row = ctx.conn.execute(
+        "SELECT cold_last_error FROM activity_dialog_state WHERE dialog_id=?", (ctx.dialog_id,)
+    ).fetchone()
+    changed = row is not None and row[0] == _COLD_EVIDENCE_CHANGED
+    next_retry_at = (
+        None if result.skip_reason is SkipReason.INCONCLUSIVE else int(ctx.now + pacing.history.access_retry_s)
+    )
+    accepted = _save_claimed_cold_state(
+        ctx,
+        cold_status="pending",
+        cold_next_retry_at=next_retry_at,
+        cold_last_error=(
+            None
+            if changed and result.skip_reason is SkipReason.INCONCLUSIVE
+            else "inconclusive_held"
+            if result.skip_reason is SkipReason.INCONCLUSIVE
+            else result.skip_reason.value
+        ),
+    )
+    logger.debug(
+        "activity_cold_backfill_access_skip dialog_id=%r retry_delay_s=%.3f cold_next_retry_at=%r duration_s=%.3f",
+        ctx.dialog_id,
+        pacing.history.access_retry_s,
+        next_retry_at,
+        time.monotonic() - ctx.started_at,
+    )
+    outcome = {
+        SkipReason.INCONCLUSIVE: ColdPassOutcome.INCONCLUSIVE,
+        SkipReason.ACCESS_SKIP: ColdPassOutcome.ZERO_PERSISTED,
+    }[result.skip_reason]
+    return ColdPassResult(outcome=outcome, persisted=0, accepted=accepted)
+
+
 def _finish_cold_backfill_peer(ctx: _ColdPeerFinishContext, pacing: ColdBackfillPacing) -> ColdPassResult:
     """Apply one peer result and emit the matching telemetry."""
     result = ctx.result
@@ -506,25 +546,7 @@ def _finish_cold_backfill_peer(ctx: _ColdPeerFinishContext, pacing: ColdBackfill
         )
 
     if result.skip_reason in (SkipReason.ACCESS_SKIP, SkipReason.INCONCLUSIVE):
-        next_retry_at = int(ctx.now + pacing.history.access_retry_s)
-        accepted = _save_claimed_cold_state(
-            ctx,
-            cold_status="pending",
-            cold_next_retry_at=next_retry_at,
-            cold_last_error=result.skip_reason.value,
-        )
-        logger.debug(
-            "activity_cold_backfill_access_skip dialog_id=%r retry_delay_s=%.3f cold_next_retry_at=%d duration_s=%.3f",
-            ctx.dialog_id,
-            pacing.history.access_retry_s,
-            next_retry_at,
-            time.monotonic() - ctx.started_at,
-        )
-        outcome = {
-            SkipReason.INCONCLUSIVE: ColdPassOutcome.INCONCLUSIVE,
-            SkipReason.ACCESS_SKIP: ColdPassOutcome.ZERO_PERSISTED,
-        }[result.skip_reason]
-        return ColdPassResult(outcome=outcome, persisted=0, accepted=accepted)
+        return _finish_cold_skip(ctx, pacing)
 
     if result.skip_reason is SkipReason.HISTORY_FLOOR:
         accepted = _save_claimed_cold_state(
