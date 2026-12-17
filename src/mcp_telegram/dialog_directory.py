@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
-from enum import Enum
+from enum import Enum, auto
 from pathlib import Path
 from typing import Protocol, cast
 
@@ -79,7 +79,7 @@ logger = logging.getLogger(__name__)
 
 
 class _SavedRetry(Enum):
-    RETRY = "retry"
+    RETRY = auto()
 
 
 class DialogDirectoryClient(Protocol):
