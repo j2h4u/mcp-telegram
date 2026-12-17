@@ -46,7 +46,7 @@ from mcp_telegram.image_authorization import ScopeCell, ScopeToken
 from mcp_telegram.sqlite_writer import SQLiteWriter
 from mcp_telegram.sync_db import _open_sync_db, ensure_sync_schema
 from mcp_telegram.sync_transactions import write_transaction
-from mcp_telegram.telegram_demand import RpcAttemptBudget
+from mcp_telegram.telegram_demand import DurableDemandAdapter, RpcAttemptBudget
 from mcp_telegram.telegram_demand_progress import SliceOutcomeKind
 from mcp_telegram.telegram_rpc_consumers import DemandKind
 
@@ -2913,8 +2913,8 @@ async def test_coordinator_retries_persisted_directory_pause(  # noqa: PLR0915
     conn = _open_sync_db(db_path)
     try:
         adapter = CanonicalDialogDirectoryDemandAdapter(directory, conn)
-        adapters = _adapters()
-        adapters[DemandKind.DIALOG_BOOTSTRAP] = adapter  # type: ignore[assignment]
+        adapters: dict[DemandKind, DurableDemandAdapter] = dict(_adapters())
+        adapters[DemandKind.DIALOG_BOOTSTRAP] = adapter
         coordinator = TelegramDemandCoordinator(adapters, clock=lambda: now, monotonic_clock=lambda: now)
         progress: list[bool] = []
         coordinator.bind_canonical_progress(lambda: progress.append(True))
