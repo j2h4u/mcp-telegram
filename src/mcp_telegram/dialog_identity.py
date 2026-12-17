@@ -149,15 +149,16 @@ def read_dialog_identity_coverage_aggregate(
         "LEFT JOIN entity_profile_semantic_snapshots p ON p.owner_account_id=scope.account_id AND p.entity_id=d.dialog_id "
         "WHERE COALESCE(d.identity_complete,0) <> 1 AND NOT EXISTS (SELECT 1 FROM dialog_listing_observations l "
         "JOIN dialog_directory_state s ON s.singleton=1 AND s.account_id=l.account_id "
-        "WHERE l.dialog_id=d.dialog_id AND l.state='not_returned')) "
-        "SELECT CASE WHEN EXISTS (SELECT 1 FROM candidates WHERE deleted_at IS NULL) THEN 0 ELSE 1 END, "
-        "CASE WHEN EXISTS (SELECT 1 FROM candidates WHERE deleted_at IS NULL) THEN 0 ELSE "
+        "WHERE l.dialog_id=d.dialog_id AND l.state='not_returned')), "
+        "unknown AS MATERIALIZED (SELECT EXISTS (SELECT 1 FROM candidates WHERE deleted_at IS NULL) AS found) "
+        "SELECT CASE WHEN unknown.found THEN 0 ELSE 1 END, "
+        "CASE WHEN unknown.found THEN 0 ELSE "
         "(SELECT CASE WHEN COUNT(*)=0 THEN 1 "
         "WHEN MIN(d.identity_observed_at) IS NOT NULL AND MIN(d.identity_observed_at)>=? THEN 1 ELSE 0 END "
         "FROM dialogs d WHERE d.identity_complete=1 AND NOT EXISTS "
         "(SELECT 1 FROM dialog_listing_observations l "
         "JOIN dialog_directory_state s ON s.singleton=1 AND s.account_id=l.account_id "
-        "WHERE l.dialog_id=d.dialog_id AND l.state='not_returned')) END",
+        "WHERE l.dialog_id=d.dialog_id AND l.state='not_returned')) END FROM unknown",
         (published_started,),
     ).fetchone()
     assert row is not None
