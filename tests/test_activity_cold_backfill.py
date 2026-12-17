@@ -19,6 +19,7 @@ import contextlib
 import sqlite3
 import time
 from collections.abc import Iterator
+from pathlib import Path
 from typing import cast
 
 import pytest
@@ -857,7 +858,7 @@ async def test_no_due_peer_outcome_when_all_gated(monkeypatch: pytest.MonkeyPatc
 
 
 @pytest.mark.asyncio
-async def test_cold_hold_rearms_only_for_new_relevant_facts(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+async def test_cold_hold_rearms_only_for_new_relevant_facts(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     path = tmp_path / "cold.db"
     with contextlib.closing(sqlite3.connect(path)) as conn:
         _apply_migrations(conn)

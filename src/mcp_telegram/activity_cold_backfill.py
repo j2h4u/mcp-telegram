@@ -499,9 +499,12 @@ def _release_cold_claim(conn: sqlite3.Connection, *, dialog_id: int, claim_until
 
 def _finish_cold_skip(ctx: _ColdPeerFinishContext, pacing: ColdBackfillPacing) -> ColdPassResult:
     result = ctx.result
-    row = ctx.conn.execute(
-        "SELECT cold_last_error FROM activity_dialog_state WHERE dialog_id=?", (ctx.dialog_id,)
-    ).fetchone()
+    row = cast(
+        tuple[str | None] | None,
+        ctx.conn.execute(
+            "SELECT cold_last_error FROM activity_dialog_state WHERE dialog_id=?", (ctx.dialog_id,)
+        ).fetchone(),
+    )
     changed = row is not None and row[0] == _COLD_EVIDENCE_CHANGED
     next_retry_at = (
         None if result.skip_reason is SkipReason.INCONCLUSIVE else int(ctx.now + pacing.history.access_retry_s)
