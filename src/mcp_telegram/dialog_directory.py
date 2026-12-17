@@ -548,6 +548,7 @@ class CanonicalDialogDirectory:
         observation_order: int | None = None,
         field_observed_at: int | None = None,
     ) -> tuple[str | None, str | _SavedRetry | None]:
+        column = "pinned_main_status" if folder_id == 0 else "pinned_archive_status"
         if page.kind == "invalid":
             self._latch_semantic_invalid(
                 conn, state.generation, f"pinned_{folder_id}", page.reason or "invalid", account_id, scope
@@ -560,7 +561,7 @@ class CanonicalDialogDirectory:
                 f"pinned_{folder_id}:not_modified_without_cache",
                 account_id,
                 scope,
-                source_column="pinned_main_status" if folder_id == 0 else "pinned_archive_status",
+                source_column=column,
             )
             return (
                 f"canonical dialog directory: retry (pinned_{folder_id}:not_modified_without_cache)",
@@ -588,7 +589,6 @@ class CanonicalDialogDirectory:
                 [fact.dialog_id for fact in page.facts],
                 observation_order=observation_order,
             )
-            column = "pinned_main_status" if folder_id == 0 else "pinned_archive_status"
             conn.execute(
                 f"UPDATE dialog_directory_state SET {column}='complete', retry_at=NULL WHERE singleton=1 AND account_id=? AND generation=?",
                 (account_id, state.generation),
