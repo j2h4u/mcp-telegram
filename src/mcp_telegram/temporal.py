@@ -38,6 +38,24 @@ def normalize_read_boundary(value: str | None, *, field: str) -> str | None:
         raise ValueError(f"{field} must be RFC 3339 with an offset, for example 2026-01-01T00:00:00Z") from exc
 
 
+def read_time_bounds(since: str | None, until: str | None) -> tuple[int | None, int | None]:
+    """Validate instants and map the half-open interval to integer message seconds."""
+    lower = normalize_read_boundary(since, field="since_utc")
+    upper = normalize_read_boundary(until, field="until_utc")
+    start = datetime.fromisoformat(lower) if lower is not None else None
+    end = datetime.fromisoformat(upper) if upper is not None else None
+    if start is not None and end is not None and start >= end:
+        raise ValueError("since_utc must be earlier than until_utc.")
+
+    def ceil_seconds(value: datetime | None) -> int | None:
+        if value is None:
+            return None
+        delta = value - datetime(1970, 1, 1, tzinfo=UTC)
+        return delta.days * 86400 + delta.seconds + bool(delta.microseconds)
+
+    return ceil_seconds(start), ceil_seconds(end)
+
+
 def validate_timezone(value: str) -> str:
     """Validate and normalize an explicit IANA timezone identifier."""
     try:

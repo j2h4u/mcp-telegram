@@ -23,7 +23,7 @@ from ..formatter import (
 from ..message_contracts import TOPIC_ATTRIBUTION_EXTRACTOR_VERSION
 from ..models import DialogType, ReadMessage
 from ..search_contracts import SEARCHABLE_QUERY_TOKEN_PATTERN
-from ..temporal import normalize_read_boundary, parse_utc_boundary
+from ..temporal import normalize_read_boundary, read_time_bounds
 from ._base import (
     DEFAULT_DIRECTORY_COVERAGE,
     DaemonNotRunningError,
@@ -1305,12 +1305,9 @@ def _validate_message_state_selector(args: ListMessages) -> None:
 
 def _validate_utc_range(since_utc: str | None, until_utc: str | None) -> None:
     try:
-        since = parse_utc_boundary(normalize_read_boundary(since_utc, field="since_utc"), field="since_utc")
-        until = parse_utc_boundary(normalize_read_boundary(until_utc, field="until_utc"), field="until_utc")
+        read_time_bounds(since_utc, until_utc)
     except ValueError as exc:
         raise ToolArgumentError(str(exc)) from exc
-    if since is not None and until is not None and since >= until:
-        raise ToolArgumentError("since_utc must be earlier than until_utc.")
 
 
 async def _resolve_topic_id(

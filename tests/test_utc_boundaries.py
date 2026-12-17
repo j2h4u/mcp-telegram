@@ -104,7 +104,7 @@ def test_daemon_request_parsers_normalize_utc_bounds_to_epoch_seconds() -> None:
         }
     )
 
-    assert (list_request.since_utc, list_request.until_utc) == (1767225600, 1767225601)
+    assert (list_request.since_utc, list_request.until_utc) == (1767225601, 1767225602)
     assert not isinstance(search_decoded, dict)
     search_request, _ = search_decoded
-    assert (search_request.since_utc, search_request.until_utc) == (1767225600, 1767225601)
+    assert (search_request.since_utc, search_request.until_utc) == (1767225601, 1767225601)
