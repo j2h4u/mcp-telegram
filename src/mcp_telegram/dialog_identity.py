@@ -134,33 +134,36 @@ def read_dialog_identity_coverage_aggregate(
     conn: sqlite3.Connection,
     published_started: int | None,
 ) -> tuple[bool, bool]:
-    row = conn.execute(
-        "WITH candidates AS NOT MATERIALIZED (SELECT d.identity_complete, d.identity_observed_at, "
-        "CASE WHEN d.name IS NULL AND d.username IS NULL "
-        "AND json_extract(p.fields_json, '$.\"user.deleted\"') = 1 "
-        "AND json_extract(p.coverage_json, '$.\"user.deleted\".state') = 'present' "
-        "AND json_extract(p.coverage_json, '$.\"user.deleted\".authoritative') = 1 "
-        "AND json_extract(p.provenance_json, '$.fields.\"user.deleted\".source') IN ('rpc','update') "
-        "AND json_type(p.provenance_json, '$.fields.\"user.deleted\".order') = 'integer' "
-        "THEN json_extract(p.provenance_json, '$.fields.\"user.deleted\".observed_at') END AS deleted_at "
-        "FROM dialogs d "
-        "LEFT JOIN dialog_directory_publication pub ON pub.singleton=1 "
-        "LEFT JOIN dialog_directory_state scope ON scope.singleton=1 AND scope.account_id=pub.account_id "
-        "LEFT JOIN entity_profile_semantic_snapshots p ON p.owner_account_id=scope.account_id AND p.entity_id=d.dialog_id "
-        "WHERE COALESCE(d.identity_complete,0) <> 1 AND NOT EXISTS (SELECT 1 FROM dialog_listing_observations l "
-        "JOIN dialog_directory_state s ON s.singleton=1 AND s.account_id=l.account_id "
-        "WHERE l.dialog_id=d.dialog_id AND l.state='not_returned')), "
-        "unknown AS MATERIALIZED (SELECT EXISTS (SELECT 1 FROM candidates WHERE deleted_at IS NULL) AS found) "
-        "SELECT CASE WHEN unknown.found THEN 0 ELSE 1 END, "
-        "CASE WHEN unknown.found THEN 0 ELSE "
-        "(SELECT CASE WHEN COUNT(*)=0 THEN 1 "
-        "WHEN MIN(d.identity_observed_at) IS NOT NULL AND MIN(d.identity_observed_at)>=? THEN 1 ELSE 0 END "
-        "FROM dialogs d WHERE d.identity_complete=1 AND NOT EXISTS "
-        "(SELECT 1 FROM dialog_listing_observations l "
-        "JOIN dialog_directory_state s ON s.singleton=1 AND s.account_id=l.account_id "
-        "WHERE l.dialog_id=d.dialog_id AND l.state='not_returned')) END FROM unknown",
-        (published_started,),
-    ).fetchone()
+    row = cast(
+        tuple[int, int] | None,
+        conn.execute(
+            "WITH candidates AS NOT MATERIALIZED (SELECT d.identity_complete, d.identity_observed_at, "
+            "CASE WHEN d.name IS NULL AND d.username IS NULL "
+            "AND json_extract(p.fields_json, '$.\"user.deleted\"') = 1 "
+            "AND json_extract(p.coverage_json, '$.\"user.deleted\".state') = 'present' "
+            "AND json_extract(p.coverage_json, '$.\"user.deleted\".authoritative') = 1 "
+            "AND json_extract(p.provenance_json, '$.fields.\"user.deleted\".source') IN ('rpc','update') "
+            "AND json_type(p.provenance_json, '$.fields.\"user.deleted\".order') = 'integer' "
+            "THEN json_extract(p.provenance_json, '$.fields.\"user.deleted\".observed_at') END AS deleted_at "
+            "FROM dialogs d "
+            "LEFT JOIN dialog_directory_publication pub ON pub.singleton=1 "
+            "LEFT JOIN dialog_directory_state scope ON scope.singleton=1 AND scope.account_id=pub.account_id "
+            "LEFT JOIN entity_profile_semantic_snapshots p ON p.owner_account_id=scope.account_id AND p.entity_id=d.dialog_id "
+            "WHERE COALESCE(d.identity_complete,0) <> 1 AND NOT EXISTS (SELECT 1 FROM dialog_listing_observations l "
+            "JOIN dialog_directory_state s ON s.singleton=1 AND s.account_id=l.account_id "
+            "WHERE l.dialog_id=d.dialog_id AND l.state='not_returned')), "
+            "unknown AS MATERIALIZED (SELECT EXISTS (SELECT 1 FROM candidates WHERE deleted_at IS NULL) AS found) "
+            "SELECT CASE WHEN unknown.found THEN 0 ELSE 1 END, "
+            "CASE WHEN unknown.found THEN 0 ELSE "
+            "(SELECT CASE WHEN COUNT(*)=0 THEN 1 "
+            "WHEN MIN(d.identity_observed_at) IS NOT NULL AND MIN(d.identity_observed_at)>=? THEN 1 ELSE 0 END "
+            "FROM dialogs d WHERE d.identity_complete=1 AND NOT EXISTS "
+            "(SELECT 1 FROM dialog_listing_observations l "
+            "JOIN dialog_directory_state s ON s.singleton=1 AND s.account_id=l.account_id "
+            "WHERE l.dialog_id=d.dialog_id AND l.state='not_returned')) END FROM unknown",
+            (published_started,),
+        ).fetchone(),
+    )
     assert row is not None
     return bool(row[0]), bool(row[1])
 
