@@ -786,3 +786,23 @@ rationale = "Boolean flag indicating whether the terminal failure row records a 
 category = "policy_call_keywords"
 key = "src/mcp_telegram/message_images/worker.py:MessageImageWorker._recover_or_fail:cooldown"
 rationale = "Boolean flag indicating whether the terminal failure row records a cooldown_until timestamp, not a policy duration."
+
+[[entry]]
+category = "policy_assignments"
+key = "src/mcp_telegram/media_download.py:<module>:_DB_BUSY_TIMEOUT_MS"
+rationale = "Fixed SQLite read-only connection lock timeout for HTTP /media/download/{token} requests; returns 503 on contention."
+
+[[entry]]
+category = "policy_call_keywords"
+key = "src/mcp_telegram/media_download.py:_open_readonly_db:timeout"
+rationale = "Read-only /media/download/{token} SQLite connection uses the bounded local busy_timeout contract (2000 ms)."
+
+[[entry]]
+category = "environment_reads"
+key = "src/mcp_telegram/media_tokens.py:ensure_media_hmac_key:os.environ.get"
+rationale = "Optional MCP_TELEGRAM_MEDIA_HMAC_SECRET secret injection for external HMAC key rotation; secrets are not stored in config.toml."
+
+[[entry]]
+category = "environment_reads"
+key = "src/mcp_telegram/media_tokens.py:load_verification_keys:os.environ.get"
+rationale = "Optional MCP_TELEGRAM_MEDIA_HMAC_SECRET and _PREVIOUS secret reads for zero-downtime HMAC key rotation."

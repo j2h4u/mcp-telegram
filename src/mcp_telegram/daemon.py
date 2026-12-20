@@ -121,6 +121,7 @@ from .hydration_progress import progress_line, queue_snapshots
 from .hydration_queue import HydrationPriority
 from .image_authorization import ActiveSources, ScopeToken
 from .media_hydration import MediaFactHydrationHandler, RichCompositionHydrationHandler
+from .media_tokens import ensure_media_hmac_key
 from .message_contracts import ReceivedMessage
 from .message_delivery_observations import MessageDeliveryObservations
 from .message_fact_refresh import (
@@ -1354,6 +1355,7 @@ async def _build_sync_main_context(shutdown_request: daemon_shutdown.ShutdownReq
     config = load_config()
     scheduling = resolve_scheduling_config(config.scheduling)
     state_paths = StatePaths.from_state_dir(ensure_private_state_dir(config.state.dir))
+    ensure_media_hmac_key(state_paths.state_dir)
     db_path = state_paths.sync_db_path
     async with AsyncExitStack() as cleanup:
         lease = ExitStack()

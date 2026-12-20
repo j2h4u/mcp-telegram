@@ -47,6 +47,7 @@ MESSAGE_SQL_OWNER_PATHS = frozenset(
         "messages/sqlite_hydration_jobs.py",
         "rich_hydration_policy.py",
         "event_recovery.py",
+        "media_download.py",
     }
 )
 

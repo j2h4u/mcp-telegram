@@ -109,6 +109,7 @@ ALLOWED_IMPORTER_PATHS: Mapping[str, frozenset[str]] = {
             "message_images/repository.py",  # Canonical source and image job projection.
             "message_images/service.py",  # Account-fenced local image status and explicit preparation.
             "message_images/worker.py",  # Serialized image acquisition and conditional association.
+            "media_download.py",  # Read-only HMAC capability validation for temporary HTTP downloads.
             "messages/sqlite_bundle.py",
             "messages/sqlite_hydration.py",
             "messages/sqlite_hydration_jobs.py",

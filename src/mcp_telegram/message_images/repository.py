@@ -188,3 +188,26 @@ def _already_pending(
     return (
         reason in ("acquisition_failed", "integrity_mismatch") and cooldown_until is not None and now < cooldown_until
     )
+
+
+def extend_artifact_lease(  # noqa: PLR0913
+    conn: sqlite3.Connection,
+    account_id: int,
+    dialog_id: int,
+    message_id: int,
+    *,
+    ttl_seconds: int,
+    now: int,
+) -> int | None:
+    """Atomically extend a live artifact lease in the caller's write tx and return expires_at."""
+    target_expiry = now + ttl_seconds
+    row = cast(
+        tuple[int] | None,
+        conn.execute(
+            "UPDATE message_media_artifacts SET expires_at=MAX(expires_at, ?) "
+            "WHERE account_id=? AND dialog_id=? AND message_id=? AND expires_at>? "
+            "RETURNING expires_at",
+            (target_expiry, account_id, dialog_id, message_id, now),
+        ).fetchone(),
+    )
+    return None if row is None else row[0]

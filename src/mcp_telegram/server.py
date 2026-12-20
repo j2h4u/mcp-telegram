@@ -15,6 +15,7 @@ import time
 import typing as t
 from dataclasses import dataclass, replace
 from functools import cache
+from pathlib import Path
 
 from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
 from mcp.server import Server
@@ -928,11 +929,52 @@ async def _build_server_instructions() -> str:
     return base
 
 
+class _LifespanRunner(t.Protocol):
+    def run(self) -> contextlib.AbstractAsyncContextManager[object]: ...
+
+
+def _build_http_app(
+    handle_mcp: t.Callable[[Scope, Receive, Send], t.Awaitable[None]],
+    normalized_mount_path: str,
+    session_manager: _LifespanRunner,
+    state_dir: Path | None,
+) -> t.Callable[[Scope, Receive, Send], t.Awaitable[None]]:
+    from starlette.applications import Starlette
+    from starlette.requests import Request
+    from starlette.responses import JSONResponse
+    from starlette.routing import Mount, Route
+
+    from .media_download import create_media_download_handler
+
+    async def handle_health(_: Request) -> JSONResponse:
+        return JSONResponse({"ok": True, "transport": "streamable-http"})
+
+    routes = [
+        Mount(normalized_mount_path, app=handle_mcp),
+        Route("/health", endpoint=handle_health, methods=["GET"]),
+    ]
+    media_handler = create_media_download_handler(state_dir) if state_dir is not None else None
+    if media_handler is not None:
+        routes.append(Route("/media/download/{token}", endpoint=media_handler.handle, methods=["GET", "HEAD"]))
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_: Starlette) -> t.AsyncIterator[None]:
+        try:
+            async with session_manager.run():
+                yield
+        finally:
+            if media_handler is not None:
+                media_handler.close()
+
+    return Starlette(debug=False, routes=routes, lifespan=lifespan)
+
+
 async def run_mcp_http_server(
     *,
     host: str = "127.0.0.1",
     port: int = 3100,
     mount_path: str = "/mcp",
+    state_dir: Path | None = None,
     stop_event: asyncio.Event | None = None,
 ) -> None:
     """Run the MCP server over Streamable HTTP.
@@ -944,10 +986,8 @@ async def run_mcp_http_server(
     import uvicorn
     from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
     from mcp.server.transport_security import TransportSecurityMiddleware, TransportSecuritySettings
-    from starlette.applications import Starlette
     from starlette.requests import Request
-    from starlette.responses import JSONResponse, Response
-    from starlette.routing import Mount, Route
+    from starlette.responses import Response
 
     log_level = resolve_logging_config().level
     logging.basicConfig(
@@ -993,22 +1033,7 @@ async def run_mcp_http_server(
             return
         await session_manager.handle_request(scope, receive, send)
 
-    async def handle_health(_: Request) -> JSONResponse:
-        return JSONResponse({"ok": True, "transport": "streamable-http"})
-
-    @contextlib.asynccontextmanager
-    async def lifespan(_: Starlette) -> t.AsyncIterator[None]:
-        async with session_manager.run():
-            yield
-
-    asgi_app = Starlette(
-        debug=False,
-        routes=[
-            Mount(normalized_mount_path, app=handle_mcp),
-            Route("/health", endpoint=handle_health, methods=["GET"]),
-        ],
-        lifespan=lifespan,
-    )
+    asgi_app = _build_http_app(handle_mcp, normalized_mount_path, session_manager, state_dir)
 
     class _NoSignalServer(uvicorn.Server):
         @contextlib.contextmanager

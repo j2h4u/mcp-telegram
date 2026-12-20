@@ -355,7 +355,9 @@ def serve(
     operator_config = load_config()
     resolved_host = _resolve_http_host(host, base=operator_config.http)
     resolved_port = _resolve_http_port(port, base=operator_config.http)
-    raise SystemExit(asyncio.run(run_service(host=resolved_host, port=resolved_port)))
+    raise SystemExit(
+        asyncio.run(run_service(host=resolved_host, port=resolved_port, state_dir=operator_config.state.dir))
+    )
 
 
 @app.command("http")
@@ -371,6 +373,7 @@ def http(
         run_mcp_http_server(
             host=_resolve_http_host(host, base=operator_config.http),
             port=_resolve_http_port(port, base=operator_config.http),
+            state_dir=operator_config.state.dir,
         )
     )
 

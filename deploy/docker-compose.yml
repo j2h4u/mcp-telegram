@@ -22,6 +22,10 @@ services:
       - MCP_TELEGRAM_HTTP_ALLOW_UNSAFE=1
       - MCP_TELEGRAM_HTTP_ALLOWED_HOSTS=127.0.0.1:*,localhost:*,mcp-telegram:3100,mcp-telegram:*
       - MCP_TELEGRAM_HTTP_ALLOWED_ORIGINS=http://127.0.0.1:*,http://localhost:*
+      # Optional external secret rotation for /media/download/{token}; by default
+      # run_service()/sync_main() maintains state.dir/media-hmac.key with mode 0600.
+      # - MCP_TELEGRAM_MEDIA_HMAC_SECRET=${MCP_TELEGRAM_MEDIA_HMAC_SECRET}
+      # - MCP_TELEGRAM_MEDIA_HMAC_SECRET_PREVIOUS=${MCP_TELEGRAM_MEDIA_HMAC_SECRET_PREVIOUS}
       - PYTHONUNBUFFERED=1
     ports:
       - "127.0.0.1:3100:3100"
