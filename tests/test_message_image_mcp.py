@@ -5,6 +5,7 @@ import base64
 import json
 import sqlite3
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
@@ -149,15 +150,20 @@ def _seed_service_db(tmp_path: Path) -> tuple[Path, sqlite3.Connection]:
     return db_path, conn
 
 
-def _insert_doc(  # noqa: PLR0913
+@dataclass(frozen=True)
+class _DocSpec:
+    object_id: int
+    mime_type: str
+    byte_size: int = 0
+    obs_order: int = 10
+    expires_at: int = 2000
+
+
+def _insert_doc(
     conn: sqlite3.Connection,
     dialog_id: int,
     message_id: int,
-    *,
-    object_id: int,
-    mime_type: str,
-    byte_size: int,
-    obs_order: int = 10,
+    spec: _DocSpec,
 ) -> None:
     with write_transaction(conn):
         conn.execute(
@@ -166,56 +172,69 @@ def _insert_doc(  # noqa: PLR0913
         )
         conn.execute(
             "INSERT INTO message_observations(dialog_id,message_id,observation_order) VALUES(?,?,?)",
-            (dialog_id, message_id, obs_order),
+            (dialog_id, message_id, spec.obs_order),
         )
         conn.execute(
             "INSERT INTO message_media_sources("
             "dialog_id,message_id,media_object_kind,media_object_id,mime_type,byte_size,observation_order,eligible"
             ") VALUES(?,?,'document',?,?,?,?,1)",
-            (dialog_id, message_id, object_id, mime_type, byte_size, obs_order),
+            (dialog_id, message_id, spec.object_id, spec.mime_type, spec.byte_size, spec.obs_order),
         )
 
 
-def _insert_artifact(  # noqa: PLR0913
+def _insert_artifact(
     conn: sqlite3.Connection,
     media_dir: Path,
-    dialog_id: int,
-    message_id: int,
+    target: tuple[int, int],
     payload: bytes,
-    *,
-    object_id: int,
-    mime_type: str,
-    expires_at: int = 2000,
+    spec: _DocSpec,
 ) -> str:
+    dialog_id, message_id = target
     stored = publish_image(media_dir, 42, payload, max_bytes=len(payload) + 16)
     with write_transaction(conn):
         conn.execute(
             "INSERT INTO message_media_artifacts VALUES(42,?,?,'document',?,10,?,?,?,?,'file.bin',NULL,NULL,?)",
-            (dialog_id, message_id, object_id, stored.filename, stored.sha256, stored.byte_size, mime_type, expires_at),
+            (
+                dialog_id,
+                message_id,
+                spec.object_id,
+                stored.filename,
+                stored.sha256,
+                stored.byte_size,
+                spec.mime_type,
+                spec.expires_at,
+            ),
         )
     return stored.filename
+
+
+def _seed_fetch_cases(conn: sqlite3.Connection, media_dir: Path) -> None:
+    with write_transaction(conn):
+        conn.execute("INSERT INTO nonchannel_message_deletions(message_id,deleted_at) VALUES(50,900)")
+        conn.execute(
+            "INSERT INTO message_observations(dialog_id,message_id,observation_order,is_deleted) VALUES(7,51,1,1)"
+        )
+    png_spec = _DocSpec(101, "image/png", byte_size=len(_PNG_SAMPLE), expires_at=1500)
+    _insert_doc(conn, 7, 1, png_spec)
+    _insert_artifact(conn, media_dir, (7, 1), _PNG_SAMPLE, png_spec)
+    # Re-observe same document (bump observation_order) — MUST still reuse artifact!
+    with write_transaction(conn):
+        conn.execute("UPDATE message_media_sources SET observation_order=99 WHERE dialog_id=7 AND message_id=1")
+    pdf_spec = _DocSpec(102, "application/pdf", byte_size=6)
+    _insert_doc(conn, 7, 2, pdf_spec)
+    _insert_artifact(conn, media_dir, (7, 2), b"%PDF-1", pdf_spec)
+    _insert_doc(conn, 7, 3, _DocSpec(103, "application/pdf", byte_size=999999))
+    bad_spec = _DocSpec(104, "application/pdf", byte_size=6)
+    _insert_doc(conn, 7, 4, bad_spec)
+    bad_file = _insert_artifact(conn, media_dir, (7, 4), b"%PDF-4", bad_spec)
+    (media_dir / "42" / bad_file).unlink()
 
 
 @pytest.mark.asyncio
 async def test_fetch_service_missing_config_conditional_corrupt_and_pending(tmp_path: Path) -> None:
     db_path, conn = _seed_service_db(tmp_path)
     media_dir = tmp_path / "media"
-    with write_transaction(conn):
-        conn.execute("INSERT INTO nonchannel_message_deletions(message_id,deleted_at) VALUES(50,900)")
-        conn.execute(
-            "INSERT INTO message_observations(dialog_id,message_id,observation_order,is_deleted) VALUES(7,51,1,1)"
-        )
-    _insert_doc(conn, 7, 1, object_id=101, mime_type="image/png", byte_size=len(_PNG_SAMPLE))
-    _insert_artifact(conn, media_dir, 7, 1, _PNG_SAMPLE, object_id=101, mime_type="image/png", expires_at=1500)
-    # Re-observe same document (bump observation_order) — MUST still reuse artifact!
-    with write_transaction(conn):
-        conn.execute("UPDATE message_media_sources SET observation_order=99 WHERE dialog_id=7 AND message_id=1")
-    _insert_doc(conn, 7, 2, object_id=102, mime_type="application/pdf", byte_size=6)
-    _insert_artifact(conn, media_dir, 7, 2, b"%PDF-1", object_id=102, mime_type="application/pdf")
-    _insert_doc(conn, 7, 3, object_id=103, mime_type="application/pdf", byte_size=999999)
-    _insert_doc(conn, 7, 4, object_id=104, mime_type="application/pdf", byte_size=6)
-    bad_file = _insert_artifact(conn, media_dir, 7, 4, b"%PDF-4", object_id=104, mime_type="application/pdf")
-    (media_dir / "42" / bad_file).unlink()
+    _seed_fetch_cases(conn, media_dir)
 
     writer = await SQLiteWriter.open(db_path)
     cell, sources = ScopeCell(), ActiveSources()

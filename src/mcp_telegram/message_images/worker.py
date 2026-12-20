@@ -17,6 +17,7 @@ from ..entity_profile.membership import MembershipSignalCounts, observe_membersh
 from ..entity_profile.repository import bound_profile_account
 from ..flood import TelegramRpcThrottled
 from ..image_authorization import ScopeToken
+from ..message_contracts import ExtractedMessage
 from ..messages.sqlite_bundle import persist_edited_message
 from ..messages.telegram_adapter import extract_message_row
 from ..observation_order import allocate_observation_order
@@ -78,6 +79,32 @@ class _Transfer:
     partial_filename: str
     offset: int
     prefix_digest: str
+
+
+@dataclass(frozen=True, slots=True)
+class _JobAttempt:
+    account_id: int
+    target: PhotoTarget
+    attempt: int
+    generation: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class _PartialResumeState:
+    offset: int
+    filename: str
+    expected_digest: str | None
+    resets: int
+
+
+@dataclass(frozen=True, slots=True)
+class _ResolvedSource:
+    scope: ScopeToken
+    job: _JobAttempt
+    source: ImageSource
+    locator: PhotoLocator | None
+    extracted: ExtractedMessage
+    unsupported_reason: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -688,7 +715,10 @@ class MessageImageWorker:
             ).fetchone(),
         )
         if job is not None and job[0] > 0 and job[1] and job[4] == locator.rendition and job[5] == locator.size:
-            resumed = await self._verify_resumable_partial(account_id, target, attempt, job[0], job[1], job[2], job[3])
+            resumed = await self._verify_resumable_partial(
+                _JobAttempt(account_id, target, attempt),
+                _PartialResumeState(job[0], job[1], job[2], job[3]),
+            )
             if resumed is not None:
                 return resumed
         await self._reclaim_partial_slot_if_needed(account_id, target, attempt)
@@ -705,27 +735,29 @@ class MessageImageWorker:
         await self._writer.run(persist_name)
         return new_name, 0, ""
 
-    async def _verify_resumable_partial(  # noqa: PLR0913, PLR0917
+    async def _verify_resumable_partial(
         self,
-        account_id: int,
-        target: PhotoTarget,
-        attempt: int,
-        offset: int,
-        partial_filename: str,
-        expected_digest: str | None,
-        partial_resets: int,
+        job: _JobAttempt,
+        state: _PartialResumeState,
     ) -> tuple[str, int, str] | None:
         async with self._storage_lock:
             checked = await asyncio.to_thread(
-                hash_partial_prefix, self._directory, account_id, partial_filename, offset
+                hash_partial_prefix, self._directory, job.account_id, state.filename, state.offset
             )
-            if checked is not None and checked[0] >= offset and expected_digest and checked[1] == expected_digest:
-                if checked[0] > offset:
-                    await asyncio.to_thread(truncate_partial, self._directory, account_id, partial_filename, offset)
-                return partial_filename, offset, expected_digest
-            await asyncio.to_thread(retire_image, self._directory, account_id, partial_filename)
-        if partial_resets == 0:
-            replenish = math.ceil(offset / self._limits.chunk_bytes)
+            if (
+                checked is not None
+                and checked[0] >= state.offset
+                and state.expected_digest
+                and checked[1] == state.expected_digest
+            ):
+                if checked[0] > state.offset:
+                    await asyncio.to_thread(
+                        truncate_partial, self._directory, job.account_id, state.filename, state.offset
+                    )
+                return state.filename, state.offset, state.expected_digest
+            await asyncio.to_thread(retire_image, self._directory, job.account_id, state.filename)
+        if state.resets == 0:
+            replenish = math.ceil(state.offset / self._limits.chunk_bytes)
 
             def grant_reset(conn: sqlite3.Connection) -> None:
                 with write_transaction(conn):
@@ -733,7 +765,7 @@ class MessageImageWorker:
                         "UPDATE message_media_jobs SET remaining=remaining+?,partial_resets=1,"
                         "offset=0,partial_filename=NULL,partial_prefix_sha256=NULL "
                         "WHERE account_id=? AND dialog_id=? AND message_id=? AND attempt_generation=?",
-                        (replenish, account_id, target.dialog_id, target.message_id, attempt),
+                        (replenish, job.account_id, job.target.dialog_id, job.target.message_id, job.attempt),
                     )
 
             await self._writer.run(grant_reset)
@@ -764,14 +796,14 @@ class MessageImageWorker:
         if extracted.message.message_id != target.message_id:
             raise ValueError("media identity mismatch")
         updated = await self._apply_resolved_source(
-            scope,
-            target,
-            attempt,
-            generation,
-            source,
-            locator,
-            extracted,
-            unsupported_reason=observation.unsupported_reason,
+            _ResolvedSource(
+                scope,
+                _JobAttempt(scope.scope.account_id, target, attempt, generation),
+                source,
+                locator,
+                extracted,
+                unsupported_reason=observation.unsupported_reason,
+            )
         )
         if updated is None:
             self._revoke_opening()
@@ -806,19 +838,19 @@ class MessageImageWorker:
         self._opening = None
         return transfer
 
-    def _fail_unresolved_source(  # noqa: PLR0913, PLR0917
-        self,
-        conn: sqlite3.Connection,
-        account_id: int,
-        target: PhotoTarget,
-        attempt: int,
-        generation: int,
-        reason: str,
-    ) -> None:
+    def _fail_unresolved_source(self, conn: sqlite3.Connection, job: _JobAttempt, reason: str) -> None:
         conn.execute(
             "UPDATE message_media_jobs SET state='failed',reason=?,updated_at=? "
             "WHERE account_id=? AND dialog_id=? AND message_id=? AND attempt_generation=? AND source_generation=?",
-            (reason, int(time.time()), account_id, target.dialog_id, target.message_id, attempt, generation),
+            (
+                reason,
+                int(time.time()),
+                job.account_id,
+                job.target.dialog_id,
+                job.target.message_id,
+                job.attempt,
+                job.generation,
+            ),
         )
 
     def _unsupported_reason(self, source: ImageSource, locator: PhotoLocator | None, override: str | None) -> str:
@@ -828,13 +860,10 @@ class MessageImageWorker:
             return override
         return "unsupported_photo" if source.kind in ("photo", "other") else "unsupported_media"
 
-    def _mark_job_running(  # noqa: PLR0913, PLR0917
+    def _mark_job_running(
         self,
         conn: sqlite3.Connection,
-        account_id: int,
-        target: PhotoTarget,
-        attempt: int,
-        generation: int,
+        job: _JobAttempt,
         updated: ImageSource,
         locator: PhotoLocator,
     ) -> int:
@@ -843,7 +872,7 @@ class MessageImageWorker:
             conn.execute(
                 "SELECT budget_sized,setup_remaining FROM message_media_jobs "
                 "WHERE account_id=? AND dialog_id=? AND message_id=? AND attempt_generation=?",
-                (account_id, target.dialog_id, target.message_id, attempt),
+                (job.account_id, job.target.dialog_id, job.target.message_id, job.attempt),
             ).fetchone(),
         )
         if job_row is None:
@@ -866,11 +895,11 @@ class MessageImageWorker:
                     locator.rendition,
                     sized_remaining,
                     now,
-                    account_id,
-                    target.dialog_id,
-                    target.message_id,
-                    attempt,
-                    generation,
+                    job.account_id,
+                    job.target.dialog_id,
+                    job.target.message_id,
+                    job.attempt,
+                    job.generation,
                 ),
             ).rowcount
         return conn.execute(
@@ -882,54 +911,41 @@ class MessageImageWorker:
                 locator.object_kind,
                 locator.photo_id,
                 now,
-                account_id,
-                target.dialog_id,
-                target.message_id,
-                attempt,
-                generation,
+                job.account_id,
+                job.target.dialog_id,
+                job.target.message_id,
+                job.attempt,
+                job.generation,
             ),
         ).rowcount
 
-    async def _apply_resolved_source(  # noqa: PLR0913, PLR0917
-        self,
-        scope: ScopeToken,
-        target: PhotoTarget,
-        attempt: int,
-        generation: int,
-        source: ImageSource,
-        locator: PhotoLocator | None,
-        extracted: object,
-        *,
-        unsupported_reason: str | None = None,
-    ) -> ImageSource | None:
+    async def _apply_resolved_source(self, resolved: _ResolvedSource) -> ImageSource | None:
         membership_counts: list[MembershipSignalCounts] = []
 
         def apply(conn: sqlite3.Connection) -> ImageSource | None:
-            with write_transaction(conn), self._guard_observation_scope(conn, scope):
-                if not self._source_is_current(conn, scope, target, source):
+            with write_transaction(conn), self._guard_observation_scope(conn, resolved.scope):
+                if not self._source_is_current(conn, resolved.scope, resolved.job.target, resolved.source):
                     return None
                 result = persist_edited_message(
                     conn,
-                    extracted,  # type: ignore[arg-type]
+                    resolved.extracted,
                     old_text=None,
-                    edit_date=getattr(getattr(extracted, "message", None), "edit_date", None),
+                    edit_date=getattr(resolved.extracted.message, "edit_date", None),
                     reaction_source=ReactionAggregateSource.HISTORY,
-                    profile_owner_account_id=scope.scope.account_id,
+                    profile_owner_account_id=resolved.scope.scope.account_id,
                 )
                 membership_counts.append(result.membership_counts)
-                updated = current_source(conn, target.dialog_id, target.message_id)
+                updated = current_source(conn, resolved.job.target.dialog_id, resolved.job.target.message_id)
                 if (
-                    locator is None
-                    or not 0 < locator.size <= self._limits.max_bytes
-                    or not _matches_resolved_media(source, updated, locator)
+                    resolved.locator is None
+                    or not 0 < resolved.locator.size <= self._limits.max_bytes
+                    or not _matches_resolved_media(resolved.source, updated, resolved.locator)
                 ):
-                    reason = self._unsupported_reason(source, locator, unsupported_reason)
-                    self._fail_unresolved_source(conn, scope.scope.account_id, target, attempt, generation, reason)
+                    reason = self._unsupported_reason(resolved.source, resolved.locator, resolved.unsupported_reason)
+                    self._fail_unresolved_source(conn, resolved.job, reason)
                     return None
                 assert updated is not None
-                count = self._mark_job_running(
-                    conn, scope.scope.account_id, target, attempt, generation, updated, locator
-                )
+                count = self._mark_job_running(conn, resolved.job, updated, resolved.locator)
                 return updated if count == 1 else None
 
         updated = await self._writer.run(apply)

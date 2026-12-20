@@ -190,11 +190,18 @@ def _already_pending(
     )
 
 
-def extend_artifact_lease(  # noqa: PLR0913
+@dataclass(frozen=True, slots=True)
+class ArtifactLeaseKey:
+    """Identifies one live account-scoped media artifact lease."""
+
+    account_id: int
+    dialog_id: int
+    message_id: int
+
+
+def extend_artifact_lease(
     conn: sqlite3.Connection,
-    account_id: int,
-    dialog_id: int,
-    message_id: int,
+    key: ArtifactLeaseKey,
     *,
     ttl_seconds: int,
     now: int,
@@ -207,7 +214,7 @@ def extend_artifact_lease(  # noqa: PLR0913
             "UPDATE message_media_artifacts SET expires_at=MAX(expires_at, ?) "
             "WHERE account_id=? AND dialog_id=? AND message_id=? AND expires_at>? "
             "RETURNING expires_at",
-            (target_expiry, account_id, dialog_id, message_id, now),
+            (target_expiry, key.account_id, key.dialog_id, key.message_id, now),
         ).fetchone(),
     )
     return None if row is None else row[0]

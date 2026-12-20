@@ -6,6 +6,7 @@ import logging
 import sqlite3
 import time
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -80,31 +81,35 @@ def _setup_db(tmp_path: Path, name: str = "media.db") -> tuple[Path, sqlite3.Con
     return db_path, conn
 
 
-def _insert_message_and_job(  # noqa: PLR0913
+@dataclass(frozen=True)
+class _JobSpec:
+    object_kind: str = "document"
+    object_id: int = 100
+    size: int = 1024
+    offset: int = 0
+    partial_filename: str | None = None
+    prefix_sha256: str | None = None
+    rendition: str = ""
+    state: str = "queued"
+    remaining: int = 10
+    setup_remaining: int = 5
+    budget_sized: int = 1
+    retry_count: int = 0
+    preemption_count: int = 0
+    cooldown_until: int | None = None
+    updated_at: int = 100
+
+
+def _insert_message_and_job(
     conn: sqlite3.Connection,
     dialog_id: int,
     message_id: int,
-    *,
-    object_kind: str = "document",
-    object_id: int = 100,
-    size: int = 1024,
-    offset: int = 0,
-    partial_filename: str | None = None,
-    prefix_sha256: str | None = None,
-    rendition: str = "",
-    state: str = "queued",
-    remaining: int = 10,
-    setup_remaining: int = 5,
-    budget_sized: int = 1,
-    retry_count: int = 0,
-    preemption_count: int = 0,
-    cooldown_until: int | None = None,
-    updated_at: int = 100,
+    spec: _JobSpec = _JobSpec(),
 ) -> None:
     with write_transaction(conn):
         conn.execute(
             "INSERT INTO messages(dialog_id,message_id,sent_at,media_kind,media_payload) VALUES(?,?,1,?,'{}')",
-            (dialog_id, message_id, object_kind),
+            (dialog_id, message_id, spec.object_kind),
         )
         conn.execute(
             "INSERT INTO message_observations(dialog_id,message_id,observation_order) VALUES(?,?,10)",
@@ -115,7 +120,7 @@ def _insert_message_and_job(  # noqa: PLR0913
             "dialog_id,message_id,media_object_kind,media_object_id,mime_type,original_filename,"
             "byte_size,observation_order,eligible"
             ") VALUES(?,?,?,?,'application/pdf','report.pdf',?,10,1)",
-            (dialog_id, message_id, object_kind, object_id, size),
+            (dialog_id, message_id, spec.object_kind, spec.object_id, spec.size),
         )
         conn.execute(
             "INSERT INTO message_media_jobs("
@@ -127,58 +132,62 @@ def _insert_message_and_job(  # noqa: PLR0913
             (
                 dialog_id,
                 message_id,
-                state,
-                object_kind,
-                object_id,
-                remaining,
-                setup_remaining,
-                offset,
-                budget_sized,
-                partial_filename,
-                prefix_sha256,
-                size,
-                rendition,
-                retry_count,
-                preemption_count,
-                cooldown_until,
-                updated_at,
+                spec.state,
+                spec.object_kind,
+                spec.object_id,
+                spec.remaining,
+                spec.setup_remaining,
+                spec.offset,
+                spec.budget_sized,
+                spec.partial_filename,
+                spec.prefix_sha256,
+                spec.size,
+                spec.rendition,
+                spec.retry_count,
+                spec.preemption_count,
+                spec.cooldown_until,
+                spec.updated_at,
             ),
         )
 
 
-def _doc_message(  # noqa: PLR0913
+@dataclass(frozen=True)
+class _DocOptions:
+    mime_type: str = "application/pdf"
+    filename: str = "bad/name\x00report.pdf"
+    width: int | None = None
+    height: int | None = None
+    ttl_seconds: int | None = None
+    ttl_period: int | None = None
+
+
+def _doc_message(
     doc_id: int,
     size: int,
-    *,
-    mime_type: str = "application/pdf",
-    filename: str = "bad/name\x00report.pdf",
-    width: int | None = None,
-    height: int | None = None,
-    ttl_seconds: int | None = None,
-    ttl_period: int | None = None,
+    options: _DocOptions = _DocOptions(),
 ) -> types.Message:
-    attrs: list[types.TypeDocumentAttribute] = [types.DocumentAttributeFilename(filename)]
-    if width is not None and height is not None:
-        attrs.append(types.DocumentAttributeVideo(duration=1.0, w=width, h=height))
+    attrs: list[types.TypeDocumentAttribute] = [types.DocumentAttributeFilename(options.filename)]
+    if options.width is not None and options.height is not None:
+        attrs.append(types.DocumentAttributeVideo(duration=1.0, w=options.width, h=options.height))
     doc = types.Document(
         id=doc_id,
         access_hash=9,
         file_reference=b"ref",
         date=datetime.now(UTC),
-        mime_type=mime_type,
+        mime_type=options.mime_type,
         size=size,
         dc_id=2,
         attributes=attrs,
     )
-    media = types.MessageMediaDocument(document=doc, ttl_seconds=ttl_seconds)
+    media = types.MessageMediaDocument(document=doc, ttl_seconds=options.ttl_seconds)
     msg = types.Message(id=7, peer_id=types.PeerUser(100), date=datetime.now(UTC), message="", media=media)
-    if ttl_period is not None:
-        msg.ttl_period = ttl_period
+    if options.ttl_period is not None:
+        msg.ttl_period = options.ttl_period
     return msg
 
 
 def test_document_locator_and_cdn_redirect_rejection() -> None:
-    pdf = _doc_message(55, 2048, mime_type="application/pdf", filename="a/b\\c\nreport.pdf")
+    pdf = _doc_message(55, 2048, _DocOptions(mime_type="application/pdf", filename="a/b\\c\nreport.pdf"))
     locator = photo_locator_from_message(pdf)
     assert locator.object_kind == "document"
     assert locator.photo_id == 55
@@ -187,16 +196,16 @@ def test_document_locator_and_cdn_redirect_rejection() -> None:
     assert locator.original_filename == "a_b_c_report.pdf"
     assert type(locator.location) is types.InputDocumentFileLocation
 
-    video = _doc_message(56, 4096, mime_type="video/mp4", filename="clip.mp4", width=1280, height=720)
+    video = _doc_message(56, 4096, _DocOptions(mime_type="video/mp4", filename="clip.mp4", width=1280, height=720))
     vloc = photo_locator_from_message(video)
     assert (vloc.width, vloc.height, vloc.mime_type) == (1280, 720, "video/mp4")
 
     with pytest.raises(PhotoUnsupportedError, match="too_large"):
         photo_locator_from_message(_doc_message(57, MEDIA_ABSOLUTE_MAX_BYTES + 1))
     with pytest.raises(PhotoUnsupportedError, match="unsupported_media"):
-        photo_locator_from_message(_doc_message(58, 100, ttl_seconds=5))
+        photo_locator_from_message(_doc_message(58, 100, _DocOptions(ttl_seconds=5)))
     with pytest.raises(PhotoUnsupportedError, match="unsupported_media"):
-        photo_locator_from_message(_doc_message(59, 100, ttl_period=30))
+        photo_locator_from_message(_doc_message(59, 100, _DocOptions(ttl_period=30)))
 
 
 @pytest.mark.asyncio
@@ -315,16 +324,27 @@ async def test_partial_resume_truncates_tail_and_resets_once_on_mismatch(tmp_pat
         conn,
         7,
         1,
-        object_id=101,
-        size=len(payload),
-        offset=1024,
-        partial_filename=good_partial,
-        prefix_sha256=hashlib.sha256(payload[:1024]).hexdigest(),
+        _JobSpec(
+            object_id=101,
+            size=len(payload),
+            offset=1024,
+            partial_filename=good_partial,
+            prefix_sha256=hashlib.sha256(payload[:1024]).hexdigest(),
+        ),
     )
     bad_partial = generate_partial_filename()
     append_partial_chunk(media_dir, 42, bad_partial, PartialChunk(0, b"X" * 1024), max_bytes=4096)
     _insert_message_and_job(
-        conn, 7, 2, object_id=102, size=len(payload), offset=1024, partial_filename=bad_partial, prefix_sha256="0" * 64
+        conn,
+        7,
+        2,
+        _JobSpec(
+            object_id=102,
+            size=len(payload),
+            offset=1024,
+            partial_filename=bad_partial,
+            prefix_sha256="0" * 64,
+        ),
     )
     writer = await SQLiteWriter.open(db_path)
     scope = await _bind_scope(writer, TelegramAuthScope(AUTH_SCOPE_VERSION, 42, 2, 100))
@@ -366,13 +386,13 @@ async def test_partial_slot_cap_preemption_and_status_filters(tmp_path: Path) ->
     append_partial_chunk(media_dir, 42, p1, PartialChunk(0, b"1" * 16), max_bytes=4096)
     append_partial_chunk(media_dir, 42, p2, PartialChunk(0, b"2" * 16), max_bytes=4096)
     _insert_message_and_job(
-        conn, 7, 1, object_id=1, size=5000, offset=16, partial_filename=p1, state="blocked", updated_at=10
+        conn, 7, 1, _JobSpec(object_id=1, size=5000, offset=16, partial_filename=p1, state="blocked", updated_at=10)
     )
     _insert_message_and_job(
-        conn, 7, 2, object_id=2, size=5000, offset=16, partial_filename=p2, state="queued", updated_at=20
+        conn, 7, 2, _JobSpec(object_id=2, size=5000, offset=16, partial_filename=p2, state="queued", updated_at=20)
     )
-    _insert_message_and_job(conn, 7, 3, object_id=3, size=64, updated_at=30)
-    _insert_message_and_job(conn, 7, 4, object_id=4, size=64, cooldown_until=500, updated_at=40)
+    _insert_message_and_job(conn, 7, 3, _JobSpec(object_id=3, size=64, updated_at=30))
+    _insert_message_and_job(conn, 7, 4, _JobSpec(object_id=4, size=64, cooldown_until=500, updated_at=40))
 
     writer = await SQLiteWriter.open(db_path)
     scope = await _bind_scope(writer, TelegramAuthScope(AUTH_SCOPE_VERSION, 42, 2, 100))
@@ -418,7 +438,7 @@ async def test_retryable_budget_exhaustion_and_quota_eviction(tmp_path: Path) ->
             "INSERT INTO message_media_artifacts VALUES(42,7,99,'document',99,1,?,?,?,'application/pdf',NULL,NULL,NULL,?)",
             (old_blob.filename, old_blob.sha256, old_blob.byte_size, int(time.time()) + 100),
         )
-    _insert_message_and_job(conn, 7, 1, object_id=11, size=600)
+    _insert_message_and_job(conn, 7, 1, _JobSpec(object_id=11, size=600))
 
     writer = await SQLiteWriter.open(db_path)
     scope = await _bind_scope(writer, TelegramAuthScope(AUTH_SCOPE_VERSION, 42, 2, 100))
@@ -499,7 +519,8 @@ async def _authorize_aux_doc(
     gate, main, main_conn, _ = image_wire
     state = await _wire_request(main, main_conn)
     msg = _doc_message(5, total_size)
-    msg.media.document.dc_id = 3  # type: ignore[union-attr]
+    assert isinstance(msg.media, types.MessageMediaDocument) and isinstance(msg.media.document, types.Document)
+    msg.media.document.dc_id = 3
     state.future.set_result(types.messages.Messages(messages=[msg], chats=[], users=[], topics=[]))
     await asyncio.wait_for(ready.wait(), 5)
     await _answer_plain(gate, aux_sink)
@@ -530,7 +551,7 @@ async def test_aux_dc_get_file_timeout_keeps_account_safety_clean(
     _install_aux_socket(gate, monkeypatch, aux_sink, ready)
     db_path, conn = _setup_db(tmp_path)
     _insert_message_and_job(
-        conn, 100, 7, object_id=5, size=PHOTO_CHUNK_BYTES, budget_sized=0, remaining=116, setup_remaining=100
+        conn, 100, 7, _JobSpec(object_id=5, size=PHOTO_CHUNK_BYTES, budget_sized=0, remaining=116, setup_remaining=100)
     )
     writer = await SQLiteWriter.open(db_path)
     sources = ActiveSources()
@@ -605,7 +626,7 @@ async def test_hundred_chunk_cross_dc_refreshes_scope_and_control_budget(
     total_size = MEDIA_ABSOLUTE_MAX_BYTES
     db_path, conn = _setup_db(tmp_path)
     _insert_message_and_job(
-        conn, 100, 7, object_id=5, size=total_size, budget_sized=0, remaining=116, setup_remaining=100
+        conn, 100, 7, _JobSpec(object_id=5, size=total_size, budget_sized=0, remaining=116, setup_remaining=100)
     )
     writer = await SQLiteWriter.open(db_path)
     sources = ActiveSources()

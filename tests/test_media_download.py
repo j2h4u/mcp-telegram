@@ -7,6 +7,7 @@ import json
 import os
 import sqlite3
 import stat
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
@@ -28,22 +29,26 @@ from mcp_telegram.media_tokens import (
     sanitize_content_disposition,
     verify_media_token,
 )
-from mcp_telegram.message_images.repository import extend_artifact_lease
+from mcp_telegram.message_images.repository import ArtifactLeaseKey, extend_artifact_lease
 from mcp_telegram.message_images.store import publish_image
 from mcp_telegram.sync_db import ensure_sync_schema
 from mcp_telegram.sync_transactions import write_transaction
 
 
-def _seed_media(  # noqa: PLR0913
+@dataclass(frozen=True)
+class _SeedOptions:
+    object_kind: str = "document"
+    object_id: int = 55
+    mime_type: str = "application/pdf"
+    original_filename: str | None = "отчёт report.pdf"
+    expires_at: int = 2000
+    observation_order: int = 10
+
+
+def _seed_media(
     state_dir: Path,
     payload: bytes,
-    *,
-    object_kind: str = "document",
-    object_id: int = 55,
-    mime_type: str = "application/pdf",
-    original_filename: str | None = "отчёт report.pdf",
-    expires_at: int = 2000,
-    observation_order: int = 10,
+    options: _SeedOptions = _SeedOptions(),
 ) -> tuple[Path, str, str]:
     db_path = state_dir / "sync.db"
     ensure_sync_schema(db_path)
@@ -53,31 +58,38 @@ def _seed_media(  # noqa: PLR0913
         conn.execute("UPDATE dialog_directory_state SET account_id=42 WHERE singleton=1")
         conn.execute(
             "INSERT INTO messages(dialog_id,message_id,sent_at,media_kind,media_payload) VALUES(7,8,1,?,'{}')",
-            (object_kind,),
+            (options.object_kind,),
         )
         conn.execute(
             "INSERT INTO message_observations(dialog_id,message_id,observation_order) VALUES(7,8,?)",
-            (observation_order,),
+            (options.observation_order,),
         )
         conn.execute(
             "INSERT INTO message_media_sources("
             "dialog_id,message_id,media_object_kind,media_object_id,mime_type,original_filename,"
             "byte_size,observation_order,eligible"
             ") VALUES(7,8,?,?,?,?,?,?,1)",
-            (object_kind, object_id, mime_type, original_filename, stored.byte_size, observation_order),
+            (
+                options.object_kind,
+                options.object_id,
+                options.mime_type,
+                options.original_filename,
+                stored.byte_size,
+                options.observation_order,
+            ),
         )
         conn.execute(
             "INSERT INTO message_media_artifacts VALUES(42,7,8,?,?,?,?,?,?,?,?,NULL,NULL,?)",
             (
-                object_kind,
-                object_id,
-                observation_order,
+                options.object_kind,
+                options.object_id,
+                options.observation_order,
                 stored.filename,
                 stored.sha256,
                 stored.byte_size,
-                mime_type,
-                original_filename,
-                expires_at,
+                options.mime_type,
+                options.original_filename,
+                options.expires_at,
             ),
         )
     conn.close()
@@ -164,7 +176,7 @@ def _assert_revocation_and_deletion(client: TestClient, db_path: Path, token: st
     conn = sqlite3.connect(db_path)
     with write_transaction(conn):
         conn.execute("UPDATE message_media_sources SET observation_order=99 WHERE dialog_id=7 AND message_id=8")
-        assert extend_artifact_lease(conn, 42, 7, 8, ttl_seconds=1500, now=1000) == 2500
+        assert extend_artifact_lease(conn, ArtifactLeaseKey(42, 7, 8), ttl_seconds=1500, now=1000) == 2500
     assert client.get(f"/media/download/{token}").status_code == 200
     with write_transaction(conn):
         conn.execute("UPDATE message_media_sources SET media_object_id=999 WHERE dialog_id=7 AND message_id=8")
@@ -180,7 +192,7 @@ def test_http_download_identity_range_head_and_revocation(tmp_path: Path, monkey
     monkeypatch.delenv(MEDIA_HMAC_ENV, raising=False)
     monkeypatch.delenv(MEDIA_HMAC_PREVIOUS_ENV, raising=False)
     payload = b"0123456789ABCDEF"
-    db_path, filename, digest = _seed_media(tmp_path, payload, expires_at=2000, observation_order=10)
+    db_path, filename, digest = _seed_media(tmp_path, payload, _SeedOptions(expires_at=2000, observation_order=10))
     secret = ensure_media_hmac_key(tmp_path)
     token = mint_media_token(MediaTokenClaims(42, 7, 8, 2000, digest), secret)
     client, handler = _build_client(tmp_path, now=1000)
@@ -215,7 +227,7 @@ def test_http_download_identity_range_head_and_revocation(tmp_path: Path, monkey
 
 def test_http_download_maps_busy_db_to_503_and_rejects_symlink(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     payload = b"PDFDATA"
-    _, filename, digest = _seed_media(tmp_path, payload, mime_type="text/html", expires_at=2000)
+    _, filename, digest = _seed_media(tmp_path, payload, _SeedOptions(mime_type="text/html", expires_at=2000))
     secret = ensure_media_hmac_key(tmp_path)
     token = mint_media_token(MediaTokenClaims(42, 7, 8, 2000, digest), secret)
     client, handler = _build_client(tmp_path, now=1000)

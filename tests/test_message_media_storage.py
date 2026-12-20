@@ -7,6 +7,7 @@ from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import cast
 from unittest.mock import MagicMock
 
 import pytest
@@ -272,7 +273,7 @@ async def test_reconcile_files_preserves_active_partial_reclaims_orphan_bin_and_
 
 
 def cast_gateway() -> TelegramImageGateway:
-    return MagicMock()  # type: ignore[return-value]
+    return cast(TelegramImageGateway, MagicMock())
 
 
 def test_cleanup_unpublished_preserves_referenced_partials(tmp_path: Path) -> None:

@@ -19,7 +19,7 @@ from ..sqlite_writer import SQLiteWriter
 from ..sync_transactions import read_snapshot, write_transaction
 from .contracts import ImageReadResult, ImageScope, sniff_inline_image_mime
 from .limits import INLINE_IMAGE_MAX_BYTES, MediaLimits
-from .repository import EnqueueOptions, ImageSource, current_source, enqueue, extend_artifact_lease
+from .repository import ArtifactLeaseKey, EnqueueOptions, ImageSource, current_source, enqueue, extend_artifact_lease
 
 _FETCH_POLL_INTERVAL_SECONDS = 0.1
 _MAX_FETCH_WAIT_SECONDS = 15.0
@@ -45,6 +45,12 @@ class MediaServiceOptions:
     hmac_secret_loader: Callable[[], bytes | None] | None = None
     gate_recovery_seconds: Callable[[], int | None] | None = None
     clock: Callable[[], int] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _DownloadLink:
+    url: str
+    expires_at: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,7 +158,9 @@ class MessageImageService:
 
         def extend(conn: sqlite3.Connection) -> int | None:
             with write_transaction(conn):
-                return extend_artifact_lease(conn, account, dialog_id, message_id, ttl_seconds=ttl, now=now)
+                return extend_artifact_lease(
+                    conn, ArtifactLeaseKey(account, dialog_id, message_id), ttl_seconds=ttl, now=now
+                )
 
         return await self._writer.run(extend)
 
@@ -283,7 +291,8 @@ class MessageImageService:
                 False,
                 False,
             )
-        payload = _available_fetch_payload(dialog_id, message_id, artifact, inline_mime, url, exp)
+        download = _DownloadLink(url, exp) if url is not None else None
+        payload = _available_fetch_payload((dialog_id, message_id), artifact, inline_mime, download)
         if inline_mime is not None and inline_bytes is not None:
             return ImageReadResult(payload, inline_bytes, inline_mime), False, False
         return ImageReadResult(payload), False, False
@@ -515,14 +524,13 @@ def _available_content(size: int, width: int | None, height: int | None, mime_ty
     return content
 
 
-def _available_fetch_payload(  # noqa: PLR0913, PLR0917
-    dialog_id: int,
-    message_id: int,
+def _available_fetch_payload(
+    target: tuple[int, int],
     artifact: _ArtifactRow,
     inline_mime: str | None,
-    download_url: str | None,
-    download_expires_at: int,
+    download: _DownloadLink | None,
 ) -> dict[str, object]:
+    dialog_id, message_id = target
     payload: dict[str, object] = {
         "status": "available",
         "dialog_id": dialog_id,
@@ -539,7 +547,7 @@ def _available_fetch_payload(  # noqa: PLR0913, PLR0917
         payload["width"] = artifact.width
     if artifact.height is not None:
         payload["height"] = artifact.height
-    if download_url is not None:
-        payload["download_url"] = download_url
-        payload["download_expires_at"] = download_expires_at
+    if download is not None:
+        payload["download_url"] = download.url
+        payload["download_expires_at"] = download.expires_at
     return payload
