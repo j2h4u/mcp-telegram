@@ -167,7 +167,7 @@ async def test_real_gate_and_writer_deliver_explicit_image(
         assert len(sink.frames) == 2
         assert len(aux_sink.frames) == (2 if dc_id == 3 else 0)
         assert conn.execute("SELECT remaining,setup_remaining FROM message_media_jobs").fetchone() == (
-            (28, 13) if dc_id == 3 else (30, 15)
+            (145, 97) if dc_id == 3 else (147, 99)
         )
     finally:
         if task is not None and not task.done():

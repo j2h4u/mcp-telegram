@@ -2,13 +2,13 @@
 
 import sqlite3
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import cast
 
 from ..media_fact import decode_media_fact
 from ..observation_order import has_nonchannel_deletion
-from .limits import PHOTO_MAX_ATTEMPTS, PHOTO_MAX_SETUP_ATTEMPTS
+from .limits import MediaLimits
 
 _DOWNLOADABLE_MEDIA_KINDS = frozenset({"photo", "document", "video", "audio", "voice", "animation", "sticker"})
 
@@ -35,6 +35,22 @@ class EnqueueOptions:
     revoke: Callable[[], None]
     claim: Callable[[], bool]
     now: int | None = None
+    limits: MediaLimits = field(default_factory=MediaLimits)
+
+
+def _payload_size(payload: Mapping[str, object]) -> int | None:
+    size = payload.get("size")
+    return size if isinstance(size, int) and not isinstance(size, bool) and size > 0 else None
+
+
+def _is_supported_fact(eligible: int | None, fact: object) -> bool:
+    if eligible == 0 or fact is None:
+        return False
+    kind = getattr(fact, "kind", None)
+    payload = cast(dict[str, object], getattr(fact, "payload", {}))
+    if kind == "other" and not payload:
+        return True
+    return kind in _DOWNLOADABLE_MEDIA_KINDS and not payload.get("ttl_seconds") and not payload.get("live_photo")
 
 
 def current_source(conn: sqlite3.Connection, dialog_id: int, message_id: int) -> ImageSource | None:
@@ -57,19 +73,9 @@ def current_source(conn: sqlite3.Connection, dialog_id: int, message_id: int) ->
         return None
     object_kind, object_id, generation, kind, payload, eligible, mime_type, filename, byte_size = row
     fact = decode_media_fact(kind, payload)
-    supported = bool(
-        (eligible is None or eligible != 0)
-        and fact is not None
-        and (
-            (fact.kind == "other" and not fact.payload)
-            or (
-                fact.kind in _DOWNLOADABLE_MEDIA_KINDS
-                and not fact.payload.get("ttl_seconds")
-                and not fact.payload.get("live_photo")
-            )
-        )
-    )
-    return ImageSource(object_kind, object_id, generation, kind, supported, mime_type, filename, byte_size)
+    supported = _is_supported_fact(eligible, fact)
+    resolved_size = byte_size if byte_size is not None else (_payload_size(fact.payload) if fact is not None else None)
+    return ImageSource(object_kind, object_id, generation, kind, supported, mime_type, filename, resolved_size)
 
 
 def enqueue(
@@ -85,14 +91,15 @@ def enqueue(
         return False
     current_time = int(time.time()) if options.now is None else options.now
     existing = cast(
-        tuple[str, int, int, str | None, str | None, int | None] | None,
+        tuple[str, int, int, str | None, str | None, int | None, int | None] | None,
         conn.execute(
-            "SELECT state,attempt_generation,source_generation,reason,media_object_kind,media_object_id "
+            "SELECT state,attempt_generation,source_generation,reason,"
+            "media_object_kind,media_object_id,cooldown_until "
             "FROM message_media_jobs WHERE account_id=? AND dialog_id=? AND message_id=?",
             (account_id, dialog_id, message_id),
         ).fetchone(),
     )
-    if _already_pending(existing, source):
+    if _already_pending(existing, source, current_time):
         return False
     if not options.force and _has_live_artifact(conn, (account_id, dialog_id, message_id), source, current_time):
         return False
@@ -100,6 +107,7 @@ def enqueue(
     if not options.claim():
         return False
     options.revoke()
+    initial_remaining = options.limits.max_setup_attempts + 16
     conn.execute(
         "INSERT INTO message_media_jobs("
         "account_id,dialog_id,message_id,state,attempt_generation,source_generation,"
@@ -121,8 +129,8 @@ def enqueue(
             source.generation,
             source.object_kind,
             source.object_id,
-            PHOTO_MAX_ATTEMPTS,
-            PHOTO_MAX_SETUP_ATTEMPTS,
+            initial_remaining,
+            options.limits.max_setup_attempts,
             source.byte_size,
             current_time,
         ),
@@ -150,20 +158,33 @@ def _has_live_artifact(
     )
 
 
-def _already_pending(
-    existing: tuple[str, int, int, str | None, str | None, int | None] | None,
+def _same_media_object(
+    existing: tuple[str, int, int, str | None, str | None, int | None, int | None],
     source: ImageSource,
 ) -> bool:
-    if existing is None:
-        return False
     same_object = (
         source.object_kind is not None
         and source.object_id is not None
         and existing[4] == source.object_kind
         and existing[5] == source.object_id
     )
-    if existing[0] in ("queued", "running", "blocked") and (existing[2] == source.generation or same_object):
+    return existing[2] == source.generation or same_object
+
+
+def _already_pending(
+    existing: tuple[str, int, int, str | None, str | None, int | None, int | None] | None,
+    source: ImageSource,
+    now: int,
+) -> bool:
+    if existing is None or not _same_media_object(existing, source):
+        return False
+    state, reason, cooldown_until = existing[0], existing[3], existing[6]
+    if state in ("queued", "running", "blocked"):
         return True
-    return existing[3] in ("unsupported_photo", "unsupported_media") and (
-        existing[2] == source.generation or same_object
+    if state != "failed":
+        return False
+    if reason in ("unsupported_photo", "unsupported_media", "unsupported_cdn_redirect"):
+        return True
+    return (
+        reason in ("acquisition_failed", "integrity_mismatch") and cooldown_until is not None and now < cooldown_until
     )

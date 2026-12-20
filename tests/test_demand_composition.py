@@ -358,7 +358,7 @@ def test_adapter_map_is_exact_against_literal_25_kind_class_map(
     adapters = build_durable_adapter_map(dependencies)
 
     expected = {
-        DemandKind.MESSAGE_IMAGE_ACQUISITION: MessageImageWorker,
+        DemandKind.MESSAGE_MEDIA_ACQUISITION: MessageImageWorker,
         DemandKind.ENTITY_PROFILE_REFRESH: EntityProfileDemandAdapter,
         DemandKind.DELTA_GAP_FILL: DeltaGapFillDemandAdapter,
         DemandKind.DM_DELETION_RECONCILIATION: DmDeletionReconciliationDemandAdapter,

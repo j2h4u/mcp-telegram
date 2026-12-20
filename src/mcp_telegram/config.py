@@ -10,6 +10,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Final, cast
+from urllib.parse import urlsplit
 
 from xdg_base_dirs import xdg_config_home  # type: ignore[import-error]
 
@@ -453,6 +454,44 @@ HTTP_LOOPBACK_ALLOWED_ORIGINS: tuple[str, ...] = (
 )
 
 
+_MAX_MEDIA_BYTES: Final[int] = 50 * 1024 * 1024
+_MAX_MEDIA_TTL_SECONDS: Final[int] = 86_400
+_MAX_MEDIA_TOTAL_BYTES: Final[int] = 512 * 1024 * 1024
+_MAX_MEDIA_WAIT_SECONDS: Final[float] = 15.0
+
+
+def _validate_media_public_base_url(value: str | None) -> None:
+    if value is None:
+        return
+    parts = urlsplit(value)
+    has_extra_parts = bool(parts.path or parts.query or parts.fragment)
+    has_credentials = parts.username is not None or parts.password is not None
+    if parts.scheme != "https" or not parts.hostname or has_extra_parts or has_credentials:
+        raise ValueError("media.public_base_url must be a strict https origin with no path, query, or fragment")
+
+
+@dataclass(frozen=True, slots=True)
+class MediaConfig:
+    """Bounds and link settings for temporary Telegram media downloads."""
+
+    max_bytes: int = _MAX_MEDIA_BYTES
+    ttl_seconds: int = 900
+    max_total_bytes: int = _MAX_MEDIA_TOTAL_BYTES
+    wait_seconds: float = 8.0
+    public_base_url: str | None = None
+
+    def __post_init__(self) -> None:
+        if type(self.max_bytes) is not int or not 0 < self.max_bytes <= _MAX_MEDIA_BYTES:
+            raise ValueError(f"media.max_bytes must be between 1 and {_MAX_MEDIA_BYTES}")
+        if type(self.ttl_seconds) is not int or not 0 < self.ttl_seconds <= _MAX_MEDIA_TTL_SECONDS:
+            raise ValueError(f"media.ttl_seconds must be between 1 and {_MAX_MEDIA_TTL_SECONDS}")
+        if type(self.max_total_bytes) is not int or self.max_total_bytes < self.max_bytes:
+            raise ValueError("media.max_total_bytes must be at least media.max_bytes")
+        if not math.isfinite(self.wait_seconds) or not 0 < self.wait_seconds <= _MAX_MEDIA_WAIT_SECONDS:
+            raise ValueError(f"media.wait_seconds must be finite and between 0 and {_MAX_MEDIA_WAIT_SECONDS}")
+        _validate_media_public_base_url(self.public_base_url)
+
+
 @dataclass(frozen=True, slots=True)
 class McpTelegramConfig:
     """Complete operator configuration for one mcp-telegram runtime."""
@@ -465,6 +504,7 @@ class McpTelegramConfig:
     entity_profile: EntityProfileConfig = field(default_factory=EntityProfileConfig)
     scheduling: SchedulingConfig = field(default_factory=SchedulingConfig)
     response: ResponseConfig = field(default_factory=ResponseConfig)
+    media: MediaConfig = field(default_factory=MediaConfig)
     http: HttpServerConfig = field(default_factory=HttpServerConfig)
     logging: LoggingConfig = field(default_factory=LoggingConfig)
 
@@ -1694,6 +1734,32 @@ def _parse_scheduling(data: dict[str, object], path: Path) -> SchedulingConfig:
     )
 
 
+def _parse_media(data: dict[str, object], path: Path) -> MediaConfig:
+    media_data = _optional_section(
+        data,
+        "media",
+        {"max_bytes", "ttl_seconds", "max_total_bytes", "wait_seconds", "public_base_url"},
+        path,
+    )
+    defaults = MediaConfig()
+    raw_url = media_data.get("public_base_url")
+    public_base_url: str | None = None
+    if raw_url is not None:
+        if not isinstance(raw_url, str) or not raw_url.strip():
+            raise ConfigError(f"{path}: [media].public_base_url must be a non-empty https origin string")
+        public_base_url = raw_url.strip()
+    try:
+        return MediaConfig(
+            max_bytes=_positive_int(media_data, "max_bytes", "media", path, defaults.max_bytes),
+            ttl_seconds=_positive_int(media_data, "ttl_seconds", "media", path, defaults.ttl_seconds),
+            max_total_bytes=_positive_int(media_data, "max_total_bytes", "media", path, defaults.max_total_bytes),
+            wait_seconds=_positive_float(media_data, "wait_seconds", "media", path, defaults.wait_seconds),
+            public_base_url=public_base_url,
+        )
+    except ValueError as exc:
+        raise ConfigError(f"{path}: {exc}") from exc
+
+
 def _parse_http(data: dict[str, object], path: Path) -> HttpServerConfig:
     http_data = _optional_section(data, "http", {"host", "port"}, path)
     defaults = HttpServerConfig()
@@ -1733,6 +1799,7 @@ def load_config(path: Path | None = None) -> McpTelegramConfig:
             "entity_profile",
             "scheduling",
             "response",
+            "media",
             "http",
             "logging",
         },
@@ -1748,6 +1815,7 @@ def load_config(path: Path | None = None) -> McpTelegramConfig:
         entity_profile=_parse_entity_profile(data, config_path),
         scheduling=_parse_scheduling(data, config_path),
         response=_parse_response(data, config_path),
+        media=_parse_media(data, config_path),
         http=_parse_http(data, config_path),
         logging=_parse_logging(data, config_path),
     )

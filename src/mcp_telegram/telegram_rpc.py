@@ -18,7 +18,7 @@ from enum import StrEnum
 from functools import wraps
 from itertools import chain
 from pathlib import Path
-from typing import Literal, Never, Protocol, TypedDict, cast
+from typing import Literal, Never, Protocol, SupportsBytes, TypedDict, cast
 from weakref import WeakKeyDictionary
 
 from aiolimiter import AsyncLimiter
@@ -114,8 +114,8 @@ from .telegram_demand import (
 )
 from .telegram_demand_progress import WorkRevision
 from .telegram_image_download import (
+    MEDIA_MAX_SLICE_CONTROLS,
     PHOTO_CHUNK_BYTES,
-    PHOTO_MAX_LEASE_CONTROLS,
     PHOTO_MAX_SLICE_REQUESTS,
     PhotoBudget,
     PhotoDownloadSession,
@@ -739,11 +739,35 @@ def _valid_safety_intent(key: object, value: object, *, version: int = 3) -> boo
             {"method", "run", "phase", "scope"},
             {"method", "run", "phase", "scope", "policy_recovery"},
             {"method", "run", "phase", "scope", "aux_bootstrap"},
+            {"method", "run", "phase", "scope", "aux_read_main_scope"},
+            {"method", "run", "phase", "scope", "aux_read_main_scope", "read_retry"},
             {"method", "run", "phase", "scope", "native_write_receipt_owner"},
             {"method", "run", "phase", "scope", "read_retry"},
         )
         and _valid_safety_intent_payload(value, version=version)
     )
+
+
+def _valid_aux_read_main_scope(value: dict[str, object]) -> bool:
+    aux_main = value.get("aux_read_main_scope")
+    return aux_main is None or (
+        _valid_intent_scope(aux_main)
+        and cast(str, value["method"]).startswith("telethon.tl.functions.upload.GetFileRequest:")
+    )
+
+
+def _attach_aux_read_scope(
+    attempt_id: str,
+    intent: dict[str, object],
+    scope: dict[str, object],
+    main_scope_in: dict[str, object],
+) -> None:
+    main_scope = {key: scope[key] for key in ("dc_id", "key_id", "account_id")}
+    if scope["stage"] != "verified" or main_scope_in != main_scope:
+        raise ValueError("auxiliary read does not own the verified main scope")
+    intent["aux_read_main_scope"] = dict(main_scope_in)
+    if not _valid_safety_intent(attempt_id, intent):
+        raise ValueError("invalid auxiliary read provenance")
 
 
 def _valid_safety_intent_payload(value: dict[str, object], *, version: int) -> bool:
@@ -754,6 +778,7 @@ def _valid_safety_intent_payload(value: dict[str, object], *, version: int) -> b
         and _valid_intent_scope(value["scope"])
         and _valid_versioned_policy_recovery(value, version)
         and _valid_aux_bootstrap(value, version=version)
+        and _valid_aux_read_main_scope(value)
         and _valid_native_receipt_owner(value)
         and _valid_intent_disposition(value)
         and _valid_versioned_read_retry(value, version)
@@ -979,10 +1004,11 @@ def _intent_blocks(item: dict[str, object], scope: dict[str, object]) -> bool:
 
 
 def _is_scoped_read_retry(item: dict[str, object], scope: dict[str, object]) -> bool:
+    intent_scope = item.get("aux_read_main_scope", item["scope"])
     return (
         scope["stage"] == "verified"
         and item.get("read_retry") is not None
-        and item["scope"] == {key: scope[key] for key in ("dc_id", "key_id", "account_id")}
+        and intent_scope == {key: scope[key] for key in ("dc_id", "key_id", "account_id")}
     )
 
 
@@ -1817,6 +1843,7 @@ class TelegramRpcSafetyLedger:
         transport_identity: tuple[int, int | None] | None = None,
         auth_only: bool = False,
         aux_bootstrap: dict[str, object] | None = None,
+        aux_read_main_scope: dict[str, object] | None = None,
         native_binding: NativeWriteReceiptBinding | None = None,
     ) -> None:
         self.require_writable(auth_only=auth_only)
@@ -1848,6 +1875,8 @@ class TelegramRpcSafetyLedger:
             if aux_bootstrap is not None:
                 provenance = cast(dict[str, object], json.loads(json.dumps(aux_bootstrap)))
                 attach_aux(intent, scope, provenance)
+            if aux_read_main_scope is not None:
+                _attach_aux_read_scope(attempt_id, intent, scope, aux_read_main_scope)
             if native_binding is not None:
                 intent["native_write_receipt_owner"] = {"binding": asdict(native_binding), "contained": False}
                 if not _valid_safety_intent(attempt_id, intent):
@@ -2123,10 +2152,11 @@ class TelegramRpcSafetyLedger:
         if attempt_id not in self._claimed or intent["run"] != self._run:
             raise ValueError("read failure does not own a claimed attempt")
         scope = cast(dict[str, object], record["scope"])
+        intent_scope = intent.get("aux_read_main_scope", intent["scope"])
         if (
             scope["stage"] != "verified"
             or record["transition"] is not None
-            or intent["scope"] != {key: scope[key] for key in ("dc_id", "key_id", "account_id")}
+            or intent_scope != {key: scope[key] for key in ("dc_id", "key_id", "account_id")}
         ):
             raise ValueError("read failure no longer owns the verified account scope")
         method = cast(str, intent["method"])
@@ -3467,7 +3497,7 @@ class _AuxPhotoLease:
     locator: PhotoLocator
     sender: GuardedMTProtoSender | None = None
     revoked: bool = False
-    control_budget: RpcAttemptBudget = field(default_factory=lambda: RpcAttemptBudget(PHOTO_MAX_LEASE_CONTROLS))
+    control_budget: RpcAttemptBudget = field(default_factory=lambda: RpcAttemptBudget(MEDIA_MAX_SLICE_CONTROLS))
 
 
 class _DraftWirePhase(StrEnum):
@@ -5234,7 +5264,7 @@ class TelegramRpcGate(TelegramClient):
             functions.auth.ImportAuthorizationRequest,
         )
         if capability is None:
-            if restricted or scope.demand_kind is DemandKind.MESSAGE_IMAGE_ACQUISITION:
+            if restricted or scope.demand_kind is DemandKind.MESSAGE_MEDIA_ACQUISITION:
                 raise UnclassifiedTelegramRpcError("photo transport requires a gate-owned capability")
             return None
         self._validate_photo_capability(capability, actual, scope)
@@ -5257,7 +5287,7 @@ class TelegramRpcGate(TelegramClient):
         self, capability: _PhotoWireCapability, actual: TLRequest, scope: TelegramRpcScope
     ) -> None:
         if (
-            scope.demand_kind is not DemandKind.MESSAGE_IMAGE_ACQUISITION
+            scope.demand_kind is not DemandKind.MESSAGE_MEDIA_ACQUISITION
             or self.retained_auth_scope() != capability.scope
             or bytes(actual) != capability.request_body
         ):
@@ -5792,16 +5822,30 @@ class TelegramRpcGate(TelegramClient):
                 key_id = lease.sender.auth_key.key_id if lease.sender is not None and lease.sender.auth_key else None
             await self._bind_application_key(owner, ledger, dc_id, key_id)
             self._require_application_admission(scope)
+            aux_read_main_scope = self._aux_read_main_scope(owner, ledger)
             await ledger.prepare(
                 owner.attempt_id,
                 owner.method,
                 transport_identity=(dc_id, key_id),
                 auth_only=scope.transport_auth,
                 aux_bootstrap=owner.photo_capability.aux_bootstrap if owner.photo_capability is not None else None,
+                aux_read_main_scope=aux_read_main_scope,
                 native_binding=owner.native_check.binding if owner.native_check is not None else None,
             )
             self._require_application_admission(scope)
             self._check_method_eligibility(owner)
+
+    @staticmethod
+    def _aux_read_main_scope(owner: _WireAttempt, ledger: TelegramRpcSafetyLedger) -> dict[str, object] | None:
+        if (
+            owner.photo_lease is None
+            or owner.photo_capability is None
+            or owner.photo_capability.aux_bootstrap is not None
+            or not owner.method.startswith("telethon.tl.functions.upload.GetFileRequest:")
+        ):
+            return None
+        scope = cast(dict[str, object], ledger._record["scope"])
+        return {key: scope[key] for key in ("dc_id", "key_id", "account_id")}
 
     def _application_shutdown_requested(self, scope: TelegramRpcScope) -> bool:
         return not scope.transport_control and self._shutdown_requested()
@@ -6352,10 +6396,20 @@ class TelegramRpcGate(TelegramClient):
             owner.receipt = receipt
             self._notify_rpc_eligibility_changed()
         elif not isinstance(error, RPCError) and owner.claimed and not owner.scope.transport_control:
-            if self._ordinary_read_budget_failure(owner, error):
+            if self._ordinary_read_budget_failure(owner, error) or self._aux_get_file_failure(owner, error):
                 self._record_read_budget_failure(owner, error)
                 return
             self._observe_unknown_wire_error(owner, error)
+
+    def _aux_get_file_failure(self, owner: _WireAttempt, error: BaseException) -> bool:
+        return bool(
+            owner.photo_lease is not None
+            and owner.photo_capability is not None
+            and owner.photo_capability.aux_bootstrap is None
+            and owner.method.startswith("telethon.tl.functions.upload.GetFileRequest:")
+            and isinstance(error, (OSError, TimeoutError, RpcReadTimeoutError, RpcAttemptBudgetExhaustedError))
+            and self._verified_read_budget(owner)
+        )
 
     def _ordinary_read_budget_failure(self, owner: _WireAttempt, error: BaseException) -> bool:
         return bool(
@@ -6400,7 +6454,13 @@ class TelegramRpcGate(TelegramClient):
                 DemandKind.CONTACT_COMMAND,
             }
             and not any((scope.transport_bootstrap, scope.transport_auth, scope.transport_control, owner.self_lookup))
-            and owner.photo_capability is None
+            and (
+                owner.photo_capability is None
+                or (
+                    owner.photo_capability.aux_bootstrap is None
+                    and owner.method.startswith("telethon.tl.functions.upload.GetFileRequest:")
+                )
+            )
             and owner.native_check is None
             and not owner.draft_mutation
             and not owner.scheduled_mutation
@@ -6450,6 +6510,8 @@ class TelegramRpcGate(TelegramClient):
     def _record_read_budget_failure(self, owner: _WireAttempt, error: BaseException) -> None:
         if owner.receipt is not None:
             return
+        if owner.photo_lease is not None:
+            owner.photo_lease.revoked = True
         method = owner.method
         assert owner.scope.attempt_budget is not None
         owner.scope.attempt_budget._read_budget_failure_method = method
@@ -6467,7 +6529,7 @@ class TelegramRpcGate(TelegramClient):
                 known_outcome=False,
                 scoped_read_failure=True,
                 read_failure_reason="sender_timeout"
-                if isinstance(error, RpcReadTimeoutError)
+                if isinstance(error, (RpcReadTimeoutError, TimeoutError, OSError))
                 else "attempt_budget_exhausted",
             )
         except Exception:
@@ -7391,7 +7453,7 @@ class TelegramRpcGate(TelegramClient):
         if task is None or self.retained_auth_scope() != scope:
             raise UnclassifiedTelegramRpcError("photo account scope is unavailable")
         root = current_demand_token()
-        if root.kind is not DemandKind.MESSAGE_IMAGE_ACQUISITION:
+        if root.kind is not DemandKind.MESSAGE_MEDIA_ACQUISITION:
             raise UnclassifiedTelegramRpcError("photo acquisition requires its owned demand")
         if photo_session is None:
             if type(request) not in (functions.messages.GetMessagesRequest, functions.channels.GetMessagesRequest):
@@ -7452,12 +7514,18 @@ class TelegramRpcGate(TelegramClient):
             self._photo_wire_fault_owner = None
             self._notify_rpc_eligibility_changed()
 
+    @staticmethod
+    def _matches_photo_location(location: object, expected: object) -> bool:
+        return type(location) in (types.InputPhotoFileLocation, types.InputDocumentFileLocation) and bytes(
+            cast(SupportsBytes, location)
+        ) == bytes(cast(SupportsBytes, expected))
+
     def _validate_photo_file_request(self, session: _GuardedPhotoSession, request: TLRequest) -> None:
         session._require_owner()
         if type(request) is not functions.upload.GetFileRequest or not session.slicing:
             raise UnclassifiedTelegramRpcError("photo download request is not owned")
         if (
-            bytes(request.location) != bytes(cast(types.InputPhotoFileLocation, session.locator.location))
+            not self._matches_photo_location(request.location, session.locator.location)
             or request.cdn_supported
             or request.precise
             or request.limit != PHOTO_CHUNK_BYTES
@@ -7501,6 +7569,8 @@ class TelegramRpcGate(TelegramClient):
     async def _open_photo_aux_lease(self, session: _GuardedPhotoSession) -> None:
         if self._photo_aux_lease is not None:
             if self._photo_aux_lease.dc_id == session.dc_id and not self._photo_aux_lease.revoked:
+                self._photo_aux_lease.rpc_scope = current_rpc_scope()
+                self._photo_aux_lease.control_budget = RpcAttemptBudget(MEDIA_MAX_SLICE_CONTROLS)
                 return
             raise RuntimeError("another photo auxiliary lease is active")
         task = asyncio.current_task()
@@ -7709,16 +7779,18 @@ class TelegramRpcGate(TelegramClient):
             request, scope=scope, budget=budget, source_fence=source_fence, setup=True, dialog_id=target.dialog_id
         )
         message = self._photo_message_from_response(response, target)
+        unsupported_reason: str | None = None
         try:
             locator = photo_locator_from_message(message)
-        except PhotoUnsupportedError:
+        except PhotoUnsupportedError as exc:
             locator = None
+            unsupported_reason = str(exc) or None
         if not self.claim_image_scope(token):
             raise ValueError("photo observation scope changed")
         self._photo_locators.clear()
         if locator is not None:
             self._photo_locators[id(locator)] = (locator, token, target.dialog_id)
-        return PhotoObservation(message, locator)
+        return PhotoObservation(message, locator, unsupported_reason=unsupported_reason)
 
     @staticmethod
     def _photo_message_from_response(response: object, target: PhotoTarget) -> object:
@@ -7758,7 +7830,7 @@ class TelegramRpcGate(TelegramClient):
                 retry_after_seconds=self._scheduler_policy.admission_retry_seconds,
                 detail="photo acquisition owner is unavailable",
             )
-        if current_demand_token().kind is not DemandKind.MESSAGE_IMAGE_ACQUISITION:
+        if current_demand_token().kind is not DemandKind.MESSAGE_MEDIA_ACQUISITION:
             raise UnclassifiedTelegramRpcError("photo acquisition requires its owned demand")
         session = _GuardedPhotoSession(self, locator, scope, work, budget, source_fence, task)
         session.dialog_id = self._photo_locators[id(locator)][2]

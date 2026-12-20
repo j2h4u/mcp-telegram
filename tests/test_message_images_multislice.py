@@ -153,8 +153,8 @@ async def test_foreign_four_mebibytes_preserves_aux_lease_across_four_slices(
         assert (await service.read(100, 7)).image_bytes == image
         assert conn.execute("SELECT state,remaining,setup_remaining FROM message_media_jobs").fetchone() == (
             "complete",
-            18,
-            10,
+            142,
+            94,
         )
         assert len(main_sink.frames) == 2 and len(aux_sink.frames) == 12
         assert gate._photo_aux_lease is None

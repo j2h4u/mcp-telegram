@@ -736,3 +736,53 @@ rationale = "Shared upper bound of the public local contact catalogue page, used
 category = "policy_call_keywords"
 key = "src/mcp_telegram/contacts/refresh.py:ContactCatalogueRefresher.refresh.publish:section_ttl_seconds"
 rationale = "Existing profile repository adapter argument mirrors its supplied-user write path; this operation does not evaluate profile reuse or schedule acquisition."
+
+[[entry]]
+category = "policy_assignments"
+key = "src/mcp_telegram/message_images/limits.py:<module>:MEDIA_DEFAULT_TTL_SECONDS"
+rationale = "Shared default TTL value mirrored by MediaConfig; daemon.py injects config.media.ttl_seconds into MediaLimits at runtime."
+
+[[entry]]
+category = "policy_assignments"
+key = "src/mcp_telegram/message_images/limits.py:MediaLimits:ttl_seconds"
+rationale = "Dataclass default mirroring MEDIA_DEFAULT_TTL_SECONDS; production runtime always injects config.media.ttl_seconds from daemon.py."
+
+[[entry]]
+category = "policy_assignments"
+key = "src/mcp_telegram/message_images/worker.py:<module>:_BUDGET_HEADROOM_ATTEMPTS"
+rationale = "Fixed protocol headroom for one-time chunk-based attempt budget sizing on resolved Telegram media transfers."
+
+[[entry]]
+category = "policy_assignments"
+key = "src/mcp_telegram/message_images/worker.py:<module>:_TERMINAL_COOLDOWN_SECONDS"
+rationale = "Fixed safety cooldown preventing tight re-enqueue loops after terminal media acquisition failure."
+
+[[entry]]
+category = "policy_assignments"
+key = "src/mcp_telegram/message_images/worker.py:<module>:_MAX_RETRY_COOLDOWN_SECONDS"
+rationale = "Fixed upper cap on exponential backoff between retryable media acquisition slices."
+
+[[entry]]
+category = "policy_call_keywords"
+key = "src/mcp_telegram/message_images/worker.py:MessageImageWorker._execute_transfer_slice:cooldown"
+rationale = "Boolean flag indicating whether the terminal failure row records a cooldown_until timestamp, not a policy duration."
+
+[[entry]]
+category = "policy_assignments"
+key = "src/mcp_telegram/message_images/worker.py:MessageImageWorker._schedule_retry_or_fail.bump:next_retry"
+rationale = "Local counter holding the incremented durable retry_count column for the current job."
+
+[[entry]]
+category = "policy_assignments"
+key = "src/mcp_telegram/message_images/worker.py:MessageImageWorker._schedule_retry_or_fail.bump:cooldown"
+rationale = "Local epoch timestamp computed from the fixed exponential retry backoff cap."
+
+[[entry]]
+category = "policy_call_keywords"
+key = "src/mcp_telegram/message_images/worker.py:MessageImageWorker._schedule_retry_or_fail:cooldown"
+rationale = "Boolean flag indicating whether the terminal failure row records a cooldown_until timestamp, not a policy duration."
+
+[[entry]]
+category = "policy_call_keywords"
+key = "src/mcp_telegram/message_images/worker.py:MessageImageWorker._recover_or_fail:cooldown"
+rationale = "Boolean flag indicating whether the terminal failure row records a cooldown_until timestamp, not a policy duration."

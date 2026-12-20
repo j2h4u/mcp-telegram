@@ -128,6 +128,15 @@ retry_cap_seconds = 900
 warning_failure_threshold = 3
 # Omit stale_after_seconds to derive it from refresh interval plus retry cap.
 
+[media]
+# Temporary attachment download cache bounds (max 50 MiB per file, 512 MiB total).
+max_bytes = 52428800
+ttl_seconds = 900
+max_total_bytes = 536870912
+wait_seconds = 8.0
+# Strict https origin without path, query, or fragment for out-of-band downloads.
+# public_base_url = "https://example.ts.net"
+
 [http]
 # Safe local defaults; Docker Compose overrides the bind host and port for its internal endpoint.
 host = "127.0.0.1"

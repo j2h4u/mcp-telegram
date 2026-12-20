@@ -283,6 +283,19 @@ def finalize_partial(
     return StoredImage(final.name, digest.hexdigest(), expected_size)
 
 
+def restore_partial(directory: Path, account_id: int, artifact_filename: str, partial_filename: str) -> None:
+    """Move an uncommitted finalized .bin artifact back to its .partial name without following symlinks."""
+    if not is_valid_artifact_filename(artifact_filename) or not is_valid_partial_filename(partial_filename):
+        raise ValueError("invalid media restore filename")
+    account_dir = _prepare_account_directory(directory, account_id)
+    dir_fd = _open_account_dir_fd(directory, account_id)
+    try:
+        os.replace(artifact_filename, partial_filename, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+    finally:
+        os.close(dir_fd)
+    _fsync_directory(account_dir)
+
+
 def publish_image(
     directory: Path,
     account_id: int,

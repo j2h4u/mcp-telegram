@@ -133,6 +133,7 @@ from .message_history.telegram_adapter import (
     TelethonHistoryAccessProbe,
 )
 from .message_images.contracts import ImageScope
+from .message_images.limits import MediaLimits
 from .message_images.service import MessageImageService
 from .message_images.worker import MessageImageWorker
 from .messages.sqlite_bundle import persist_received_messages
@@ -580,6 +581,7 @@ class _SyncMainContext:
     peer_access_bound: bool = False
     scheduled_mutation_fence: ScheduledMutationFence = field(default_factory=ScheduledMutationFence)
     scheduling: SchedulingConfig = field(default_factory=SchedulingConfig)
+    media_limits: MediaLimits = field(default_factory=MediaLimits)
     background_tasks: set[asyncio.Task[object]] = field(default_factory=set)
     flood_wait_kill_switch_event: asyncio.Event = field(default_factory=asyncio.Event)
 
@@ -1690,6 +1692,11 @@ async def _compose_sync_main_context(  # noqa: PLR0913, PLR0914, PLR0915 - compo
         rpc_admission_observer=rpc_admission_observer,
         unix_server=unix_server,
         scheduling=scheduling,
+        media_limits=MediaLimits(
+            max_bytes=config.media.max_bytes,
+            ttl_seconds=config.media.ttl_seconds,
+            max_total_bytes=config.media.max_total_bytes,
+        ),
         flood_wait_kill_switch_event=flood_wait_kill_switch_event,
     )
     folder_receipts.bind_terminal_offer(partial(_offer_folder_verification, ctx))
@@ -2147,11 +2154,12 @@ def _build_demand_runtime(
         )
         if membership_observer is not None
         else None,
+        limits=ctx.media_limits,
     )
 
     def offer_image() -> None:
         if ctx.coordinator is not None:
-            ctx.coordinator.offer(DemandKind.MESSAGE_IMAGE_ACQUISITION)
+            ctx.coordinator.offer(DemandKind.MESSAGE_MEDIA_ACQUISITION)
 
     image_service = MessageImageService(ctx.conn, ctx.writer, image_directory, image_scope, offer_image)
     ctx.image_service = image_service

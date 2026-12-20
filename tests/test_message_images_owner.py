@@ -148,7 +148,7 @@ async def test_local_image_read_and_budget_use_real_writer(tmp_path: Path) -> No
         await service.prepare(7, 8)
         assert len(offered) == 1
         await DurableBudget(writer, 42, 7, 8, 1).reserve(setup=True)
-        assert conn.execute("SELECT remaining,setup_remaining FROM message_media_jobs").fetchone() == (31, 15)
+        assert conn.execute("SELECT remaining,setup_remaining FROM message_media_jobs").fetchone() == (115, 99)
         source = current_source(conn, 7, 8)
         assert source is not None
         captured = cell.capture()
@@ -371,10 +371,12 @@ async def test_worker_drains_explicit_legacy_photo_to_canonical_local_read(
         await _assert_worker_result(service, conn, tmp_path, race, (opens, slices))
         if race == "upgraded_unknown":
             row = cast(
-                tuple[int, int, int] | None,
-                conn.execute("SELECT attempt_generation,remaining,setup_remaining FROM message_media_jobs").fetchone(),
+                tuple[int, int, int, int] | None,
+                conn.execute(
+                    "SELECT attempt_generation,remaining,setup_remaining,budget_sized FROM message_media_jobs"
+                ).fetchone(),
             )
-            assert row is not None and row[0] == 4 and 0 <= row[1] < 10 and 0 <= row[2] < 5
+            assert row == (4, 52, 4, 1)
     finally:
         await worker.close()
         await writer.run(image_scope.sources.unbind)

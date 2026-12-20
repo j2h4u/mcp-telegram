@@ -55,7 +55,7 @@ EXPECTED_DURABLE_DEMAND_ORDER = (
     DemandKind.READ_RECEIPT_BATCH,
     DemandKind.SCHEDULED_REPAIR,
     DemandKind.SCHEDULED_DISCOVERY,
-    DemandKind.MESSAGE_IMAGE_ACQUISITION,
+    DemandKind.MESSAGE_MEDIA_ACQUISITION,
     DemandKind.DRAFT_SNAPSHOT,
     DemandKind.LINKED_CHAT_REFRESH,
 )
@@ -118,7 +118,7 @@ def test_demand_registry_has_exact_operation_and_source_coverage() -> None:
             DemandKind.SCHEDULED_REPAIR,
             DemandKind.SCHEDULED_DISCOVERY,
         },
-        TelegramRpcSource.MESSAGE_IMAGE_ACQUISITION: {DemandKind.MESSAGE_IMAGE_ACQUISITION},
+        TelegramRpcSource.MESSAGE_MEDIA_ACQUISITION: {DemandKind.MESSAGE_MEDIA_ACQUISITION},
         TelegramRpcSource.DRAFT_SNAPSHOT: {DemandKind.DRAFT_SNAPSHOT},
         TelegramRpcSource.DRAFT_MUTATION: {DemandKind.DRAFT_MUTATION},
         TelegramRpcSource.SCHEDULED_MUTATION: {DemandKind.SCHEDULED_MUTATION},

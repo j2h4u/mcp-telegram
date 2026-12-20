@@ -141,7 +141,7 @@ class TelegramRpcSource(StrEnum):
     MESSAGE_FACT_REFRESH = "message_fact_refresh"
     READ_RECEIPT_PROBE = "read_receipt_probe"
     SCHEDULED_MESSAGES = "scheduled_messages"
-    MESSAGE_IMAGE_ACQUISITION = "message_image_acquisition"
+    MESSAGE_MEDIA_ACQUISITION = "message_media_acquisition"
     SCHEDULED_MUTATION = "scheduled_mutation"
     FOLDER_COMMAND = "folder_command"
     NOTE_COMMAND = "note_command"
@@ -191,7 +191,7 @@ class DemandKind(StrEnum):
     READ_RECEIPT_BATCH = "read_receipt_batch"
     SCHEDULED_REPAIR = "scheduled_repair"
     SCHEDULED_DISCOVERY = "scheduled_discovery"
-    MESSAGE_IMAGE_ACQUISITION = "message_image_acquisition"
+    MESSAGE_MEDIA_ACQUISITION = "message_media_acquisition"
     SCHEDULED_MUTATION = "scheduled_mutation"
     FOLDER_COMMAND = "folder_command"
     NOTE_COMMAND = "note_command"
@@ -234,7 +234,7 @@ DURABLE_DEMAND_ORDER: tuple[DemandKind, ...] = (
     DemandKind.READ_RECEIPT_BATCH,
     DemandKind.SCHEDULED_REPAIR,
     DemandKind.SCHEDULED_DISCOVERY,
-    DemandKind.MESSAGE_IMAGE_ACQUISITION,
+    DemandKind.MESSAGE_MEDIA_ACQUISITION,
     DemandKind.DRAFT_SNAPSHOT,
     DemandKind.LINKED_CHAT_REFRESH,
 )
@@ -738,9 +738,9 @@ _REGISTRY: dict[TelegramRpcSource, TelegramRpcConsumerSpec] = {
         demand_bound=DemandBound.PRODUCER_BOUNDED,
         repairs=(TelegramRpcSource.REALTIME_EVENT, TelegramRpcSource.TELETHON_UPDATE_DIFFERENCE),
     ),
-    TelegramRpcSource.MESSAGE_IMAGE_ACQUISITION: _consumer(
-        "Message image acquisition",
-        "Acquire one explicitly requested message photo",
+    TelegramRpcSource.MESSAGE_MEDIA_ACQUISITION: _consumer(
+        "Message media acquisition",
+        "Acquire one explicitly requested message attachment",
         _B,
         TelegramFactDomain.MESSAGE_FACTS,
         AcquisitionRole.ENRICHMENT,
@@ -1056,9 +1056,9 @@ _DEMAND_CONTRACTS: dict[DemandKind, DemandContract] = {
         _DURABLE,
         max_rpc_attempts_per_slice=16,
     ),
-    DemandKind.MESSAGE_IMAGE_ACQUISITION: _contract(
-        DemandKind.MESSAGE_IMAGE_ACQUISITION,
-        TelegramRpcSource.MESSAGE_IMAGE_ACQUISITION,
+    DemandKind.MESSAGE_MEDIA_ACQUISITION: _contract(
+        DemandKind.MESSAGE_MEDIA_ACQUISITION,
+        TelegramRpcSource.MESSAGE_MEDIA_ACQUISITION,
         _DURABLE,
         max_rpc_attempts_per_slice=32,
     ),
