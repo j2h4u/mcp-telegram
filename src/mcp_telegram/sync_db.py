@@ -38,7 +38,8 @@ _DIALOG_DATES_MIGRATION = 111
 _REMOVE_PROFILE_STORIES_MIGRATION = 112
 _HISTORY_RECEIPTS_MIGRATION = 113
 _RECENT_HISTORY_MIGRATION = 114
-_CURRENT_SCHEMA_VERSION = _RECENT_HISTORY_MIGRATION
+_MESSAGE_MEDIA_MIGRATION = 115
+_CURRENT_SCHEMA_VERSION = _MESSAGE_MEDIA_MIGRATION
 _TODO_MEDIA_MIGRATION = 103
 _RICH_COMPOSITION_MIGRATION = 102
 _TOPIC_ATTRIBUTION_CORRECTION_MIGRATION = 101
@@ -5166,7 +5167,94 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:  # noqa: PLR0915
     current = _apply_migration_112(conn, current)
     current = _apply_migration_113(conn, current)
     current = _apply_migration_114(conn, current)
+    current = _apply_migration_115(conn, current)
     logger.info("sync_db migrations applied through version %d", _CURRENT_SCHEMA_VERSION)
+
+
+def _apply_migration_115(conn: sqlite3.Connection, current: int) -> int:
+    """Generalize message image tables into TTL-bound message media tables."""
+    if _CURRENT_SCHEMA_VERSION < _MESSAGE_MEDIA_MIGRATION:
+        return current
+    return _apply_migration(
+        conn,
+        current,
+        _MESSAGE_MEDIA_MIGRATION,
+        [
+            (
+                "CREATE TABLE message_media_sources ("
+                "dialog_id INTEGER NOT NULL, "
+                "message_id INTEGER NOT NULL, "
+                "media_object_kind TEXT CHECK(media_object_kind IS NULL OR media_object_kind IN ('photo','document')), "
+                "media_object_id INTEGER, "
+                "observation_order INTEGER NOT NULL, "
+                "eligible INTEGER NOT NULL CHECK(eligible IN (0,1)), "
+                "mime_type TEXT, "
+                "original_filename TEXT, "
+                "byte_size INTEGER, "
+                "PRIMARY KEY(dialog_id,message_id)"
+                ") WITHOUT ROWID"
+            ),
+            (
+                "INSERT INTO message_media_sources("
+                "dialog_id,message_id,media_object_kind,media_object_id,observation_order,eligible) "
+                "SELECT dialog_id,message_id,"
+                "CASE WHEN photo_id IS NOT NULL THEN 'photo' END,"
+                "photo_id,observation_order,eligible "
+                "FROM message_image_sources"
+            ),
+            "DROP TABLE message_image_sources",
+            "DROP TABLE message_image_jobs",
+            "DROP TABLE message_image_artifacts",
+            (
+                "CREATE TABLE message_media_jobs ("
+                "account_id INTEGER NOT NULL, "
+                "dialog_id INTEGER NOT NULL, "
+                "message_id INTEGER NOT NULL, "
+                "state TEXT NOT NULL, "
+                "attempt_generation INTEGER NOT NULL, "
+                "source_generation INTEGER NOT NULL, "
+                "media_object_kind TEXT CHECK(media_object_kind IS NULL OR media_object_kind IN ('photo','document')), "
+                "media_object_id INTEGER, "
+                "remaining INTEGER NOT NULL, "
+                "setup_remaining INTEGER NOT NULL, "
+                "budget_sized INTEGER NOT NULL DEFAULT 0 CHECK(budget_sized IN (0,1)), "
+                "partial_resets INTEGER NOT NULL DEFAULT 0, "
+                "offset INTEGER NOT NULL DEFAULT 0, "
+                "expected_byte_size INTEGER, "
+                "rendition TEXT, "
+                "partial_filename TEXT, "
+                "partial_prefix_sha256 TEXT, "
+                "retry_count INTEGER NOT NULL DEFAULT 0, "
+                "preemption_count INTEGER NOT NULL DEFAULT 0, "
+                "cooldown_until INTEGER, "
+                "updated_at INTEGER NOT NULL DEFAULT 0, "
+                "reference_refreshes INTEGER NOT NULL DEFAULT 0, "
+                "redirect_dc INTEGER, "
+                "reason TEXT, "
+                "PRIMARY KEY(account_id,dialog_id,message_id)"
+                ") WITHOUT ROWID"
+            ),
+            (
+                "CREATE TABLE message_media_artifacts ("
+                "account_id INTEGER NOT NULL, "
+                "dialog_id INTEGER NOT NULL, "
+                "message_id INTEGER NOT NULL, "
+                "media_object_kind TEXT NOT NULL CHECK(media_object_kind IN ('photo','document')), "
+                "media_object_id INTEGER NOT NULL, "
+                "source_generation INTEGER NOT NULL, "
+                "filename TEXT NOT NULL, "
+                "sha256 TEXT NOT NULL, "
+                "byte_size INTEGER NOT NULL, "
+                "mime_type TEXT, "
+                "original_filename TEXT, "
+                "width INTEGER, "
+                "height INTEGER, "
+                "expires_at INTEGER NOT NULL, "
+                "PRIMARY KEY(account_id,dialog_id,message_id)"
+                ") WITHOUT ROWID"
+            ),
+        ],
+    )
 
 
 def _apply_migration_114(conn: sqlite3.Connection, current: int) -> int:

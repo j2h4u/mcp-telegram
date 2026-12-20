@@ -43,7 +43,11 @@ class MediaFact:
 
     kind: MediaKind
     payload: dict[str, object]
-    private_photo_id: int | None = field(default=None, repr=False)
+    private_media_kind: Literal["photo", "document"] | None = field(default=None, repr=False)
+    private_media_id: int | None = field(default=None, repr=False)
+    private_mime_type: str | None = field(default=None, repr=False)
+    private_original_filename: str | None = field(default=None, repr=False)
+    private_byte_size: int | None = field(default=None, repr=False)
 
 
 def is_transcribable_telegram_media(fact: MediaFact | None) -> bool:

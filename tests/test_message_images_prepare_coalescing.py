@@ -41,7 +41,7 @@ async def _spend_and_observe(writer: SQLiteWriter, conn: sqlite3.Connection, sco
     def spend(db: sqlite3.Connection) -> None:
         with write_transaction(db):
             db.execute(
-                "UPDATE message_image_jobs SET state=?,remaining=19,setup_remaining=9,reference_refreshes=1,redirect_dc=3 WHERE account_id=42 AND dialog_id=7 AND message_id=8",
+                "UPDATE message_media_jobs SET state=?,remaining=19,setup_remaining=9,reference_refreshes=1,redirect_dc=3 WHERE account_id=42 AND dialog_id=7 AND message_id=8",
                 (state,),
             )
 
@@ -81,7 +81,7 @@ async def test_prepare_coalesces_same_photo_after_new_observation(tmp_path: Path
         before = cast(
             tuple[str, int, int, int, int, int, int | None] | None,
             conn.execute(
-                "SELECT state,attempt_generation,source_generation,remaining,setup_remaining,reference_refreshes,redirect_dc FROM message_image_jobs"
+                "SELECT state,attempt_generation,source_generation,remaining,setup_remaining,reference_refreshes,redirect_dc FROM message_media_jobs"
             ).fetchone(),
         )
         status = await service.prepare(7, 8)
@@ -89,14 +89,14 @@ async def test_prepare_coalesces_same_photo_after_new_observation(tmp_path: Path
         assert len(offers) == 1
         assert (
             conn.execute(
-                "SELECT state,attempt_generation,source_generation,remaining,setup_remaining,reference_refreshes,redirect_dc FROM message_image_jobs"
+                "SELECT state,attempt_generation,source_generation,remaining,setup_remaining,reference_refreshes,redirect_dc FROM message_media_jobs"
             ).fetchone()
             == before
         )
         if state != "blocked":
             await run_ready_slice(worker, now=100)
             assert conn.execute(
-                "SELECT attempt_generation,source_generation,remaining,setup_remaining,reference_refreshes,redirect_dc FROM message_image_jobs"
+                "SELECT attempt_generation,source_generation,remaining,setup_remaining,reference_refreshes,redirect_dc FROM message_media_jobs"
             ).fetchone() == (1, 2, 19, 9, 1, 3)
     finally:
         await worker.close()

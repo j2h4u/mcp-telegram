@@ -34,5 +34,5 @@ def test_ancestor_fsync_failure_never_publishes_image(tmp_path: Path, monkeypatc
     root = tmp_path / "images"
     with pytest.raises(OSError, match="injected sync failure"):
         store.publish_image(root, 42, b"\xff\xd8\xfftest\xff\xd9")
-    assert not list(root.rglob("*.jpg"))
+    assert not list(root.rglob("*.bin"))
     assert not list(root.rglob("*.partial"))

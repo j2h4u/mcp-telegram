@@ -187,8 +187,10 @@ def test_image_job_revision_normalization_is_fenced_and_preserves_attempts(
             list[tuple[int, int, int, str, int, int, int | None, int, int, int, int, int | None, str | None]],
             conn.execute("SELECT * FROM message_image_jobs ORDER BY message_id").fetchall(),
         )
-    sync_db.ensure_sync_schema(path)
-    sync_db.ensure_sync_schema(path)
+    with monkeypatch.context() as old:
+        old.setattr(sync_db, "_CURRENT_SCHEMA_VERSION", 114)
+        sync_db.ensure_sync_schema(path)
+        sync_db.ensure_sync_schema(path)
     with closing(sqlite3.connect(path)) as conn:
         after = cast(
             list[tuple[int, int, int, str, int, int, int | None, int, int, int, int, int | None, str | None]],
@@ -198,7 +200,12 @@ def test_image_job_revision_normalization_is_fenced_and_preserves_attempts(
         assert conn.execute("SELECT * FROM message_image_artifacts").fetchall() == [
             (42, 10, 1, 55, 7, "saved", "hash", 10, 2, 3)
         ]
+        assert conn.execute("SELECT max(version) FROM schema_version").fetchone() == (114,)
+    sync_db.ensure_sync_schema(path)
+    with closing(sqlite3.connect(path)) as conn:
         assert conn.execute("SELECT max(version) FROM schema_version").fetchone() == (sync_db._CURRENT_SCHEMA_VERSION,)
+        assert conn.execute("SELECT COUNT(*) FROM message_media_jobs").fetchone() == (0,)
+        assert conn.execute("SELECT COUNT(*) FROM message_media_artifacts").fetchone() == (0,)
 
 
 def test_image_job_revision_is_unchanged_without_bound_account(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -212,6 +219,8 @@ def test_image_job_revision_is_unchanged_without_bound_account(tmp_path: Path, m
         )
         conn.execute("INSERT INTO message_observations(dialog_id,message_id,observation_order) VALUES(10,1,7)")
         conn.execute("INSERT INTO message_image_jobs VALUES(42,10,1,'queued',9,7,NULL,3,2,17,1,4,NULL)")
-    sync_db.ensure_sync_schema(path)
+    with monkeypatch.context() as old:
+        old.setattr(sync_db, "_CURRENT_SCHEMA_VERSION", 114)
+        sync_db.ensure_sync_schema(path)
     with closing(sqlite3.connect(path)) as conn:
         assert conn.execute("SELECT source_generation FROM message_image_jobs").fetchone() == (7,)

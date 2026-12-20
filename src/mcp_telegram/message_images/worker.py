@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import sqlite3
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
@@ -73,6 +74,37 @@ def _same_photo(left: PhotoLocator, right: PhotoLocator) -> bool:
     )
 
 
+def _collect_orphan_bins(directory: Path, account_id: int, referenced: set[str], retired: list[str]) -> list[str]:
+    candidates = list(retired)
+    account_dir = directory / str(account_id)
+    if not account_dir.is_dir() or account_dir.is_symlink():
+        return candidates
+    candidates.extend(
+        entry.name
+        for entry in account_dir.iterdir()
+        if entry.suffix == ".bin" and entry.name not in referenced and entry.name not in candidates
+    )
+    return candidates
+
+
+def _retire_unreferenced_artifacts(
+    conn: sqlite3.Connection, directory: Path, account_id: int, retired: list[str]
+) -> None:
+    referenced = {
+        row[0]
+        for row in cast(
+            list[tuple[str]],
+            conn.execute("SELECT filename FROM message_media_artifacts WHERE account_id=?", (account_id,)).fetchall(),
+        )
+    }
+    for old_name in _collect_orphan_bins(directory, account_id, referenced, retired):
+        if old_name not in referenced:
+            try:
+                retire_image(directory, account_id, old_name)
+            except OSError:
+                pass  # Startup reconciliation retries failed retirement.
+
+
 def _transfer_generation(transfer: _Transfer | None, attempt: int, fallback: int) -> int:
     return transfer.source.generation if transfer is not None and transfer.attempt == attempt else fallback
 
@@ -112,6 +144,7 @@ class MessageImageWorker:
         self._active: _Transfer | None = None
         self._resume: _Transfer | None = None
         self._opening: tuple[int, int, int, int] | None = None
+        self._storage_lock = asyncio.Lock()
 
     def status(self, now: float, *, excluded: frozenset[WorkRevision] = frozenset()) -> DemandStatus | None:
         scope = self._scope.capture()
@@ -120,7 +153,7 @@ class MessageImageWorker:
         rows = cast(
             list[tuple[int, int, int, int, int]],
             self._conn.execute(
-                "SELECT dialog_id,message_id,attempt_generation,source_generation,offset FROM message_image_jobs "
+                "SELECT dialog_id,message_id,attempt_generation,source_generation,offset FROM message_media_jobs "
                 "WHERE account_id=? AND state IN ('queued','running') ORDER BY dialog_id,message_id",
                 (scope.scope.account_id,),
             ).fetchall(),
@@ -233,8 +266,9 @@ class MessageImageWorker:
                 row = cast(
                     tuple[int] | None,
                     conn.execute(
-                        "SELECT 1 FROM message_image_jobs WHERE account_id=? AND dialog_id=? AND message_id=? "
-                        "AND attempt_generation=? AND source_generation=? AND photo_id=? AND state IN ('queued','running')",
+                        "SELECT 1 FROM message_media_jobs WHERE account_id=? AND dialog_id=? AND message_id=? "
+                        "AND attempt_generation=? AND source_generation=? AND media_object_kind='photo' "
+                        "AND media_object_id=? AND state IN ('queued','running')",
                         (
                             scope.scope.account_id,
                             target.dialog_id,
@@ -250,7 +284,7 @@ class MessageImageWorker:
                 self._scope.sources.revoke(scope.scope.account_id, target.dialog_id, target.message_id, attempt)
                 return (
                     conn.execute(
-                        "UPDATE message_image_jobs SET source_generation=?,offset=?,state='queued' "
+                        "UPDATE message_media_jobs SET source_generation=?,offset=?,state='queued' "
                         "WHERE account_id=? AND dialog_id=? AND message_id=? AND attempt_generation=? AND source_generation=?",
                         (
                             source.generation,
@@ -292,7 +326,7 @@ class MessageImageWorker:
                     return False
                 return (
                     conn.execute(
-                        "UPDATE message_image_jobs SET reference_refreshes=1 WHERE account_id=? AND dialog_id=? "
+                        "UPDATE message_media_jobs SET reference_refreshes=1 WHERE account_id=? AND dialog_id=? "
                         "AND message_id=? AND attempt_generation=? AND reference_refreshes=0 AND state='running'",
                         (
                             transfer.scope.scope.account_id,
@@ -363,14 +397,15 @@ class MessageImageWorker:
                     or not _matches_resolved_photo(source, updated, locator)
                 ):
                     conn.execute(
-                        "UPDATE message_image_jobs SET state='failed',reason='unsupported_photo' "
+                        "UPDATE message_media_jobs SET state='failed',reason='unsupported_photo' "
                         "WHERE account_id=? AND dialog_id=? AND message_id=? AND attempt_generation=? AND source_generation=?",
                         (scope.scope.account_id, target.dialog_id, target.message_id, attempt, generation),
                     )
                     return None
                 assert updated is not None
                 count = conn.execute(
-                    "UPDATE message_image_jobs SET state='running',source_generation=?,photo_id=?,offset=0 "
+                    "UPDATE message_media_jobs SET state='running',source_generation=?,media_object_kind='photo',"
+                    "media_object_id=?,offset=0 "
                     "WHERE account_id=? AND dialog_id=? AND message_id=? AND attempt_generation=? AND source_generation=?",
                     (
                         updated.generation,
@@ -429,7 +464,7 @@ class MessageImageWorker:
                     return False
                 return (
                     conn.execute(
-                        "UPDATE message_image_jobs SET offset=? WHERE account_id=? AND dialog_id=? AND message_id=? "
+                        "UPDATE message_media_jobs SET offset=? WHERE account_id=? AND dialog_id=? AND message_id=? "
                         "AND attempt_generation=? AND source_generation=? AND state='running'",
                         (
                             offset,
@@ -458,9 +493,14 @@ class MessageImageWorker:
         )
 
     async def _publish(self, selected: WorkRevision, transfer: _Transfer) -> SliceOutcome:
+        async with self._storage_lock:
+            return await self._publish_locked(selected, transfer)
+
+    async def _publish_locked(self, selected: WorkRevision, transfer: _Transfer) -> SliceOutcome:
         artifact = await asyncio.to_thread(
             publish_image, self._directory, transfer.scope.scope.account_id, bytes(transfer.data)
         )
+        expires_at = int(time.time()) + 900
 
         retired: list[str] = []
 
@@ -475,7 +515,7 @@ class MessageImageWorker:
                     transfer.attempt,
                 )
                 changed = conn.execute(
-                    "UPDATE message_image_jobs SET state='complete',offset=? WHERE account_id=? AND dialog_id=? "
+                    "UPDATE message_media_jobs SET state='complete',offset=? WHERE account_id=? AND dialog_id=? "
                     "AND message_id=? AND attempt_generation=? AND source_generation=? AND state='running'",
                     (
                         artifact.byte_size,
@@ -491,23 +531,30 @@ class MessageImageWorker:
                 previous = cast(
                     tuple[str] | None,
                     conn.execute(
-                        "SELECT filename FROM message_image_artifacts WHERE account_id=? AND dialog_id=? AND message_id=?",
+                        "SELECT filename FROM message_media_artifacts WHERE account_id=? AND dialog_id=? AND message_id=?",
                         (transfer.scope.scope.account_id, transfer.target.dialog_id, transfer.target.message_id),
                     ).fetchone(),
                 )
                 conn.execute(
-                    "INSERT OR REPLACE INTO message_image_artifacts VALUES(?,?,?,?,?,?,?,?,?,?)",
+                    "INSERT OR REPLACE INTO message_media_artifacts("
+                    "account_id,dialog_id,message_id,media_object_kind,media_object_id,source_generation,"
+                    "filename,sha256,byte_size,mime_type,original_filename,width,height,expires_at"
+                    ") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         transfer.scope.scope.account_id,
                         transfer.target.dialog_id,
                         transfer.target.message_id,
+                        "photo",
                         transfer.locator.photo_id,
                         transfer.source.generation,
                         artifact.filename,
                         artifact.sha256,
                         artifact.byte_size,
+                        "image/jpeg",
+                        None,
                         transfer.locator.width,
                         transfer.locator.height,
+                        expires_at,
                     ),
                 )
                 if previous is not None:
@@ -519,18 +566,8 @@ class MessageImageWorker:
         def commit_with_receipt(conn: sqlite3.Connection) -> bool:
             committed = associate_artifact(conn)
             receipt[0] = committed
-            if (
-                committed
-                and retired
-                and not conn.execute(
-                    "SELECT 1 FROM message_image_artifacts WHERE account_id=? AND filename=? LIMIT 1",
-                    (transfer.scope.scope.account_id, retired[0]),
-                ).fetchone()
-            ):
-                try:
-                    retire_image(self._directory, transfer.scope.scope.account_id, retired[0])
-                except OSError:
-                    pass  # Startup reconciliation retries failed retirement.
+            if committed:
+                _retire_unreferenced_artifacts(conn, self._directory, transfer.scope.scope.account_id, retired)
             return committed
 
         try:
@@ -564,7 +601,7 @@ class MessageImageWorker:
                 self._scope.sources.revoke(scope.scope.account_id, dialog_id, message_id, attempt)
                 return (
                     conn.execute(
-                        "UPDATE message_image_jobs SET state='failed',reason=? "
+                        "UPDATE message_media_jobs SET state='failed',reason=? "
                         "WHERE account_id=? AND dialog_id=? AND message_id=? AND attempt_generation=? "
                         "AND state IN ('queued','running')",
                         (reason, selected.key.account_id, dialog_id, message_id, attempt),
@@ -593,19 +630,44 @@ class MessageImageWorker:
             self._scope.sources.revoke(*opening)
 
     async def reconcile_files(self) -> None:
-        """Reconcile only this verified account's artifacts before worker startup."""
-        scope = self._scope.capture()
-        if scope is None or bound_profile_account(self._conn) != scope.scope.account_id:
-            raise RuntimeError("verified account unavailable")
-        rows = cast(
-            list[tuple[str]],
-            self._conn.execute(
-                "SELECT filename FROM message_image_artifacts WHERE account_id=?", (scope.scope.account_id,)
-            ).fetchall(),
-        )
-        try:
-            await asyncio.to_thread(
-                cleanup_unpublished, self._directory, scope.scope.account_id, frozenset(row[0] for row in rows)
+        """Reconcile only this verified account's artifacts and partials under the storage lock."""
+        async with self._storage_lock:
+            scope = self._scope.capture()
+            if scope is None or bound_profile_account(self._conn) != scope.scope.account_id:
+                raise RuntimeError("verified account unavailable")
+            account_id = scope.scope.account_id
+            now = int(time.time())
+
+            def prune_expired(conn: sqlite3.Connection) -> None:
+                with write_transaction(conn):
+                    conn.execute(
+                        "DELETE FROM message_media_artifacts WHERE account_id=? AND expires_at<=?",
+                        (account_id, now),
+                    )
+
+            await self._writer.run(prune_expired)
+            rows = cast(
+                list[tuple[str]],
+                self._conn.execute(
+                    "SELECT filename FROM message_media_artifacts WHERE account_id=?", (account_id,)
+                ).fetchall(),
             )
-        except OSError:
-            raise RuntimeError("image storage unavailable") from None
+            partial_rows = cast(
+                list[tuple[str]],
+                self._conn.execute(
+                    "SELECT partial_filename FROM message_media_jobs "
+                    "WHERE account_id=? AND state IN ('queued','running','blocked') "
+                    "AND partial_filename IS NOT NULL",
+                    (account_id,),
+                ).fetchall(),
+            )
+            try:
+                await asyncio.to_thread(
+                    cleanup_unpublished,
+                    self._directory,
+                    account_id,
+                    frozenset(row[0] for row in rows),
+                    referenced_partials=frozenset(row[0] for row in partial_rows),
+                )
+            except OSError:
+                raise RuntimeError("image storage unavailable") from None

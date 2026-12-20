@@ -1,6 +1,7 @@
 """Transport failures preserve durable image facts and finite attempt budgets."""
 
 import sqlite3
+import time
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import cast
@@ -103,15 +104,15 @@ async def test_transport_failure_preserves_attempt_and_retained_image(tmp_path: 
         stored = publish_image(image_dir, 42, image)
         with write_transaction(conn):
             conn.execute(
-                "INSERT INTO message_image_artifacts VALUES(42,7,8,99,1,?,?,?,?,?)",
-                (stored.filename, stored.sha256, stored.byte_size, 10, 20),
+                "INSERT INTO message_media_artifacts VALUES(42,7,8,'photo',99,1,?,?,?,'image/jpeg',NULL,10,20,?)",
+                (stored.filename, stored.sha256, stored.byte_size, int(time.time()) + 900),
             )
         outcome = await run_ready_slice(worker, limit=32, now=100)
         assert outcome is not None
         job = cast(
             tuple[str, int, int, int, int, str | None] | None,
             conn.execute(
-                "SELECT state,attempt_generation,source_generation,remaining,setup_remaining,reason FROM message_image_jobs"
+                "SELECT state,attempt_generation,source_generation,remaining,setup_remaining,reason FROM message_media_jobs"
             ).fetchone(),
         )
         assert job is not None and job[1] == 1
@@ -127,11 +128,11 @@ async def test_transport_failure_preserves_attempt_and_retained_image(tmp_path: 
             assert result is not None and result.kind is SliceOutcomeKind.TERMINAL
             assert (
                 (await service.read(7, 8)).image_bytes == image
-                and len([p for p in (image_dir / "42").glob("*.jpg") if p.name != stored.filename]) == 1
+                and len([p for p in (image_dir / "42").glob("*.bin") if p.name != stored.filename]) == 1
                 and not (image_dir / "42" / stored.filename).exists()
             )
             assert conn.execute(
-                "SELECT attempt_generation,remaining,setup_remaining FROM message_image_jobs"
+                "SELECT attempt_generation,remaining,setup_remaining FROM message_media_jobs"
             ).fetchone() == (1, 28 if failure == "transferring" else 29, 14)
     finally:
         await worker.close()

@@ -166,7 +166,7 @@ async def test_real_gate_and_writer_deliver_explicit_image(
         await _read_registered_mcp(service, tmp_path, monkeypatch, image)
         assert len(sink.frames) == 2
         assert len(aux_sink.frames) == (2 if dc_id == 3 else 0)
-        assert conn.execute("SELECT remaining,setup_remaining FROM message_image_jobs").fetchone() == (
+        assert conn.execute("SELECT remaining,setup_remaining FROM message_media_jobs").fetchone() == (
             (28, 13) if dc_id == 3 else (30, 15)
         )
     finally:

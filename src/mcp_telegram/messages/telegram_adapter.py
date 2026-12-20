@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import replace
 from datetime import datetime
-from typing import Protocol, TypeVar, cast
+from typing import Literal, Protocol, TypeVar, cast
 
 from telethon import utils as tl_utils  # type: ignore[import-untyped]
 from telethon.errors import (  # type: ignore[import-untyped]
@@ -23,7 +23,7 @@ from telethon.tl.types import Message, MessageActionTopicCreate, MessageService,
 
 from .. import message_contracts as _message_contracts
 from ..flood import TelegramRpcThrottled, _raise_if_latched
-from ..media_fact import encode_media_payload
+from ..media_fact import MediaFact, encode_media_payload
 from ..message_composition import extract_message_composition
 from ..reactions.projection import project_reaction_aggregates, project_reaction_visibility
 from ..rich_content import capture_rich_message, decode_rich_message, rich_message_text
@@ -509,11 +509,9 @@ def extract_message_text(msg: object) -> str | None:
     return f"{native}\n{checklist}" if native and checklist else native or checklist or native
 
 
-def _extract_media_fact(msg: object) -> tuple[str | None, str | None, int | None]:
+def _extract_media_fact(msg: object) -> tuple[str | None, str | None]:
     fact = extract_media_fact(_attr(msg, "media", None))
-    if fact is None:
-        return None, None, None
-    return fact.kind, encode_media_payload(fact), fact.private_photo_id
+    return (None, None) if fact is None else (fact.kind, encode_media_payload(fact))
 
 
 def _extract_edit_date(msg: object) -> int | None:
@@ -581,6 +579,29 @@ def extract_fwd_row(
     )
 
 
+def _media_eligible(msg: object) -> bool:
+    raw_media = _attr(msg, "media", None)
+    return (
+        _attr(msg, "ttl_period", None) is None
+        and _attr(raw_media, "ttl_seconds", None) is None
+        and not bool(_attr(raw_media, "live_photo", False))
+    )
+
+
+def _private_media_fields(
+    media_fact: MediaFact | None,
+) -> tuple[Literal["photo", "document"] | None, int | None, str | None, str | None, int | None]:
+    if media_fact is None:
+        return None, None, None, None, None
+    return (
+        media_fact.private_media_kind,
+        media_fact.private_media_id,
+        media_fact.private_mime_type,
+        media_fact.private_original_filename,
+        media_fact.private_byte_size,
+    )
+
+
 def extract_message_row(
     dialog_id: int,
     msg: object,
@@ -596,7 +617,9 @@ def extract_message_row(
 
     reply_to_msg_id, forum_topic_id = extract_reply_and_topic(msg)
 
-    media_kind_value, media_payload, private_photo_id = _extract_media_fact(msg)
+    media_fact = extract_media_fact(_attr(msg, "media", None))
+    media_kind_value = None if media_fact is None else media_fact.kind
+    media_payload = None if media_fact is None else encode_media_payload(media_fact)
     formatting_entities, service_action = extract_message_composition(msg)
     stored = _message_contracts.StoredMessage(
         dialog_id=dialog_id,
@@ -625,13 +648,16 @@ def extract_message_row(
     entities = extract_entity_rows(dialog_id, message_id, msg)
     forward = extract_fwd_row(dialog_id, message_id, msg, entity_name_map=entity_name_map)
 
+    media_meta = _private_media_fields(media_fact)
     return _message_contracts.ExtractedMessage(
         message=stored,
         reply_count=reply_count,
-        private_photo_id=private_photo_id,
-        private_photo_eligible=(
-            _attr(msg, "ttl_period", None) is None and _attr(_attr(msg, "media", None), "ttl_seconds", None) is None
-        ),
+        private_media_kind=media_meta[0],
+        private_media_id=media_meta[1],
+        private_mime_type=media_meta[2],
+        private_original_filename=media_meta[3],
+        private_byte_size=media_meta[4],
+        private_media_eligible=_media_eligible(msg),
         reactions=reactions,
         entities=entities,
         forward=forward,

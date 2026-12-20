@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import os
 import sqlite3
+import time
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
@@ -18,6 +19,7 @@ from .limits import PHOTO_MAX_BYTES
 from .repository import EnqueueOptions, ImageSource, current_source, enqueue
 
 _ARTIFACT_FILENAME_LENGTH = 36
+_HEX_CHARS = frozenset("0123456789abcdef")
 
 
 class MessageImageService:
@@ -168,20 +170,23 @@ class MessageImageService:
     def _artifact(
         self, account: int, dialog_id: int, message_id: int, photo_id: int | None
     ) -> tuple[str, str, int, int | None, int | None] | None:
+        if photo_id is None:
+            return None
         return cast(
             tuple[str, str, int, int | None, int | None] | None,
             self._conn.execute(
-                "SELECT filename,sha256,byte_size,width,height FROM message_image_artifacts "
-                "WHERE account_id=? AND dialog_id=? AND message_id=? AND photo_id=?",
-                (account, dialog_id, message_id, photo_id),
+                "SELECT filename,sha256,byte_size,width,height FROM message_media_artifacts "
+                "WHERE account_id=? AND dialog_id=? AND message_id=? "
+                "AND media_object_kind='photo' AND media_object_id=? AND expires_at>?",
+                (account, dialog_id, message_id, photo_id, int(time.time())),
             ).fetchone(),
         )
 
     def _acquisition(self, account: int, dialog_id: int, message_id: int, source: ImageSource) -> dict[str, object]:
         job = cast(
-            tuple[str, str | None, int, int | None] | None,
+            tuple[str, str | None, int, str | None, int | None] | None,
             self._conn.execute(
-                "SELECT state,reason,source_generation,photo_id FROM message_image_jobs "
+                "SELECT state,reason,source_generation,media_object_kind,media_object_id FROM message_media_jobs "
                 "WHERE account_id=? AND dialog_id=? AND message_id=?",
                 (account, dialog_id, message_id),
             ).fetchone(),
@@ -211,8 +216,8 @@ def _valid_artifact_name(filename: str) -> bool:
     return (
         filename.isascii()
         and len(filename) == _ARTIFACT_FILENAME_LENGTH
-        and filename.endswith(".jpg")
-        and all(c in "0123456789abcdef" for c in filename[:-4])
+        and filename.endswith(".bin")
+        and all(c in _HEX_CHARS for c in filename[:-4])
     )
 
 
@@ -233,8 +238,13 @@ def _acquisition_status(job: tuple[str, str | None]) -> dict[str, object]:
     return status
 
 
-def _job_matches_source(job: tuple[str, str | None, int, int | None], source: ImageSource) -> bool:
-    return job[2] == source.generation or (source.photo_id is not None and job[3] == source.photo_id)
+def _job_matches_source(job: tuple[str, str | None, int, str | None, int | None], source: ImageSource) -> bool:
+    return job[2] == source.generation or (
+        source.object_kind is not None
+        and source.object_id is not None
+        and job[3] == source.object_kind
+        and job[4] == source.object_id
+    )
 
 
 def _available_content(size: int, width: int | None, height: int | None) -> dict[str, object]:

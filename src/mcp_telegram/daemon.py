@@ -2132,7 +2132,7 @@ def _build_demand_runtime(
     if account_id is None:
         raise RuntimeError("demand composition requires the verified startup account")
     ctx.fact_hydration_worker.bind_account_id(account_id)
-    image_directory = ctx.db_path.parent / "message-images"
+    image_directory = ctx.db_path.parent / "message-media"
     image_sources = ActiveSources()
     image_scope = ImageScope(ctx.client.capture_image_scope, ctx.client.claim_image_scope, image_sources)
     membership_observer = ctx.rpc_admission_observer

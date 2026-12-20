@@ -35,5 +35,9 @@ def test_historical_schema_cap_then_upgrade_preserves_message(
             (number,) for number in range(1, sync_db._CURRENT_SCHEMA_VERSION + 1)
         ]
         assert conn.execute("SELECT text FROM messages WHERE dialog_id=42 AND message_id=7").fetchone() == ("retained",)
-        for table in ("message_image_sources", "message_image_jobs", "message_image_artifacts"):
+        for table in ("message_media_sources", "message_media_jobs", "message_media_artifacts"):
             assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone() == (0,)
+        assert (
+            conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'message_image_%'").fetchall()
+            == []
+        )
