@@ -409,10 +409,8 @@ def _canonical_get_sync_status_data() -> dict[str, object]:
 
 
 from mcp_telegram.tools.message_images import (
-    GetMessageImage,
-    PrepareMessageImage,
-    get_message_image,
-    prepare_message_image,
+    FetchMessageMedia,
+    fetch_message_media,
 )
 
 STRUCTURED_TOOL_CASES = {
@@ -489,29 +487,16 @@ STRUCTURED_TOOL_CASES = {
             "verification_order": 15,
         },
     ),
-    "get_message_image": (
-        get_message_image,
-        GetMessageImage(exact_dialog_id=123, message_id=4),
+    "fetch_message_media": (
+        fetch_message_media,
+        FetchMessageMedia(exact_dialog_id=123, message_id=4),
         {
             "ok": True,
             "data": {
+                "status": "missing",
                 "dialog_id": 123,
                 "message_id": 4,
-                "content": {"state": "missing"},
-                "acquisition": {"state": "idle"},
-            },
-        },
-    ),
-    "prepare_message_image": (
-        prepare_message_image,
-        PrepareMessageImage(exact_dialog_id=123, message_id=4),
-        {
-            "ok": True,
-            "data": {
-                "dialog_id": 123,
-                "message_id": 4,
-                "content": {"state": "missing"},
-                "acquisition": {"state": "queued"},
+                "reason": "message_not_retained",
             },
         },
     ),

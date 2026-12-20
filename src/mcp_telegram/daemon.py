@@ -135,7 +135,7 @@ from .message_history.telegram_adapter import (
 )
 from .message_images.contracts import ImageScope
 from .message_images.limits import MediaLimits
-from .message_images.service import MessageImageService
+from .message_images.service import MediaServiceOptions, MessageImageService
 from .message_images.worker import MessageImageWorker
 from .messages.sqlite_bundle import persist_received_messages
 from .messages.sqlite_hydration_jobs import (
@@ -583,6 +583,8 @@ class _SyncMainContext:
     scheduled_mutation_fence: ScheduledMutationFence = field(default_factory=ScheduledMutationFence)
     scheduling: SchedulingConfig = field(default_factory=SchedulingConfig)
     media_limits: MediaLimits = field(default_factory=MediaLimits)
+    media_public_base_url: str | None = None
+    media_wait_seconds: float = 8.0
     background_tasks: set[asyncio.Task[object]] = field(default_factory=set)
     flood_wait_kill_switch_event: asyncio.Event = field(default_factory=asyncio.Event)
 
@@ -1699,6 +1701,8 @@ async def _compose_sync_main_context(  # noqa: PLR0913, PLR0914, PLR0915 - compo
             ttl_seconds=config.media.ttl_seconds,
             max_total_bytes=config.media.max_total_bytes,
         ),
+        media_public_base_url=config.media.public_base_url,
+        media_wait_seconds=config.media.wait_seconds,
         flood_wait_kill_switch_event=flood_wait_kill_switch_event,
     )
     folder_receipts.bind_terminal_offer(partial(_offer_folder_verification, ctx))
@@ -2163,7 +2167,19 @@ def _build_demand_runtime(
         if ctx.coordinator is not None:
             ctx.coordinator.offer(DemandKind.MESSAGE_MEDIA_ACQUISITION)
 
-    image_service = MessageImageService(ctx.conn, ctx.writer, image_directory, image_scope, offer_image)
+    image_service = MessageImageService(
+        ctx.conn,
+        ctx.writer,
+        image_directory,
+        image_scope,
+        offer_image,
+        options=MediaServiceOptions(
+            limits=ctx.media_limits,
+            public_base_url=ctx.media_public_base_url,
+            wait_seconds=ctx.media_wait_seconds,
+            hmac_secret_loader=lambda: ensure_media_hmac_key(ctx.db_path.parent),
+        ),
+    )
     ctx.image_service = image_service
     ctx.image_worker = image_worker
     ctx.image_sources = image_sources

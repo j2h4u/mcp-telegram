@@ -806,3 +806,13 @@ rationale = "Optional MCP_TELEGRAM_MEDIA_HMAC_SECRET secret injection for extern
 category = "environment_reads"
 key = "src/mcp_telegram/media_tokens.py:load_verification_keys:os.environ.get"
 rationale = "Optional MCP_TELEGRAM_MEDIA_HMAC_SECRET and _PREVIOUS secret reads for zero-downtime HMAC key rotation."
+
+[[entry]]
+category = "policy_assignments"
+key = "src/mcp_telegram/message_images/service.py:<module>:_FETCH_POLL_INTERVAL_SECONDS"
+rationale = "Fixed bounded-wait local DB poll cadence while waiting for fetch_message_media completion; wait_seconds is injected from config.media."
+
+[[entry]]
+category = "policy_assignments"
+key = "src/mcp_telegram/message_images/service.py:MessageImageService.fetch:deadline"
+rationale = "Local monotonic deadline computed from operator-configured media.wait_seconds (capped at 15 s)."

@@ -1,12 +1,11 @@
 {
   "steps": [
     {
-      "_comment": "All 26 tools registered with output schemas",
+      "_comment": "All 25 tools registered with output schemas",
       "action": "list_tools",
       "expect": {
         "tool_names_include": [
-          "prepare_message_image",
-          "get_message_image",
+          "fetch_message_media",
           "get_dialog_stats",
           "get_entity_info",
           "get_inbox",
@@ -36,10 +35,7 @@
           "request_message_history": {
             "outputSchema.type": "object"
           },
-          "get_message_image": {
-            "outputSchema.type": "object"
-          },
-          "prepare_message_image": {
+          "fetch_message_media": {
             "outputSchema.type": "object"
           },
           "get_dialog_stats": {

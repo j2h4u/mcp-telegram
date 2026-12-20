@@ -30,13 +30,13 @@ async def list_tools(_ctx, _params):
         tools=[
             types.Tool(name="hold", inputSchema={"type": "object"}),
             types.Tool(name="read", inputSchema={"type": "object"}),
-            types.Tool(name="get_message_image", inputSchema={"type": "object"}),
+            types.Tool(name="fetch_message_media", inputSchema={"type": "object"}),
         ]
     )
 
 
 async def call_tool(_ctx, _params):
-    if _params.name == "get_message_image":
+    if _params.name == "fetch_message_media":
         image = base64.b64encode(b"\xff\xd8\xfflocal image\xff\xd9").decode()
         return types.CallToolResult(content=[types.ImageContent(type="image", data=image, mimeType="image/jpeg")])
     if _params.name != "hold":
@@ -207,11 +207,11 @@ async def test_official_sdk_uses_stateless_post_for_tools_and_native_image() -> 
                 initialized = await client.initialize()
                 assert initialized.server_info.name == "shutdown-probe"
                 tools = await client.list_tools()
-                assert {tool.name for tool in tools.tools} == {"hold", "read", "get_message_image"}
+                assert {tool.name for tool in tools.tools} == {"hold", "read", "fetch_message_media"}
                 text_result = await client.call_tool("read", {})
                 assert isinstance(text_result.content[0], TextContent)
                 assert text_result.content[0].text == "completed"
-                image_result = await client.call_tool("get_message_image", {})
+                image_result = await client.call_tool("fetch_message_media", {})
                 assert len(image_result.content) == 1
                 assert isinstance(image_result.content[0], ImageContent)
                 assert image_result.content[0].mime_type == "image/jpeg"

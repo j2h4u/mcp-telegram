@@ -62,6 +62,7 @@ This is the minimum DDD vocabulary for the current codebase:
 | Live events | `EventHandlerManager` | Telethon updates while daemon is online | New/edit/delete/read cursor rows; aggregate reaction updates |
 | Optional message facts | `message_fact_refresh` | Bounded per-message fact probes | Detailed reaction events/timestamps and exact outgoing-DM `read_at` facts |
 | Agent reading | `DaemonReadingService`, `DaemonAPIServer` read handlers | None | Structured MCP responses from local projections |
+| Explicit attachment fetch | `fetch_message_media` (`MessageImageService` + `MessageImageWorker`) | Bounded on-demand `GetFile` via sole RPC gate (max 50 MiB) | Permanent metadata in `sync.db`; temporary TTL/quota-bound binary buffer in `state.dir/message-media` served via HMAC `/media/download/{token}` (lazy cleanup; `download_expires_at` is an upper bound subject to quota eviction) |
 
 ## Durable facts and acquisition evidence
 

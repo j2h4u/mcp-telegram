@@ -62,7 +62,7 @@ async def _read_registered_mcp(
 
     monkeypatch.setattr(message_images, "daemon_connection", connection)
     try:
-        result = await server.call_tool("get_message_image", {"exact_dialog_id": 100, "message_id": 7})
+        result = await server.call_tool("fetch_message_media", {"exact_dialog_id": 100, "message_id": 7})
         assert not result.is_error
         assert len(result.content) == 1 and isinstance(result.content[0], ImageContent)
         assert base64.b64decode(result.content[0].data) == image
