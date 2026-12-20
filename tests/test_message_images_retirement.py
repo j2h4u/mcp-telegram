@@ -124,9 +124,9 @@ async def test_retirement_after_publication(tmp_path: Path, monkeypatch: pytest.
         await service.prepare(7, 8)
         outcome = await run_ready_slice(worker, limit=32, now=100)
         assert outcome is not None
-        assert conn.execute("SELECT state FROM message_image_jobs").fetchone() == ("complete",), (
+        assert conn.execute("SELECT state FROM message_media_jobs").fetchone() == ("complete",), (
             outcome,
-            conn.execute("SELECT * FROM message_image_jobs").fetchall(),
+            conn.execute("SELECT * FROM message_media_jobs").fetchall(),
         )
 
     def block_retirement(root: Path, account: int, name: str) -> None:
@@ -137,14 +137,14 @@ async def test_retirement_after_publication(tmp_path: Path, monkeypatch: pytest.
     try:
         await acquire(99)
         old = cast(
-            tuple[str], conn.execute("SELECT filename FROM message_image_artifacts WHERE message_id=8").fetchone()
+            tuple[str], conn.execute("SELECT filename FROM message_media_artifacts WHERE message_id=8").fetchone()
         )[0]
         if case == "referenced":
 
             def share(db: sqlite3.Connection) -> None:
                 with write_transaction(db):
                     db.execute(
-                        "INSERT INTO message_image_artifacts SELECT account_id,dialog_id,9,photo_id,source_generation,filename,sha256,byte_size,width,height FROM message_image_artifacts WHERE message_id=8"
+                        "INSERT INTO message_media_artifacts SELECT account_id,dialog_id,9,media_object_kind,media_object_id,source_generation,filename,sha256,byte_size,mime_type,original_filename,width,height,expires_at FROM message_media_artifacts WHERE message_id=8"
                     )
 
             await writer.run(share)
@@ -152,25 +152,27 @@ async def test_retirement_after_publication(tmp_path: Path, monkeypatch: pytest.
             monkeypatch.setattr(worker_module, "retire_image", block_retirement)
             task = asyncio.create_task(acquire(100))
             assert await asyncio.to_thread(started.wait, 10)
-            assert conn.execute("SELECT photo_id FROM message_image_artifacts WHERE message_id=8").fetchone() == (100,)
+            assert conn.execute(
+                "SELECT media_object_id FROM message_media_artifacts WHERE message_id=8"
+            ).fetchone() == (100,)
             task.cancel()
             proceed.set()
             with pytest.raises(asyncio.CancelledError):
                 await task
         else:
             await acquire(100)
-        files = {p.name for p in (directory / "42").glob("*.jpg")}
+        files = {p.name for p in (directory / "42").glob("*.bin")}
         current = cast(
-            tuple[str], conn.execute("SELECT filename FROM message_image_artifacts WHERE message_id=8").fetchone()
+            tuple[str], conn.execute("SELECT filename FROM message_media_artifacts WHERE message_id=8").fetchone()
         )[0]
         assert files == ({old, current} if case == "referenced" else {current})
         assert (await service.read(7, 8)).image_bytes == Session(100).image
         if case == "consecutive":
             await acquire(101)
             current = cast(
-                tuple[str], conn.execute("SELECT filename FROM message_image_artifacts WHERE message_id=8").fetchone()
+                tuple[str], conn.execute("SELECT filename FROM message_media_artifacts WHERE message_id=8").fetchone()
             )[0]
-            assert {p.name for p in (directory / "42").glob("*.jpg")} == {current}
+            assert {p.name for p in (directory / "42").glob("*.bin")} == {current}
             assert (await service.read(7, 8)).image_bytes == Session(101).image
     finally:
         proceed.set()

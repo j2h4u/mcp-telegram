@@ -85,7 +85,13 @@ def test_extractor_normalizes_telethon_document_and_unknown_media() -> None:
     document = MagicMock(spec=tl.Document, size=2048, mime_type="application/pdf")
     document.attributes = [MagicMock(spec=tl.DocumentAttributeFilename, file_name="invoice.pdf")]
     media = MagicMock(spec=tl.MessageMediaDocument, document=document)
-    assert extract_media_fact(media) == MediaFact("document", {"file_name": "invoice.pdf", "size": 2048})
+    assert extract_media_fact(media) == MediaFact(
+        "document",
+        {"file_name": "invoice.pdf", "size": 2048},
+        private_mime_type="application/pdf",
+        private_original_filename="invoice.pdf",
+        private_byte_size=2048,
+    )
 
     unknown = extract_media_fact(object())
     assert unknown == MediaFact("other", {"type": "object"})
@@ -100,7 +106,12 @@ def test_extractor_classifies_custom_emoji_before_generic_document() -> None:
 
     fact = extract_media_fact(media)
     assert fact is not None
-    assert fact == MediaFact("custom_emoji", {"size": 128, "alt": "📊"})
+    assert fact == MediaFact(
+        "custom_emoji",
+        {"size": 128, "alt": "📊"},
+        private_mime_type="application/x-tgsticker",
+        private_byte_size=128,
+    )
     assert media_description(fact) == "[кастомный эмодзи: 📊]"
     assert "stickerset" not in fact.payload
 
@@ -111,7 +122,12 @@ def test_malformed_custom_emoji_attribute_falls_back_to_document() -> None:
     document.attributes = [custom_emoji]
     media = MagicMock(spec=tl.MessageMediaDocument, document=document)
 
-    assert extract_media_fact(media) == MediaFact("document", {"size": 128})
+    assert extract_media_fact(media) == MediaFact(
+        "document",
+        {"size": 128},
+        private_mime_type="application/octet-stream",
+        private_byte_size=128,
+    )
 
 
 def test_story_fact_keeps_telethon_story_item_id() -> None:
@@ -175,10 +191,16 @@ def test_extractor_preserves_only_agent_useful_frequent_media_facts() -> None:
     video_document.attributes = [video]
 
     assert extract_media_fact(MagicMock(spec=tl.MessageMediaDocument, document=sticker_document)) == MediaFact(
-        "sticker", {"size": 1024, "alt": "🙂", "set_name": "friendly_faces"}
+        "sticker",
+        {"size": 1024, "alt": "🙂", "set_name": "friendly_faces"},
+        private_mime_type="application/x-tgsticker",
+        private_byte_size=1024,
     )
     assert extract_media_fact(MagicMock(spec=tl.MessageMediaDocument, document=video_document)) == MediaFact(
-        "video", {"size": 2048, "duration": 65, "w": 320, "h": 320, "round_message": True}
+        "video",
+        {"size": 2048, "duration": 65, "w": 320, "h": 320, "round_message": True},
+        private_mime_type="video/mp4",
+        private_byte_size=2048,
     )
 
 
@@ -221,6 +243,9 @@ def test_extractor_and_projector_enrich_new_video_with_filename_and_wrapper_flag
             "spoiler": True,
             "ttl_seconds": 30,
         },
+        private_mime_type="video/mp4",
+        private_original_filename="report.mp4",
+        private_byte_size=2048,
     )
     assert media_description(fact) == "[видео: 1:05; report.mp4; спойлер; исчезающее]"
 
@@ -235,7 +260,11 @@ def test_round_video_keeps_round_label_and_filename() -> None:
     fact = extract_media_fact(media)
 
     assert fact == MediaFact(
-        "video", {"size": 512, "duration": 5, "w": 320, "h": 320, "round_message": True, "file_name": "circle.mp4"}
+        "video",
+        {"size": 512, "duration": 5, "w": 320, "h": 320, "round_message": True, "file_name": "circle.mp4"},
+        private_mime_type="video/mp4",
+        private_original_filename="circle.mp4",
+        private_byte_size=512,
     )
     assert media_description(fact) == "[кружок: 0:05; circle.mp4]"
 
@@ -253,7 +282,10 @@ def test_video_omits_malformed_filename() -> None:
     document.attributes = [filename_attribute]
 
     assert extract_media_fact(tl.MessageMediaDocument(document=document, video=True)) == MediaFact(
-        "video", {"size": 512, "round_message": False}
+        "video",
+        {"size": 512, "round_message": False},
+        private_mime_type="video/mp4",
+        private_byte_size=512,
     )
 
 
@@ -305,7 +337,13 @@ def test_mp4_animation_precedes_video_except_round_messages(
     }
     if expected_kind == "video":
         payload["round_message"] = round_message
-    assert fact == MediaFact(expected_kind, payload)
+    assert fact == MediaFact(
+        expected_kind,
+        payload,
+        private_mime_type="video/mp4",
+        private_original_filename="clip.mp4",
+        private_byte_size=2048,
+    )
     assert media_description(fact) == (
         "[анимация]"
         if expected_kind == "animation"
@@ -318,5 +356,8 @@ def test_round_wrapper_takes_precedence_over_animated_attribute() -> None:
     document.attributes = [tl.DocumentAttributeAnimated()]
 
     assert extract_media_fact(tl.MessageMediaDocument(document=document, round=True)) == MediaFact(
-        "video", {"size": 512, "round_message": True}
+        "video",
+        {"size": 512, "round_message": True},
+        private_mime_type="video/mp4",
+        private_byte_size=512,
     )

@@ -105,6 +105,22 @@ apply. Each generation keeps its captured mode, so a disabled generation stays
 disabled across restart and a configuration flip. Existing receipts and
 progressive sections remain readable.
 
+### Temporary media downloads (`/media/download/{token}`)
+
+- Set `[media].public_base_url` in `config.toml` to the exact HTTPS origin of the
+  external reverse proxy (e.g. `https://mcp.example.com`, no path/query/fragment).
+- Configure the external Tailscale/OAuth reverse proxy to bypass OAuth **only**
+  for `GET` and `HEAD` matching the exact canonical token route:
+  `^/media/download/[A-Za-z0-9_-]{32,512}\.[A-Za-z0-9_-]{43}$`
+  Keep `/mcp` behind OAuth unchanged.
+- Redact `/media/download/<token>` URLs in reverse-proxy access logs (the token is
+  a temporary bearer capability; `uvicorn` already runs with `access_log=False`).
+- Optional secret rotation uses `MCP_TELEGRAM_MEDIA_HMAC_SECRET` and
+  `MCP_TELEGRAM_MEDIA_HMAC_SECRET_PREVIOUS`; otherwise `media-hmac.key` (`0600`)
+  is created under `state.dir`.
+- Negative checks after deploy: unauthenticated `/mcp` still returns `401`/`302`,
+  invalid tokens and path-traversal-like requests return `404`.
+
 ### Runtime checks
 
 Run the standard runtime checks from the repository root

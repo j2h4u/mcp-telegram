@@ -6,7 +6,7 @@ import sqlite3
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, fields, replace
-from typing import cast
+from typing import Literal, cast
 
 from mcp_telegram.delivered_update import current_delivered_update
 
@@ -252,12 +252,31 @@ def _validated_message_ids(message_ids: Sequence[int]) -> tuple[int, ...]:
     )
 
 
+def _purge_media_rows_for_message(conn: sqlite3.Connection, dialog_id: int, message_id: int) -> None:
+    conn.execute("DELETE FROM message_media_artifacts WHERE dialog_id=? AND message_id=?", (dialog_id, message_id))
+    conn.execute("DELETE FROM message_media_jobs WHERE dialog_id=? AND message_id=?", (dialog_id, message_id))
+
+
+def _purge_media_rows_for_nonchannel(conn: sqlite3.Connection, message_ids: Sequence[int]) -> None:
+    if not message_ids:
+        return
+    conn.executemany(
+        "DELETE FROM message_media_artifacts WHERE dialog_id > -1000000000000 AND message_id=?",
+        ((message_id,) for message_id in message_ids),
+    )
+    conn.executemany(
+        "DELETE FROM message_media_jobs WHERE dialog_id > -1000000000000 AND message_id=?",
+        ((message_id,) for message_id in message_ids),
+    )
+
+
 def record_nonchannel_deletions(
     conn: sqlite3.Connection, message_ids: Sequence[int], deleted_at: int
 ) -> tuple[int, ...]:
     """Retain terminal evidence even before the canonical peer/body is known."""
     ids = _validated_message_ids(message_ids)
     invalidate_nonchannel_sources(conn, ids)
+    _purge_media_rows_for_nonchannel(conn, ids)
     conn.executemany(
         "INSERT OR IGNORE INTO nonchannel_message_deletions(message_id,deleted_at) VALUES(?,?)",
         ((message_id, deleted_at) for message_id in ids),
@@ -280,6 +299,7 @@ def record_message_deletions(conn: sqlite3.Connection, dialog_id: int, message_i
     if pending:
         for message_id in pending:
             invalidate_message_source(conn, dialog_id, message_id)
+            _purge_media_rows_for_message(conn, dialog_id, message_id)
         observation_order = allocate_observation_order(conn)
         conn.executemany(
             "INSERT INTO message_observations(dialog_id,message_id,observation_order,is_deleted) VALUES(?,?,?,1) ON CONFLICT(dialog_id,message_id) DO UPDATE SET is_deleted=1,observation_order=excluded.observation_order",
@@ -594,6 +614,8 @@ def insert_messages_with_fts(  # noqa: PLR0913
     for item in accepted:
         if item.invalidate_image_source:
             invalidate_message_source(conn, item.message.dialog_id, item.message.message_id)
+            if _media_identity_replaced(conn, item):
+                _purge_media_rows_for_message(conn, item.message.dialog_id, item.message.message_id)
     _record_message_observations(conn, accepted, reaction_source)
     projected = _overlay_message_transcriptions(
         conn, _preserve_transcribed_texts(accepted, evidence.facts), evidence.facts
@@ -638,15 +660,27 @@ def _record_message_observations(
             ),
         )
         conn.execute(
-            "INSERT INTO message_image_sources(dialog_id,message_id,photo_id,observation_order,eligible) VALUES(?,?,?,?,?) "
-            "ON CONFLICT(dialog_id,message_id) DO UPDATE SET photo_id=excluded.photo_id, "
-            "observation_order=excluded.observation_order,eligible=excluded.eligible",
+            "INSERT INTO message_media_sources("
+            "dialog_id,message_id,media_object_kind,media_object_id,observation_order,eligible,"
+            "mime_type,original_filename,byte_size) VALUES(?,?,?,?,?,?,?,?,?) "
+            "ON CONFLICT(dialog_id,message_id) DO UPDATE SET "
+            "media_object_kind=excluded.media_object_kind,"
+            "media_object_id=excluded.media_object_id,"
+            "observation_order=excluded.observation_order,"
+            "eligible=excluded.eligible,"
+            "mime_type=excluded.mime_type,"
+            "original_filename=excluded.original_filename,"
+            "byte_size=excluded.byte_size",
             (
                 item.message.dialog_id,
                 item.message.message_id,
-                item.private_photo_id,
+                item.private_media_kind,
+                item.private_media_id,
                 sequence if item.media_observation_order is None else item.media_observation_order,
-                int(item.private_photo_eligible),
+                int(item.private_media_eligible),
+                item.private_mime_type,
+                item.private_original_filename,
+                item.private_byte_size,
             ),
         )
 
@@ -784,17 +818,49 @@ def _received_body_superseded(state: tuple[int, int | None] | None, item: _messa
     return state[1] is None or version is None or version <= state[1]
 
 
+def _media_identity_replaced(conn: sqlite3.Connection, item: _message_contracts.ExtractedMessage) -> bool:
+    row = cast(
+        tuple[str | None, int | None, int] | None,
+        conn.execute(
+            "SELECT media_object_kind,media_object_id,eligible FROM message_media_sources "
+            "WHERE dialog_id=? AND message_id=?",
+            (item.message.dialog_id, item.message.message_id),
+        ).fetchone(),
+    )
+    if row is None:
+        return False
+    prev_kind, prev_id, prev_eligible = row
+    if prev_eligible and not item.private_media_eligible:
+        return True
+    if prev_kind is None and prev_id is None:
+        return False
+    return (prev_kind, prev_id) != (item.private_media_kind, item.private_media_id)
+
+
 def _preserve_newer_received_media(
     conn: sqlite3.Connection, item: _message_contracts.ExtractedMessage
 ) -> _message_contracts.ExtractedMessage:
     message = item.message
     key = (message.dialog_id, message.message_id)
     current = cast(
-        tuple[str | None, str | None, int | None, int, int, int | None, int | None] | None,
+        tuple[
+            str | None,
+            str | None,
+            str | None,
+            int | None,
+            int,
+            int,
+            int | None,
+            int | None,
+            str | None,
+            str | None,
+            int | None,
+        ]
+        | None,
         conn.execute(
-            "SELECT m.media_kind,m.media_payload,s.photo_id,s.eligible,s.observation_order,"
-            "o.observation_order,m.edit_date "
-            "FROM messages m JOIN message_image_sources s USING(dialog_id,message_id) "
+            "SELECT m.media_kind,m.media_payload,s.media_object_kind,s.media_object_id,s.eligible,"
+            "s.observation_order,o.observation_order,m.edit_date,s.mime_type,s.original_filename,s.byte_size "
+            "FROM messages m JOIN message_media_sources s USING(dialog_id,message_id) "
             "LEFT JOIN message_observations o USING(dialog_id,message_id) "
             "WHERE m.dialog_id=? AND m.message_id=?",
             key,
@@ -802,34 +868,51 @@ def _preserve_newer_received_media(
     )
     if current is None:
         return item
-    if current[5] is not None and _received_body_unchanged(conn, item):
-        item = replace(item, body_observation_order=current[5])
-    unchanged = (message.media_kind, message.media_payload, item.private_photo_id, item.private_photo_eligible) == (
+    if current[6] is not None and _received_body_unchanged(conn, item):
+        item = replace(item, body_observation_order=current[6])
+    unchanged = (
+        message.media_kind,
+        message.media_payload,
+        item.private_media_kind,
+        item.private_media_id,
+        item.private_media_eligible,
+        item.private_mime_type,
+        item.private_original_filename,
+        item.private_byte_size,
+    ) == (
         current[0],
         current[1],
         current[2],
-        bool(current[3]),
+        current[3],
+        bool(current[4]),
+        current[8],
+        current[9],
+        current[10],
     )
     invalidate = _image_source_invalidation_requested(item, unchanged)
-    if item.observation_order is None or current[4] <= item.observation_order:
+    if item.observation_order is None or current[5] <= item.observation_order:
         return replace(item, invalidate_image_source=invalidate)
     if (
-        current[4] == current[5]
-        and current[6] is not None
+        current[5] == current[6]
+        and current[7] is not None
         and message.edit_date is not None
-        and message.edit_date > current[6]
+        and message.edit_date > current[7]
     ):
         return replace(
             item,
-            media_observation_order=current[4],
+            media_observation_order=current[5],
             invalidate_image_source=invalidate,
         )
     return replace(
         item,
         message=replace(message, media_kind=current[0], media_payload=current[1]),
-        private_photo_id=current[2],
-        private_photo_eligible=bool(current[3]),
-        media_observation_order=current[4],
+        private_media_kind=cast(Literal["photo", "document"] | None, current[2]),
+        private_media_id=current[3],
+        private_media_eligible=bool(current[4]),
+        private_mime_type=current[8],
+        private_original_filename=current[9],
+        private_byte_size=current[10],
+        media_observation_order=current[5],
     )
 
 

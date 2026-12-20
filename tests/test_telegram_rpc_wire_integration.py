@@ -1719,11 +1719,11 @@ def _photo_lease(gate: TelegramRpcGate, budget: _PhotoBudget, attempts: int) -> 
     task = asyncio.current_task()
     assert binding is not None and task is not None
     scope = TelegramRpcScope(
-        TelegramRpcSource.MESSAGE_IMAGE_ACQUISITION,
+        TelegramRpcSource.MESSAGE_MEDIA_ACQUISITION,
         RpcServiceClass.BACKGROUND,
         time.monotonic() + 10,
         task,
-        demand_kind=DemandKind.MESSAGE_IMAGE_ACQUISITION,
+        demand_kind=DemandKind.MESSAGE_MEDIA_ACQUISITION,
         attempt_budget=RpcAttemptBudget(attempts),
         attempt_evidence=RpcAttemptEvidence(),
     )
@@ -1856,7 +1856,7 @@ async def test_photo_dc_selection_fetches_uncached_config_through_guarded_main_s
     option = types.DcOption(id=3, ip_address="192.0.2.3", port=443)
 
     async def select() -> types.DcOption:
-        with durable_demand_context(DemandKind.MESSAGE_IMAGE_ACQUISITION):
+        with durable_demand_context(DemandKind.MESSAGE_MEDIA_ACQUISITION):
             session, lease = _dc_option_session(gate, _PhotoBudget(debits))
             return await gate._photo_dc_option(session, lease)
 
@@ -1951,11 +1951,11 @@ async def test_photo_permit_reserves_before_physical_claim_and_checks_source(ima
     )
     capability.dialog_id = 11
     scope = TelegramRpcScope(
-        TelegramRpcSource.MESSAGE_IMAGE_ACQUISITION,
+        TelegramRpcSource.MESSAGE_MEDIA_ACQUISITION,
         RpcServiceClass.BACKGROUND,
         time.monotonic() + 10,
         task,
-        demand_kind=DemandKind.MESSAGE_IMAGE_ACQUISITION,
+        demand_kind=DemandKind.MESSAGE_MEDIA_ACQUISITION,
         attempt_budget=RpcAttemptBudget(2),
         attempt_evidence=RpcAttemptEvidence(),
     )
@@ -1989,7 +1989,7 @@ async def test_exact_photo_resolution_uses_guarded_wire_and_durable_budget(
     debits: list[bool] = []
 
     async def acquire() -> PhotoObservation:
-        with durable_demand_context(DemandKind.MESSAGE_IMAGE_ACQUISITION):
+        with durable_demand_context(DemandKind.MESSAGE_MEDIA_ACQUISITION):
             return await gate.resolve_photo(
                 PhotoTarget(100, 7),
                 scope=binding,
@@ -2053,7 +2053,7 @@ async def test_same_dc_photo_iterator_uses_guarded_physical_file_request(
     debits: list[bool] = []
 
     async def acquire() -> list[bytes]:
-        with durable_demand_context(DemandKind.MESSAGE_IMAGE_ACQUISITION):
+        with durable_demand_context(DemandKind.MESSAGE_MEDIA_ACQUISITION):
             budget = _PhotoBudget(debits)
             observation = await gate.resolve_photo(
                 PhotoTarget(100, 7), scope=binding, observation_order=1, budget=budget, source_fence=_PhotoFence()
@@ -2184,7 +2184,7 @@ async def test_foreign_dc_photo_bootstrap_and_download_use_guarded_senders(
     monkeypatch.setattr(GuardedMTProtoSender, "connect", fake_connect)
 
     async def acquire() -> list[bytes]:
-        with durable_demand_context(DemandKind.MESSAGE_IMAGE_ACQUISITION):
+        with durable_demand_context(DemandKind.MESSAGE_MEDIA_ACQUISITION):
             budget = _PhotoBudget(debits)
             observation = await gate.resolve_photo(
                 PhotoTarget(100, 7), scope=scope, observation_order=1, budget=budget, source_fence=_PhotoFence()

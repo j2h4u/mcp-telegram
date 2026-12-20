@@ -259,7 +259,7 @@ async def test_later_media_only_hydration_survives_earlier_newer_body_response(
         conn.execute(
             "SELECT m.media_kind,o.observation_order,s.observation_order FROM messages m "
             "JOIN message_observations o USING(dialog_id,message_id) "
-            "JOIN message_image_sources s USING(dialog_id,message_id) WHERE m.dialog_id=55 AND m.message_id=7"
+            "JOIN message_media_sources s USING(dialog_id,message_id) WHERE m.dialog_id=55 AND m.message_id=7"
         ).fetchone(),
     )
     assert stored is not None and stored[0] == "contact"

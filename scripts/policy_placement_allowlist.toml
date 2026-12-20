@@ -736,3 +736,83 @@ rationale = "Shared upper bound of the public local contact catalogue page, used
 category = "policy_call_keywords"
 key = "src/mcp_telegram/contacts/refresh.py:ContactCatalogueRefresher.refresh.publish:section_ttl_seconds"
 rationale = "Existing profile repository adapter argument mirrors its supplied-user write path; this operation does not evaluate profile reuse or schedule acquisition."
+
+[[entry]]
+category = "policy_assignments"
+key = "src/mcp_telegram/message_images/limits.py:<module>:MEDIA_DEFAULT_TTL_SECONDS"
+rationale = "Shared default TTL value mirrored by MediaConfig; daemon.py injects config.media.ttl_seconds into MediaLimits at runtime."
+
+[[entry]]
+category = "policy_assignments"
+key = "src/mcp_telegram/message_images/limits.py:MediaLimits:ttl_seconds"
+rationale = "Dataclass default mirroring MEDIA_DEFAULT_TTL_SECONDS; production runtime always injects config.media.ttl_seconds from daemon.py."
+
+[[entry]]
+category = "policy_assignments"
+key = "src/mcp_telegram/message_images/worker.py:<module>:_BUDGET_HEADROOM_ATTEMPTS"
+rationale = "Fixed protocol headroom for one-time chunk-based attempt budget sizing on resolved Telegram media transfers."
+
+[[entry]]
+category = "policy_assignments"
+key = "src/mcp_telegram/message_images/worker.py:<module>:_TERMINAL_COOLDOWN_SECONDS"
+rationale = "Fixed safety cooldown preventing tight re-enqueue loops after terminal media acquisition failure."
+
+[[entry]]
+category = "policy_assignments"
+key = "src/mcp_telegram/message_images/worker.py:<module>:_MAX_RETRY_COOLDOWN_SECONDS"
+rationale = "Fixed upper cap on exponential backoff between retryable media acquisition slices."
+
+[[entry]]
+category = "policy_call_keywords"
+key = "src/mcp_telegram/message_images/worker.py:MessageImageWorker._execute_transfer_slice:cooldown"
+rationale = "Boolean flag indicating whether the terminal failure row records a cooldown_until timestamp, not a policy duration."
+
+[[entry]]
+category = "policy_assignments"
+key = "src/mcp_telegram/message_images/worker.py:MessageImageWorker._schedule_retry_or_fail.bump:next_retry"
+rationale = "Local counter holding the incremented durable retry_count column for the current job."
+
+[[entry]]
+category = "policy_assignments"
+key = "src/mcp_telegram/message_images/worker.py:MessageImageWorker._schedule_retry_or_fail.bump:cooldown"
+rationale = "Local epoch timestamp computed from the fixed exponential retry backoff cap."
+
+[[entry]]
+category = "policy_call_keywords"
+key = "src/mcp_telegram/message_images/worker.py:MessageImageWorker._schedule_retry_or_fail:cooldown"
+rationale = "Boolean flag indicating whether the terminal failure row records a cooldown_until timestamp, not a policy duration."
+
+[[entry]]
+category = "policy_call_keywords"
+key = "src/mcp_telegram/message_images/worker.py:MessageImageWorker._recover_or_fail:cooldown"
+rationale = "Boolean flag indicating whether the terminal failure row records a cooldown_until timestamp, not a policy duration."
+
+[[entry]]
+category = "policy_assignments"
+key = "src/mcp_telegram/media_download.py:<module>:_DB_BUSY_TIMEOUT_MS"
+rationale = "Fixed SQLite read-only connection lock timeout for HTTP /media/download/{token} requests; returns 503 on contention."
+
+[[entry]]
+category = "policy_call_keywords"
+key = "src/mcp_telegram/media_download.py:_open_readonly_db:timeout"
+rationale = "Read-only /media/download/{token} SQLite connection uses the bounded local busy_timeout contract (2000 ms)."
+
+[[entry]]
+category = "environment_reads"
+key = "src/mcp_telegram/media_tokens.py:ensure_media_hmac_key:os.environ.get"
+rationale = "Optional MCP_TELEGRAM_MEDIA_HMAC_SECRET secret injection for external HMAC key rotation; secrets are not stored in config.toml."
+
+[[entry]]
+category = "environment_reads"
+key = "src/mcp_telegram/media_tokens.py:load_verification_keys:os.environ.get"
+rationale = "Optional MCP_TELEGRAM_MEDIA_HMAC_SECRET and _PREVIOUS secret reads for zero-downtime HMAC key rotation."
+
+[[entry]]
+category = "policy_assignments"
+key = "src/mcp_telegram/message_images/service.py:<module>:_FETCH_POLL_INTERVAL_SECONDS"
+rationale = "Fixed bounded-wait local DB poll cadence while waiting for fetch_message_media completion; wait_seconds is injected from config.media."
+
+[[entry]]
+category = "policy_assignments"
+key = "src/mcp_telegram/message_images/service.py:MessageImageService.fetch:deadline"
+rationale = "Local monotonic deadline computed from operator-configured media.wait_seconds (capped at 15 s)."

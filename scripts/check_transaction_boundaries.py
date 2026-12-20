@@ -91,6 +91,7 @@ CONNECT_EXCEPTIONS: dict[Path, frozenset[str]] = {
     Path("sync_db.py"): frozenset({"_open_sync_db"}),
     Path("event_recovery.py"): frozenset({"recover_events"}),
     Path("__init__.py"): frozenset({"feedback_list"}),
+    Path("media_download.py"): frozenset({"_open_readonly_db"}),
 }
 
 OPEN_SYNC_DB_CALLERS: dict[Path, frozenset[str]] = {

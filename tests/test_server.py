@@ -319,12 +319,10 @@ def test_read_tool_descriptions_explain_selectors_and_pagination() -> None:
     entity = cast(str, server.tool_by_name["get_entity_info"].description)
     assert "Without section" in entity
     assert "next_cursor as cursor" in entity
-    for name in ("prepare_message_image", "get_message_image"):
+    for name in ("fetch_message_media",):
         tool = server.tool_by_name[name]
         description = cast(str, tool.description)
         assert "dialog_id and msg_id" in description
-        assert "prepare_message_image" in description or name == "prepare_message_image"
-        assert "get_message_image" in description or name == "get_message_image"
         image_properties = cast(dict[str, dict[str, object]], _tool_input_schema(tool)["properties"])
         assert "dialog_id" in cast(str, image_properties["exact_dialog_id"]["description"])
         assert "msg_id" in cast(str, image_properties["message_id"]["description"])
@@ -920,8 +918,7 @@ def test_list_tools_exposes_snake_case_names_titles_and_annotations() -> None:
         "mark_dialog_for_sync": "Mark Sync",
         "request_message_history": "Request Message History",
         "get_sync_status": "Sync Status",
-        "get_message_image": "Get Message Image",
-        "prepare_message_image": "Prepare Message Image",
+        "fetch_message_media": "Fetch Message Media",
         "get_my_recent_activity": "Recent Activity",
         "get_inbox": "Inbox",
         "get_entity_info": "Entity Info",
@@ -982,11 +979,11 @@ def test_list_tools_exposes_snake_case_names_titles_and_annotations() -> None:
     assert all(not any(part[:1].isupper() for part in name.split("_")) for name in server.tool_by_name)
 
 
-def test_image_tool_annotations_distinguish_local_read_from_preparation() -> None:
-    get_annotations = server.tool_by_name["get_message_image"].annotations
-    prepare_annotations = server.tool_by_name["prepare_message_image"].annotations
-    assert get_annotations is not None and get_annotations.read_only_hint is True
-    assert prepare_annotations is not None and prepare_annotations.read_only_hint is False
+def test_media_tool_annotations_mark_explicit_acquisition() -> None:
+    fetch_annotations = server.tool_by_name["fetch_message_media"].annotations
+    assert fetch_annotations is not None
+    assert fetch_annotations.read_only_hint is False
+    assert fetch_annotations.open_world_hint is True
 
 
 def test_phase_52_tool_output_inventory_covers_registered_tools() -> None:
@@ -1623,6 +1620,8 @@ def test_all_registered_output_schemas_validate_success_and_canonical_error_exam
         success_requirements = cast(dict[str, object], schema["else"])["required"]
         success_schema = {**schema, "required": success_requirements}
         success = cast(dict[str, object], _minimal_schema_value(success_schema))
+        if name == "fetch_message_media":
+            success = {**success, "byte_size": 1, "inline_image": False}
         validate(instance=success, schema=schema)
         for protection in (
             {
@@ -2864,7 +2863,7 @@ async def test_server_instructions_describe_structured_and_native_image_response
     normalized = instructions.lower()
 
     assert "structuredContent" in instructions
-    assert "get_message_image may also return an image" in normalized
+    assert "fetch_message_media may also return an image" in normalized
     assert "for other successful tools, content is empty" in normalized
     assert "iserror=true" in normalized
     assert "untrusted content" in normalized

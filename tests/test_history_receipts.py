@@ -47,5 +47,5 @@ def test_upgrade_from_previous_schema(tmp_path: Path, monkeypatch: pytest.Monkey
         ensure_sync_schema(path)
     ensure_sync_schema(path)
     with closing(sqlite3.connect(path)) as conn, conn:
-        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone() == (114,)
+        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone() == (115,)
         assert conn.execute("SELECT COUNT(*) FROM history_receipts").fetchone() == (0,)

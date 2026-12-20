@@ -11,8 +11,8 @@ from telethon import errors
 from telethon.tl import functions, types
 
 from mcp_telegram.telegram_image_download import (
+    MEDIA_ABSOLUTE_MAX_BYTES,
     PHOTO_CHUNK_BYTES,
-    PHOTO_MAX_BYTES,
     PhotoLocator,
     PhotoUnsupportedError,
     iter_photo_chunks,
@@ -30,7 +30,7 @@ def _message(*, ttl: int | None = None, live: bool = False) -> object:
         sizes=[
             types.PhotoSize("s", 40, 40, 100),
             types.PhotoSizeProgressive("m", 100, 100, [1000, 2000]),
-            types.PhotoSize("large", 200, 200, PHOTO_MAX_BYTES + 1),
+            types.PhotoSize("large", 200, 200, MEDIA_ABSOLUTE_MAX_BYTES + 1),
             types.PhotoStrippedSize("i", b"inline"),
         ],
     )

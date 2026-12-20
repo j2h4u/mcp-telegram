@@ -825,13 +825,14 @@ async def test_full_sync_delayed_page_preserves_newer_unversioned_event(tmp_path
                 body = replace(
                     body,
                     message=replace(body.message, media_kind="photo", media_payload='{"id":99}'),
-                    private_photo_id=99,
+                    private_media_kind="photo",
+                    private_media_id=99,
                     observation_order=allocate_observation_order(db),
                 )
                 insert_messages_with_fts(db, [body])
                 media_order = allocate_observation_order(db)
                 db.execute(
-                    "UPDATE message_image_sources SET observation_order=? WHERE dialog_id=77 AND message_id=5",
+                    "UPDATE message_media_sources SET observation_order=? WHERE dialog_id=77 AND message_id=5",
                     (media_order,),
                 )
                 return media_order
@@ -850,8 +851,8 @@ async def test_full_sync_delayed_page_preserves_newer_unversioned_event(tmp_path
         assert read_message_text(reopened, 77, 3).text == "other"
         assert read_message_text(reopened, 77, 5).text == "new body"
         assert reopened.execute(
-            "SELECT m.media_kind,m.media_payload,s.photo_id,s.observation_order FROM messages m "
-            "JOIN message_image_sources s USING(dialog_id,message_id) WHERE m.dialog_id=77 AND m.message_id=5"
+            "SELECT m.media_kind,m.media_payload,s.media_object_id,s.observation_order FROM messages m "
+            "JOIN message_media_sources s USING(dialog_id,message_id) WHERE m.dialog_id=77 AND m.message_id=5"
         ).fetchone() == ("photo", '{"id":99}', 99, media_order)
         assert reopened.execute(
             "SELECT message_id, stemmed_text FROM messages_fts WHERE dialog_id=77 ORDER BY message_id"

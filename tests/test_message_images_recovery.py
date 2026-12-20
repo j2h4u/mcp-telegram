@@ -1,6 +1,7 @@
 """Transport failures preserve durable image facts and finite attempt budgets."""
 
 import sqlite3
+import time
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import cast
@@ -30,6 +31,19 @@ from mcp_telegram.telegram_image_download import (
 from tests.demand_adapter_helpers import run_ready_slice
 from tests.test_message_images_owner import _observe_same_photo
 from tests.test_message_images_prepare_coalescing import _message, _persist
+
+
+def _assert_unchanged_retry(
+    outcome: object, image_dir: Path, filename: str, job: object, conn: sqlite3.Connection
+) -> None:
+    kind = getattr(outcome, "kind", None)
+    assert kind is SliceOutcomeKind.PROGRESSED and (image_dir / "42" / filename).is_file()
+    assert job == ("queued", 1, 1, 115, 99, None)
+    retry = cast(
+        tuple[int, int | None] | None,
+        conn.execute("SELECT retry_count,cooldown_until FROM message_media_jobs").fetchone(),
+    )
+    assert retry is not None and retry[0] == 1 and retry[1] is not None and retry[1] > 100
 
 
 @pytest.mark.asyncio
@@ -103,36 +117,34 @@ async def test_transport_failure_preserves_attempt_and_retained_image(tmp_path: 
         stored = publish_image(image_dir, 42, image)
         with write_transaction(conn):
             conn.execute(
-                "INSERT INTO message_image_artifacts VALUES(42,7,8,99,1,?,?,?,?,?)",
-                (stored.filename, stored.sha256, stored.byte_size, 10, 20),
+                "INSERT INTO message_media_artifacts VALUES(42,7,8,'photo',99,1,?,?,?,'image/jpeg',NULL,10,20,?)",
+                (stored.filename, stored.sha256, stored.byte_size, int(time.time()) + 900),
             )
         outcome = await run_ready_slice(worker, limit=32, now=100)
         assert outcome is not None
         job = cast(
             tuple[str, int, int, int, int, str | None] | None,
             conn.execute(
-                "SELECT state,attempt_generation,source_generation,remaining,setup_remaining,reason FROM message_image_jobs"
+                "SELECT state,attempt_generation,source_generation,remaining,setup_remaining,reason FROM message_media_jobs"
             ).fetchone(),
         )
         assert job is not None and job[1] == 1
         assert (await service.read(7, 8)).image_bytes == image
         if failure == "unchanged":
-            assert outcome.kind is SliceOutcomeKind.TERMINAL and (image_dir / "42" / stored.filename).is_file()
-            assert job == ("failed", 1, 1, 31, 15, "acquisition_failed")
-            assert worker.status(100) is None
+            _assert_unchanged_retry(outcome, image_dir, stored.filename, job, conn)
         else:
             assert outcome.kind is SliceOutcomeKind.PROGRESSED
-            assert job == ("queued", 1, 10, 30 if failure == "transferring" else 31, 15, None)
+            assert job == ("queued", 1, 10, 147 if failure == "transferring" else 115, 99, None)
             result = await run_ready_slice(worker, limit=32, now=100)
             assert result is not None and result.kind is SliceOutcomeKind.TERMINAL
             assert (
                 (await service.read(7, 8)).image_bytes == image
-                and len([p for p in (image_dir / "42").glob("*.jpg") if p.name != stored.filename]) == 1
+                and len([p for p in (image_dir / "42").glob("*.bin") if p.name != stored.filename]) == 1
                 and not (image_dir / "42" / stored.filename).exists()
             )
             assert conn.execute(
-                "SELECT attempt_generation,remaining,setup_remaining FROM message_image_jobs"
-            ).fetchone() == (1, 28 if failure == "transferring" else 29, 14)
+                "SELECT attempt_generation,remaining,setup_remaining FROM message_media_jobs"
+            ).fetchone() == (1, 145 if failure == "transferring" else 146, 98)
     finally:
         await worker.close()
         await writer.run(sources.unbind)

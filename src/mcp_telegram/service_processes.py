@@ -7,6 +7,8 @@ import signal
 import sys
 from pathlib import Path
 
+from .media_tokens import ensure_media_hmac_key
+
 logger = logging.getLogger(__name__)
 HTTP_DRAIN_SECONDS = 30.0
 WORKER_COUNT = 2
@@ -38,8 +40,16 @@ async def _stop_workers(workers: list[asyncio.subprocess.Process], *, orderly: b
     await asyncio.gather(*(worker.wait() for worker in workers))
 
 
-async def run_service(*, host: str, port: int, http_drain_seconds: float = HTTP_DRAIN_SECONDS) -> int:
+async def run_service(
+    *,
+    host: str,
+    port: int,
+    state_dir: Path | None = None,
+    http_drain_seconds: float = HTTP_DRAIN_SECONDS,
+) -> int:
     """Start once, stop both on a worker exit, and leave restart to Docker."""
+    if state_dir is not None:
+        ensure_media_hmac_key(state_dir)
     executable = Path(sys.executable).with_name("mcp-telegram")
     workers: list[asyncio.subprocess.Process] = []
     waits: list[asyncio.Task[int]] = []

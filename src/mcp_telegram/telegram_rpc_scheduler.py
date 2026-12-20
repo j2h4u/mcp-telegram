@@ -113,7 +113,7 @@ LEGACY_DEMAND_KIND_BY_SOURCE: Mapping[TelegramRpcSource, DemandKind] = MappingPr
         TelegramRpcSource.MESSAGE_FACT_REFRESH: DemandKind.MESSAGE_FACT_REFRESH,
         TelegramRpcSource.READ_RECEIPT_PROBE: DemandKind.READ_RECEIPT_BATCH,
         TelegramRpcSource.SCHEDULED_MESSAGES: DemandKind.SCHEDULED_REPAIR,
-        TelegramRpcSource.MESSAGE_IMAGE_ACQUISITION: DemandKind.MESSAGE_IMAGE_ACQUISITION,
+        TelegramRpcSource.MESSAGE_MEDIA_ACQUISITION: DemandKind.MESSAGE_MEDIA_ACQUISITION,
         TelegramRpcSource.SCHEDULED_MUTATION: DemandKind.SCHEDULED_MUTATION,
         TelegramRpcSource.FOLDER_COMMAND: DemandKind.FOLDER_COMMAND,
         TelegramRpcSource.NOTE_COMMAND: DemandKind.NOTE_COMMAND,

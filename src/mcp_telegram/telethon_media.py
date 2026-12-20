@@ -60,14 +60,57 @@ def _location_payload(geo: object) -> dict[str, object]:
     return payload
 
 
+def _sanitize_original_filename(value: str | None) -> str | None:
+    if not value:
+        return None
+    cleaned = "".join(char if char >= " " and char != "\x7f" and char not in "/\\" else "_" for char in value).strip()
+    if not cleaned:
+        return None
+    return cleaned[:255]
+
+
+def _document_metadata(media: object, document: object | None) -> tuple[int | None, str | None, str | None, int | None]:
+    doc_id = _nonzero_integer(_attr(document, "id"))
+    raw_mime = _text(_attr(document, "mime_type"))
+    mime_type = raw_mime.strip().lower()[:128] if raw_mime and raw_mime.strip() else None
+    raw_attrs = _attr(document, "attributes", [])
+    attrs = (
+        list(cast(Sequence[object], raw_attrs))
+        if isinstance(raw_attrs, Sequence) and not isinstance(raw_attrs, (str, bytes, bytearray))
+        else []
+    )
+    filename_attr = _first_attribute(attrs, tl.DocumentAttributeFilename)
+    filename = _sanitize_original_filename(_text(_attr(filename_attr, "file_name")))
+    size_raw = _positive_integer(_attr(document, "size"))
+    _ = media
+    return doc_id, mime_type, filename, size_raw
+
+
 def extract_media_fact(media: object | None) -> MediaFact | None:
     """Extract one normalized fact from a Telethon ``Message.media`` value."""
     if media is None or isinstance(media, tl.MessageMediaEmpty):
         return None
     if isinstance(media, tl.MessageMediaPhoto):
-        return MediaFact("photo", _photo_payload(media), _nonzero_integer(_attr(_attr(media, "photo"), "id")))
+        photo_id = _nonzero_integer(_attr(_attr(media, "photo"), "id"))
+        return MediaFact(
+            "photo",
+            _photo_payload(media),
+            private_media_kind="photo" if photo_id is not None else None,
+            private_media_id=photo_id,
+            private_mime_type="image/jpeg" if photo_id is not None else None,
+        )
     if isinstance(media, tl.MessageMediaDocument):
-        return _extract_document(media)
+        doc_fact = _extract_document(media)
+        doc_id, mime_type, filename, byte_size = _document_metadata(media, _attr(media, "document"))
+        return MediaFact(
+            doc_fact.kind,
+            doc_fact.payload,
+            private_media_kind="document" if doc_id is not None else None,
+            private_media_id=doc_id,
+            private_mime_type=mime_type,
+            private_original_filename=filename,
+            private_byte_size=byte_size,
+        )
     fact = _extract_location_or_poll(media)
     if fact is not None:
         return fact

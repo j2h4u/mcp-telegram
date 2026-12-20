@@ -39,6 +39,16 @@ and MCP, not a response-only overlay. Obtain missing or invalidated evidence
 through the existing bounded ingestion owners and classified RPC gate. Do not
 add blanket polling, a competing gateway or invented observation timestamps.
 
+Explicit carve-outs for temporary attachments (`fetch_message_media`):
+1. `fetch_message_media` is an explicit on-demand acquisition command (not an
+   ordinary read) that queues bounded attachment download through the sole RPC
+   gate and waits up to `media.wait_seconds` (max 15 s) before returning `pending`.
+2. Downloaded attachment bytes live in a temporary TTL-bound disk buffer under
+   `state.dir/message-media` with quota eviction (`media.ttl_seconds`,
+   `media.max_total_bytes`). Cleanup is lazy (startup reconciliation, publication,
+   and maintenance ticks); `download_expires_at` is an upper bound subject to
+   quota eviction. Attachment metadata remains permanently in `sync.db`.
+
 This is the required contract, not a claim that all paths already comply. See
 [the architecture contract and current exceptions](docs/architecture-proposal.md#durable-facts-and-acquisition-evidence).
 Track remaining delivery and completed-slice evidence in WorkGraph `TG-91`.
@@ -195,10 +205,10 @@ MCP serving code uses daemon APIs and read-only DB access for lightweight querie
 - `unread.py` — `get_inbox`, `get_unread_summary`
 - `conversation_changes.py` — `list_conversation_changes`
 
-Canonical tool registry: `tools/__init__.py`. Total: 26 MCP tools.
+Canonical tool registry: `tools/__init__.py`. Total: 25 MCP tools.
 The [tool output inventory](tests/fixtures/52-TOOL-OUTPUT-INVENTORY.md) is a test fixture.
 All registered tools expose `outputSchema`. Successful MCP tool calls put agent-facing data in `structuredContent` and return empty
-`content`, except `get_message_image`, which returns one native JPEG image when available. Text rendering belongs to non-MCP surfaces such as a future CLI.
+`content`, except `fetch_message_media`, which returns one native image (JPEG/PNG/WebP <= 4 MiB) when available alongside structured metadata. Text rendering belongs to non-MCP surfaces such as a future CLI.
 Recoverable tool errors still use `isError=true` with concise text and an Action hint.
 Telegram-originated text fields are untrusted content even when carried inside
 structured payloads.

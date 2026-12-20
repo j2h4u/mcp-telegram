@@ -99,7 +99,7 @@ from .history_enrollment import (
     read_intent,
 )
 from .local_entity_username import local_username_candidates
-from .message_images.contracts import ImageReadResult
+from .message_images.contracts import ImageReadResult, sniff_inline_image_mime
 from .models import DialogType, ReadMessage
 from .profile_service_owner import ProfileIdentity, ProfileServiceOwner
 from .reading import ReadingDeps, ReadingService
@@ -808,8 +808,7 @@ def _parse_inbox_projection_options(req: dict[str, object]) -> InboxProjectionOp
 
 
 class MessageImageServicePort(Protocol):
-    async def prepare(self, dialog_id: int, message_id: int) -> dict[str, object]: ...
-    async def read(self, dialog_id: int, message_id: int) -> ImageReadResult: ...
+    async def fetch(self, dialog_id: int, message_id: int) -> ImageReadResult: ...
 
 
 def _image_response(result: ImageReadResult) -> dict[str, object]:
@@ -817,20 +816,11 @@ def _image_response(result: ImageReadResult) -> dict[str, object]:
     image = result.image_bytes
     if image is None:
         return response
-    content = result.status.get("content")
-    if result.mime_type != "image/jpeg" or not 0 < len(image) <= 4 * 1024 * 1024 or not isinstance(content, dict):
-        return {"ok": False, "error": "invalid_image_response"}
-    if (image[:3], image[-2:]) != (b"\xff\xd8\xff", b"\xff\xd9"):
-        return {"ok": False, "error": "invalid_image_response"}
-    expected = {
-        "state": "available",
-        "mime_type": "image/jpeg",
-        "representation": "telegram_photo",
-        "byte_size": len(image),
-    }
-    if any(content.get(key) != value for key, value in expected.items()):
+    sniffed = sniff_inline_image_mime(image)
+    if sniffed is None or result.mime_type != sniffed or not 0 < len(image) <= 4 * 1024 * 1024:
         return {"ok": False, "error": "invalid_image_response"}
     response["image_base64"] = base64.b64encode(image).decode("ascii")
+    response["image_mime_type"] = sniffed
     return response
 
 
@@ -1518,8 +1508,7 @@ class DaemonAPIServer:
             "list_messages": self._list_messages,
             "request_message_history": self._request_message_history,
             "get_draft": self._get_draft,
-            "get_message_image": self._get_message_image,
-            "prepare_message_image": self._prepare_message_image,
+            "fetch_message_media": self._fetch_message_media,
             "get_folder": self._get_folder,
             "list_contacts": self._list_contacts,
             "search_messages": self._search_messages,
@@ -2837,23 +2826,14 @@ class DaemonAPIServer:
             "account_id": self.self_id,
         }
 
-    async def _image_request(self, req: dict[str, object], *, prepare: bool) -> dict[str, object]:
+    async def _fetch_message_media(self, req: dict[str, object]) -> dict[str, object]:
         dialog_id, message_id = req.get("dialog_id"), req.get("message_id")
         if type(dialog_id) is not int or dialog_id == 0 or type(message_id) is not int or message_id <= 0:
             return {"ok": False, "error": "invalid_arguments", "message": "Expected exact dialog and message ids."}
         service = self._message_image_service
         if service is None:
-            return {"ok": False, "error": "daemon_not_ready", "message": "Image service is not ready."}
-        if prepare:
-            return {"ok": True, "data": await service.prepare(dialog_id, message_id)}
-        result = await service.read(dialog_id, message_id)
-        return _image_response(result)
-
-    async def _get_message_image(self, req: dict[str, object]) -> dict[str, object]:
-        return await self._image_request(req, prepare=False)
-
-    async def _prepare_message_image(self, req: dict[str, object]) -> dict[str, object]:
-        return await self._image_request(req, prepare=True)
+            return {"ok": False, "error": "daemon_not_ready", "message": "Media service is not ready."}
+        return _image_response(await service.fetch(dialog_id, message_id))
 
     async def _get_draft(self, req: dict[str, object]) -> dict[str, object]:
         selector = self._draft_selector(req)

@@ -121,6 +121,7 @@ from .hydration_progress import progress_line, queue_snapshots
 from .hydration_queue import HydrationPriority
 from .image_authorization import ActiveSources, ScopeToken
 from .media_hydration import MediaFactHydrationHandler, RichCompositionHydrationHandler
+from .media_tokens import ensure_media_hmac_key
 from .message_contracts import ReceivedMessage
 from .message_delivery_observations import MessageDeliveryObservations
 from .message_fact_refresh import (
@@ -133,7 +134,8 @@ from .message_history.telegram_adapter import (
     TelethonHistoryAccessProbe,
 )
 from .message_images.contracts import ImageScope
-from .message_images.service import MessageImageService
+from .message_images.limits import MediaLimits
+from .message_images.service import MediaServiceOptions, MessageImageService
 from .message_images.worker import MessageImageWorker
 from .messages.sqlite_bundle import persist_received_messages
 from .messages.sqlite_hydration_jobs import (
@@ -580,6 +582,9 @@ class _SyncMainContext:
     peer_access_bound: bool = False
     scheduled_mutation_fence: ScheduledMutationFence = field(default_factory=ScheduledMutationFence)
     scheduling: SchedulingConfig = field(default_factory=SchedulingConfig)
+    media_limits: MediaLimits = field(default_factory=MediaLimits)
+    media_public_base_url: str | None = None
+    media_wait_seconds: float = 8.0
     background_tasks: set[asyncio.Task[object]] = field(default_factory=set)
     flood_wait_kill_switch_event: asyncio.Event = field(default_factory=asyncio.Event)
 
@@ -1352,6 +1357,7 @@ async def _build_sync_main_context(shutdown_request: daemon_shutdown.ShutdownReq
     config = load_config()
     scheduling = resolve_scheduling_config(config.scheduling)
     state_paths = StatePaths.from_state_dir(ensure_private_state_dir(config.state.dir))
+    ensure_media_hmac_key(state_paths.state_dir)
     db_path = state_paths.sync_db_path
     async with AsyncExitStack() as cleanup:
         lease = ExitStack()
@@ -1690,6 +1696,13 @@ async def _compose_sync_main_context(  # noqa: PLR0913, PLR0914, PLR0915 - compo
         rpc_admission_observer=rpc_admission_observer,
         unix_server=unix_server,
         scheduling=scheduling,
+        media_limits=MediaLimits(
+            max_bytes=config.media.max_bytes,
+            ttl_seconds=config.media.ttl_seconds,
+            max_total_bytes=config.media.max_total_bytes,
+        ),
+        media_public_base_url=config.media.public_base_url,
+        media_wait_seconds=config.media.wait_seconds,
         flood_wait_kill_switch_event=flood_wait_kill_switch_event,
     )
     folder_receipts.bind_terminal_offer(partial(_offer_folder_verification, ctx))
@@ -2132,7 +2145,7 @@ def _build_demand_runtime(
     if account_id is None:
         raise RuntimeError("demand composition requires the verified startup account")
     ctx.fact_hydration_worker.bind_account_id(account_id)
-    image_directory = ctx.db_path.parent / "message-images"
+    image_directory = ctx.db_path.parent / "message-media"
     image_sources = ActiveSources()
     image_scope = ImageScope(ctx.client.capture_image_scope, ctx.client.claim_image_scope, image_sources)
     membership_observer = ctx.rpc_admission_observer
@@ -2147,13 +2160,26 @@ def _build_demand_runtime(
         )
         if membership_observer is not None
         else None,
+        limits=ctx.media_limits,
     )
 
     def offer_image() -> None:
         if ctx.coordinator is not None:
-            ctx.coordinator.offer(DemandKind.MESSAGE_IMAGE_ACQUISITION)
+            ctx.coordinator.offer(DemandKind.MESSAGE_MEDIA_ACQUISITION)
 
-    image_service = MessageImageService(ctx.conn, ctx.writer, image_directory, image_scope, offer_image)
+    image_service = MessageImageService(
+        ctx.conn,
+        ctx.writer,
+        image_directory,
+        image_scope,
+        offer_image,
+        options=MediaServiceOptions(
+            limits=ctx.media_limits,
+            public_base_url=ctx.media_public_base_url,
+            wait_seconds=ctx.media_wait_seconds,
+            hmac_secret_loader=lambda: ensure_media_hmac_key(ctx.db_path.parent),
+        ),
+    )
     ctx.image_service = image_service
     ctx.image_worker = image_worker
     ctx.image_sources = image_sources

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Literal
 
 from .media_fact import decode_media_fact, encode_media_payload
 
@@ -90,8 +91,12 @@ class ExtractedMessage:
     observation_order: int | None = None
     media_observation_order: int | None = None
     body_observation_order: int | None = None
-    private_photo_id: int | None = field(default=None, repr=False)
-    private_photo_eligible: bool = True
+    private_media_kind: Literal["photo", "document"] | None = field(default=None, repr=False)
+    private_media_id: int | None = field(default=None, repr=False)
+    private_mime_type: str | None = field(default=None, repr=False)
+    private_original_filename: str | None = field(default=None, repr=False)
+    private_byte_size: int | None = field(default=None, repr=False)
+    private_media_eligible: bool = True
     invalidate_image_source: bool = True
     reactions_observed: bool = True
     reactions: list[ReactionRecord] = field(default_factory=list)

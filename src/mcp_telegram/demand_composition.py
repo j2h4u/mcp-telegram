@@ -229,7 +229,7 @@ def build_durable_adapter_map(
             return action(conn)
 
     adapters: dict[DemandKind, DurableDemandAdapter] = {
-        DemandKind.MESSAGE_IMAGE_ACQUISITION: dependencies.image_worker,
+        DemandKind.MESSAGE_MEDIA_ACQUISITION: dependencies.image_worker,
         DemandKind.TOPIC_SNAPSHOT: TopicSnapshotDemandAdapter(
             TelethonTelegramTopicGateway(cast(TopicClient, dependencies.client)),
             dependencies.conn,

@@ -2,6 +2,7 @@
 
 import asyncio
 import sqlite3
+import time
 from collections.abc import AsyncIterator, Callable
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -66,20 +67,26 @@ async def _assert_corrupt_requires_explicit_prepare(
     assert len(offered) == 1
     await service.prepare(7, 8)
     assert len(offered) == 2
-    assert conn.execute("SELECT attempt_generation FROM message_image_jobs").fetchone() == (2,)
+    assert conn.execute("SELECT attempt_generation FROM message_media_jobs").fetchone() == (2,)
 
 
 async def _assert_unsupported_stays_terminal(service: MessageImageService, conn: sqlite3.Connection) -> None:
     result = await service.read(7, 8)
     assert result.status["acquisition"] == {"state": "failed", "reason": "unsupported_photo"}
     await service.prepare(7, 8)
-    assert conn.execute("SELECT attempt_generation FROM message_image_jobs").fetchone() == (1,)
+    assert conn.execute("SELECT attempt_generation FROM message_media_jobs").fetchone() == (1,)
     with write_transaction(conn):
-        conn.execute("UPDATE message_image_jobs SET photo_id=99 WHERE account_id=42 AND dialog_id=7 AND message_id=8")
-        conn.execute("INSERT INTO message_image_sources VALUES(7,8,99,2,1)")
+        conn.execute(
+            "UPDATE message_media_jobs SET media_object_kind='photo',media_object_id=99 "
+            "WHERE account_id=42 AND dialog_id=7 AND message_id=8"
+        )
+        conn.execute(
+            "INSERT INTO message_media_sources(dialog_id,message_id,media_object_kind,media_object_id,observation_order,eligible) "
+            "VALUES(7,8,'photo',99,2,1)"
+        )
         conn.execute("UPDATE message_observations SET observation_order=2 WHERE dialog_id=7 AND message_id=8")
     await service.prepare(7, 8)
-    assert conn.execute("SELECT attempt_generation FROM message_image_jobs").fetchone() == (1,)
+    assert conn.execute("SELECT attempt_generation FROM message_media_jobs").fetchone() == (1,)
 
 
 async def _observe_same_photo(writer: SQLiteWriter, message: types.Message, order: int) -> None:
@@ -105,15 +112,15 @@ async def _assert_worker_result(
         assert result.image_bytes == b"\xff\xd8\xfftest\xff\xd9"
         assert result.status["acquisition"] == {"state": "complete"}
         if race in {"same_photo", "same_photo_resolve"}:
-            assert conn.execute("SELECT attempt_generation FROM message_image_jobs").fetchone() == (1,)
+            assert conn.execute("SELECT attempt_generation FROM message_media_jobs").fetchone() == (1,)
             assert counters[1][0] == 1
         if race == "reference":
             assert counters[0][0] == 2
-            assert conn.execute("SELECT reference_refreshes FROM message_image_jobs").fetchone() == (1,)
+            assert conn.execute("SELECT reference_refreshes FROM message_media_jobs").fetchone() == (1,)
     else:
         assert result.image_bytes is None
-        assert conn.execute("SELECT COUNT(*) FROM message_image_artifacts").fetchone() == (0,)
-        assert not list((path / "images").rglob("*.jpg"))
+        assert conn.execute("SELECT COUNT(*) FROM message_media_artifacts").fetchone() == (0,)
+        assert not list((path / "images").rglob("*.bin"))
 
 
 @pytest.mark.asyncio
@@ -127,7 +134,10 @@ async def test_local_image_read_and_budget_use_real_writer(tmp_path: Path) -> No
             "INSERT INTO messages(dialog_id,message_id,sent_at,media_kind,media_payload) VALUES(7,8,1,'photo','{}')"
         )
         conn.execute("INSERT INTO message_observations(dialog_id,message_id,observation_order) VALUES(7,8,10)")
-        conn.execute("INSERT INTO message_image_sources VALUES(7,8,99,10,1)")
+        conn.execute(
+            "INSERT INTO message_media_sources(dialog_id,message_id,media_object_kind,media_object_id,observation_order,eligible) "
+            "VALUES(7,8,'photo',99,10,1)"
+        )
     writer = await SQLiteWriter.open(db_path)
     image_scope, cell = await _bind_image_scope(writer, TelegramAuthScope(AUTH_SCOPE_VERSION, 42, 2, 100))
     offered: list[bool] = []
@@ -138,7 +148,7 @@ async def test_local_image_read_and_budget_use_real_writer(tmp_path: Path) -> No
         await service.prepare(7, 8)
         assert len(offered) == 1
         await DurableBudget(writer, 42, 7, 8, 1).reserve(setup=True)
-        assert conn.execute("SELECT remaining,setup_remaining FROM message_image_jobs").fetchone() == (31, 15)
+        assert conn.execute("SELECT remaining,setup_remaining FROM message_media_jobs").fetchone() == (115, 99)
         source = current_source(conn, 7, 8)
         assert source is not None
         captured = cell.capture()
@@ -148,10 +158,10 @@ async def test_local_image_read_and_budget_use_real_writer(tmp_path: Path) -> No
         stored = publish_image(tmp_path / "images", 42, b"\xff\xd8\xfftest\xff\xd9")
         with write_transaction(conn):
             conn.execute(
-                "INSERT INTO message_image_artifacts VALUES(42,7,8,99,10,?,?,?,?,?)",
-                (stored.filename, stored.sha256, stored.byte_size, 10, 20),
+                "INSERT INTO message_media_artifacts VALUES(42,7,8,'photo',99,10,?,?,?,'image/jpeg',NULL,10,20,?)",
+                (stored.filename, stored.sha256, stored.byte_size, int(time.time()) + 900),
             )
-            conn.execute("UPDATE message_image_jobs SET state='complete'")
+            conn.execute("UPDATE message_media_jobs SET state='complete'")
         result = await service.read(7, 8)
         assert result.image_bytes == b"\xff\xd8\xfftest\xff\xd9"
         assert result.mime_type == "image/jpeg"
@@ -159,7 +169,7 @@ async def test_local_image_read_and_budget_use_real_writer(tmp_path: Path) -> No
             service, conn, tmp_path / "images" / "42" / stored.filename, offered
         )
         with write_transaction(conn):
-            conn.execute("UPDATE message_image_sources SET photo_id=100 WHERE dialog_id=7 AND message_id=8")
+            conn.execute("UPDATE message_media_sources SET media_object_id=100 WHERE dialog_id=7 AND message_id=8")
         assert not token.is_current()
         assert (await service.read(7, 8)).image_bytes is None
         cell.publish(TelegramAuthScope(AUTH_SCOPE_VERSION, 43, 2, 100))
@@ -174,7 +184,7 @@ async def test_local_image_read_and_budget_use_real_writer(tmp_path: Path) -> No
 def _worker_database(db_path: Path, race: str, monkeypatch: pytest.MonkeyPatch) -> sqlite3.Connection:
     with monkeypatch.context() as schema_patch:
         if race in {"upgraded_unknown", "upgraded_unsupported"}:
-            schema_patch.setattr(sync_db, "_CURRENT_SCHEMA_VERSION", 98)
+            schema_patch.setattr(sync_db, "_CURRENT_SCHEMA_VERSION", 115)
         ensure_sync_schema(db_path)
     conn = sqlite3.connect(db_path)
     with write_transaction(conn):
@@ -185,22 +195,26 @@ def _worker_database(db_path: Path, race: str, monkeypatch: pytest.MonkeyPatch) 
         conn.execute("INSERT INTO message_observations(dialog_id,message_id,observation_order) VALUES(7,8,1)")
         conn.execute("INSERT INTO daemon_state(key,value) VALUES('canonical_observation_sequence','1')")
         if race == "same_photo_resolve":
-            conn.execute("INSERT INTO message_image_sources VALUES(7,8,99,1,1)")
+            conn.execute(
+                "INSERT INTO message_media_sources(dialog_id,message_id,media_object_kind,media_object_id,observation_order,eligible) "
+                "VALUES(7,8,'photo',99,1,1)"
+            )
         if race in {"upgraded_unknown", "upgraded_unsupported"}:
             conn.execute("UPDATE message_observations SET observation_order=7 WHERE dialog_id=7 AND message_id=8")
             conn.execute("UPDATE daemon_state SET value='7' WHERE key='canonical_observation_sequence'")
             conn.execute(
-                "INSERT INTO message_image_jobs(account_id,dialog_id,message_id,state,attempt_generation,"
-                "source_generation,photo_id,remaining,setup_remaining,offset) VALUES(42,7,8,'queued',4,7,NULL,10,5,0)"
+                "INSERT INTO message_media_jobs(account_id,dialog_id,message_id,state,attempt_generation,"
+                "source_generation,media_object_kind,media_object_id,remaining,setup_remaining,offset) "
+                "VALUES(42,7,8,'queued',4,0,NULL,NULL,10,5,0)"
             )
             if race == "upgraded_unsupported":
-                conn.execute("UPDATE message_image_jobs SET state='failed',reason='unsupported_photo'")
+                conn.execute("UPDATE message_media_jobs SET state='failed',reason='unsupported_photo'")
     if race in {"upgraded_unknown", "upgraded_unsupported"}:
         conn.close()
         ensure_sync_schema(db_path)
         conn = sqlite3.connect(db_path)
         assert conn.execute(
-            "SELECT state,attempt_generation,source_generation,remaining,setup_remaining FROM message_image_jobs"
+            "SELECT state,attempt_generation,source_generation,remaining,setup_remaining FROM message_media_jobs"
         ).fetchone() == ("failed" if race == "upgraded_unsupported" else "queued", 4, 0, 10, 5)
     return conn
 
@@ -219,7 +233,7 @@ async def test_upgraded_unsupported_photo_stays_failed_without_new_work(
         result = await service.prepare(7, 8)
         assert result["acquisition"] == {"state": "failed", "reason": "unsupported_photo"}
         assert conn.execute(
-            "SELECT state,reason,attempt_generation,source_generation,remaining,setup_remaining FROM message_image_jobs"
+            "SELECT state,reason,attempt_generation,source_generation,remaining,setup_remaining FROM message_media_jobs"
         ).fetchone() == ("failed", "unsupported_photo", 4, 0, 10, 5)
         assert offered == []
     finally:
@@ -279,7 +293,7 @@ async def test_worker_drains_explicit_legacy_photo_to_canonical_local_read(
                                 conn.execute("UPDATE messages SET is_deleted=1 WHERE dialog_id=7 AND message_id=8")
                             else:
                                 conn.execute(
-                                    "UPDATE message_image_sources SET photo_id=100 WHERE dialog_id=7 AND message_id=8"
+                                    "UPDATE message_media_sources SET media_object_id=100 WHERE dialog_id=7 AND message_id=8"
                                 )
 
                     await writer.run(change)
@@ -338,7 +352,7 @@ async def test_worker_drains_explicit_legacy_photo_to_canonical_local_read(
         await service.prepare(7, 8)
         if race == "upgraded_unknown":
             assert conn.execute(
-                "SELECT attempt_generation,remaining,setup_remaining FROM message_image_jobs"
+                "SELECT attempt_generation,remaining,setup_remaining FROM message_media_jobs"
             ).fetchone() == (4, 10, 5)
         await run_ready_slice(worker, limit=32, now=100)
         if race == "reference":
@@ -357,10 +371,12 @@ async def test_worker_drains_explicit_legacy_photo_to_canonical_local_read(
         await _assert_worker_result(service, conn, tmp_path, race, (opens, slices))
         if race == "upgraded_unknown":
             row = cast(
-                tuple[int, int, int] | None,
-                conn.execute("SELECT attempt_generation,remaining,setup_remaining FROM message_image_jobs").fetchone(),
+                tuple[int, int, int, int] | None,
+                conn.execute(
+                    "SELECT attempt_generation,remaining,setup_remaining,budget_sized FROM message_media_jobs"
+                ).fetchone(),
             )
-            assert row is not None and row[0] == 4 and 0 <= row[1] < 10 and 0 <= row[2] < 5
+            assert row == (4, 52, 4, 1)
     finally:
         await worker.close()
         await writer.run(image_scope.sources.unbind)
@@ -393,7 +409,7 @@ def test_normal_message_ingestion_keeps_photo_id_private_and_orders_same_second_
         assert source is not None and (source.photo_id, source.generation) == (photo_id, 3)
         assert conn.execute(
             "SELECT o.observation_order,s.observation_order FROM message_observations o "
-            "JOIN message_image_sources s USING(dialog_id,message_id) WHERE o.dialog_id=7 AND o.message_id=8"
+            "JOIN message_media_sources s USING(dialog_id,message_id) WHERE o.dialog_id=7 AND o.message_id=8"
         ).fetchone() == (2, 3)
         with write_transaction(conn):
             conn.execute("UPDATE message_observations SET observation_order=4 WHERE dialog_id=7 AND message_id=8")
@@ -455,7 +471,7 @@ async def test_delivered_same_second_photo_edit_uses_media_generation(tmp_path: 
         assert after is not None and after.photo_id == 100 and after.generation > before.generation
         assert conn.execute(
             "SELECT o.observation_order,s.observation_order FROM message_observations o "
-            "JOIN message_image_sources s USING(dialog_id,message_id) WHERE o.dialog_id=7 AND o.message_id=8"
+            "JOIN message_media_sources s USING(dialog_id,message_id) WHERE o.dialog_id=7 AND o.message_id=8"
         ).fetchone() == (before.generation, after.generation)
     finally:
         await writer.aclose()
@@ -467,8 +483,8 @@ def test_startup_file_reconciliation_preserves_referenced_and_unrelated_files(tm
 
     directory = tmp_path / "images" / "42"
     directory.mkdir(parents=True)
-    live = directory / ("a" * 32 + ".jpg")
-    orphan = directory / ("b" * 32 + ".jpg")
+    live = directory / ("a" * 32 + ".bin")
+    orphan = directory / ("b" * 32 + ".bin")
     partial = directory / ("c" * 32 + ".partial")
     unrelated = directory / "operator-notes.txt"
     for path in (live, orphan, partial, unrelated):
@@ -495,7 +511,10 @@ async def test_local_read_rechecks_source_after_file_io(  # noqa: PLR0915 - comp
             "INSERT INTO messages(dialog_id,message_id,sent_at,media_kind,media_payload) VALUES(7,8,1,'photo','{}')"
         )
         conn.execute("INSERT INTO message_observations(dialog_id,message_id,observation_order) VALUES(7,8,1)")
-        conn.execute("INSERT INTO message_image_sources VALUES(7,8,99,1,1)")
+        conn.execute(
+            "INSERT INTO message_media_sources(dialog_id,message_id,media_object_kind,media_object_id,observation_order,eligible) "
+            "VALUES(7,8,'photo',99,1,1)"
+        )
     writer = await SQLiteWriter.open(db_path)
     scope = TelegramAuthScope(AUTH_SCOPE_VERSION, 42, 2, 100)
     image_scope, _cell = _image_scope(scope)
@@ -503,12 +522,12 @@ async def test_local_read_rechecks_source_after_file_io(  # noqa: PLR0915 - comp
     stored = publish_image(tmp_path / "images", 42, b"\xff\xd8\xfftest\xff\xd9")
     with write_transaction(conn):
         conn.execute(
-            "INSERT INTO message_image_artifacts VALUES(42,7,8,99,1,?,?,?,?,?)",
-            (stored.filename, stored.sha256, stored.byte_size, 10, 20),
+            "INSERT INTO message_media_artifacts VALUES(42,7,8,'photo',99,1,?,?,?,'image/jpeg',NULL,10,20,?)",
+            (stored.filename, stored.sha256, stored.byte_size, int(time.time()) + 900),
         )
     started = threading.Event()
     proceed = threading.Event()
-    original = service._read_file
+    original = service._read_verified_inline
 
     def delayed(account: int, filename: str, digest: str, size: int) -> bytes | None:
         started.set()
@@ -516,14 +535,14 @@ async def test_local_read_rechecks_source_after_file_io(  # noqa: PLR0915 - comp
             raise TimeoutError("test read did not resume")
         return original(account, filename, digest, size)
 
-    monkeypatch.setattr(service, "_read_file", delayed)
+    monkeypatch.setattr(service, "_read_verified_inline", delayed)
     task = asyncio.create_task(service.read(7, 8))
     try:
         assert await asyncio.to_thread(started.wait, 5)
 
         def replace_photo(db: sqlite3.Connection) -> None:
             with write_transaction(db):
-                db.execute("UPDATE message_image_sources SET photo_id=100 WHERE dialog_id=7 AND message_id=8")
+                db.execute("UPDATE message_media_sources SET media_object_id=100 WHERE dialog_id=7 AND message_id=8")
                 if change == "unsupported":
                     db.execute(
                         "UPDATE messages SET media_kind=NULL,media_payload=NULL WHERE dialog_id=7 AND message_id=8"
@@ -553,7 +572,7 @@ async def test_budget_reservations_survive_owner_reconstruction(tmp_path: Path) 
     conn = sqlite3.connect(db_path)
     with write_transaction(conn):
         conn.execute(
-            "INSERT INTO message_image_jobs(account_id,dialog_id,message_id,state,attempt_generation,source_generation,remaining,setup_remaining) VALUES(42,7,8,'queued',1,1,2,1)"
+            "INSERT INTO message_media_jobs(account_id,dialog_id,message_id,state,attempt_generation,source_generation,remaining,setup_remaining) VALUES(42,7,8,'queued',1,1,2,1)"
         )
     writer = await SQLiteWriter.open(db_path)
     try:
@@ -568,7 +587,7 @@ async def test_budget_reservations_survive_owner_reconstruction(tmp_path: Path) 
         await reconstructed.reserve(setup=False)
         with pytest.raises(RuntimeError, match="allowance exhausted"):
             await reconstructed.reserve(setup=False)
-        assert conn.execute("SELECT remaining,setup_remaining FROM message_image_jobs").fetchone() == (0, 0)
+        assert conn.execute("SELECT remaining,setup_remaining FROM message_media_jobs").fetchone() == (0, 0)
     finally:
         await writer.aclose()
         conn.close()
@@ -599,7 +618,7 @@ async def test_expiring_photo_is_not_queued(tmp_path: Path) -> None:
         assert status["content"] == {"state": "unavailable", "reason": "unsupported_media"}
         assert status["acquisition"] == {"state": "idle"}
         assert not offers
-        assert conn.execute("SELECT COUNT(*) FROM message_image_jobs").fetchone() == (0,)
+        assert conn.execute("SELECT COUNT(*) FROM message_media_jobs").fetchone() == (0,)
     finally:
         await writer.aclose()
         conn.close()
@@ -650,7 +669,10 @@ async def test_source_claim_is_revoked_before_canonical_update_commit(tmp_path: 
             "INSERT INTO messages(dialog_id,message_id,sent_at,media_kind,media_payload) VALUES(7,8,1,'photo','{}')"
         )
         conn.execute("INSERT INTO message_observations(dialog_id,message_id,observation_order) VALUES(7,8,1)")
-        conn.execute("INSERT INTO message_image_sources VALUES(7,8,99,1,1)")
+        conn.execute(
+            "INSERT INTO message_media_sources(dialog_id,message_id,media_object_kind,media_object_id,observation_order,eligible) "
+            "VALUES(7,8,'photo',99,1,1)"
+        )
     writer = await SQLiteWriter.open(db_path)
     image_scope, cell = await _bind_image_scope(writer, TelegramAuthScope(AUTH_SCOPE_VERSION, 42, 2, 100))
     service = MessageImageService(conn, writer, tmp_path / "images", image_scope, lambda: None)
@@ -710,7 +732,10 @@ async def test_read_retries_when_artifact_is_retired_before_open(  # noqa: PLR09
             "INSERT INTO messages(dialog_id,message_id,sent_at,media_kind,media_payload) VALUES(7,8,1,'photo','{}')"
         )
         conn.execute("INSERT INTO message_observations(dialog_id,message_id,observation_order) VALUES(7,8,1)")
-        conn.execute("INSERT INTO message_image_sources VALUES(7,8,99,1,1)")
+        conn.execute(
+            "INSERT INTO message_media_sources(dialog_id,message_id,media_object_kind,media_object_id,observation_order,eligible) "
+            "VALUES(7,8,'photo',99,1,1)"
+        )
     writer = await SQLiteWriter.open(db_path)
     scope, _ = _image_scope(TelegramAuthScope(AUTH_SCOPE_VERSION, 42, 2, 100))
     directory = tmp_path / "images"
@@ -720,15 +745,16 @@ async def test_read_retries_when_artifact_is_retired_before_open(  # noqa: PLR09
     new = publish_image(directory, 42, new_bytes)
     with write_transaction(conn):
         conn.execute(
-            "INSERT INTO message_image_artifacts VALUES(42,7,8,99,1,?,?,?,?,?)",
-            (old.filename, old.sha256, old.byte_size, 10, 20),
+            "INSERT INTO message_media_artifacts VALUES(42,7,8,'photo',99,1,?,?,?,'image/jpeg',NULL,10,20,?)",
+            (old.filename, old.sha256, old.byte_size, int(time.time()) + 900),
         )
         conn.execute(
-            "INSERT INTO message_image_jobs(account_id,dialog_id,message_id,state,attempt_generation,"
-            "source_generation,photo_id,remaining,setup_remaining) VALUES(42,7,8,'running',1,1,99,2,1)"
+            "INSERT INTO message_media_jobs(account_id,dialog_id,message_id,state,attempt_generation,"
+            "source_generation,media_object_kind,media_object_id,remaining,setup_remaining) "
+            "VALUES(42,7,8,'running',1,1,'photo',99,2,1)"
         )
     started, proceed = threading.Event(), threading.Event()
-    original = service._read_file
+    original = service._read_verified_inline
 
     def delayed(account: int, filename: str, digest: str, size: int) -> bytes | None:
         if filename == old.filename:
@@ -736,7 +762,7 @@ async def test_read_retries_when_artifact_is_retired_before_open(  # noqa: PLR09
             assert proceed.wait(timeout=5)
         return original(account, filename, digest, size)
 
-    monkeypatch.setattr(service, "_read_file", delayed)
+    monkeypatch.setattr(service, "_read_verified_inline", delayed)
     task = asyncio.create_task(service.read(7, 8))
     try:
         assert await asyncio.to_thread(started.wait, 5)
@@ -744,10 +770,10 @@ async def test_read_retries_when_artifact_is_retired_before_open(  # noqa: PLR09
         def replace_artifact(db: sqlite3.Connection) -> None:
             with write_transaction(db):
                 db.execute(
-                    "UPDATE message_image_artifacts SET filename=?,sha256=?,byte_size=?,width=30,height=40",
+                    "UPDATE message_media_artifacts SET filename=?,sha256=?,byte_size=?,width=30,height=40",
                     (new.filename, new.sha256, new.byte_size),
                 )
-                db.execute("UPDATE message_image_jobs SET state='complete'")
+                db.execute("UPDATE message_media_jobs SET state='complete'")
             if retire_old:
                 (directory / "42" / old.filename).unlink()
 

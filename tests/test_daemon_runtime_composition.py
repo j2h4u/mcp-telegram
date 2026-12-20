@@ -12,6 +12,7 @@ from mcp_telegram.daemon import _build_demand_runtime, _HistorySyncRuntime
 from mcp_telegram.delta_sync import DeltaSyncWorker
 from mcp_telegram.demand_composition import DemandCompositionDependencies
 from mcp_telegram.fact_hydration import MessageFactHydrationWorker
+from mcp_telegram.message_images.limits import MediaLimits
 from mcp_telegram.sqlite_writer import SQLiteWriter
 from mcp_telegram.sync_transactions import write_transaction
 from mcp_telegram.sync_worker import FullSyncWorker
@@ -88,6 +89,9 @@ async def test_daemon_runtime_binds_gate_and_verified_account_to_real_local_seed
             ),
             self_profile_cadence=dependencies.self_profile_cadence,
             draft_owner=dependencies.draft_owner,
+            media_limits=MediaLimits(),
+            media_public_base_url=None,
+            media_wait_seconds=8.0,
         )
         history = _HistorySyncRuntime(
             FullSyncWorker(MagicMock(), dependencies.conn, dependencies.shutdown_event, writer=writer),

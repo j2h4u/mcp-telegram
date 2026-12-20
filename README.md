@@ -174,14 +174,13 @@ this work themselves: they return the facts already persisted by the daemon.
 
 ## MCP Tools
 
-There are 26 MCP tools. Successful calls are machine-oriented: agents should
+There are 25 MCP tools. Successful calls are machine-oriented: agents should
 read `structuredContent` for IDs, counts, navigation tokens, coverage, warnings,
-and Telegram-originated content. `get_message_image` additionally returns one native JPEG image when available.
+and Telegram-originated content. `fetch_message_media` additionally returns one native image (JPEG/PNG/WebP <= 4 MiB) when available.
 
 | Tool | Purpose |
 | --- | --- |
-| `prepare_message_image` | Explicitly queue bounded acquisition of one photo. |
-| `get_message_image` | Read a retained photo locally as a native MCP image. |
+| `fetch_message_media` | Explicitly acquire or retrieve any supported Telegram attachment (photo, PDF, document, video, audio, voice, sticker) up to 50 MiB with a temporary HTTPS download link. |
 | `list_dialogs` | List dialogs or summarize the custom-folder structure, with unread, activity, sync, draft, and retained metadata. |
 | `get_folder` | Read a retained native folder definition, version, and coverage without contacting Telegram. |
 | `manage_folder` | Create, update or delete one ordinary folder, including explicit membership and exclusion changes. |

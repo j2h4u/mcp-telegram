@@ -64,7 +64,7 @@ def test_received_body_respects_later_event_and_comparable_version(
         later_media_order = allocate_observation_order(conn) if independent_media else event.observation_order
         if independent_media:
             conn.execute(
-                "UPDATE message_image_sources SET observation_order=? WHERE dialog_id=55 AND message_id=7",
+                "UPDATE message_media_sources SET observation_order=? WHERE dialog_id=55 AND message_id=7",
                 (later_media_order,),
             )
         replace_reaction_aggregates(
@@ -89,7 +89,7 @@ def test_received_body_respects_later_event_and_comparable_version(
         "contact" if independent_media else None,
     )
     assert conn.execute(
-        "SELECT observation_order FROM message_image_sources WHERE dialog_id=55 AND message_id=7"
+        "SELECT observation_order FROM message_media_sources WHERE dialog_id=55 AND message_id=7"
     ).fetchone() == (later_media_order,)
     assert conn.execute("SELECT emoji,count FROM message_reactions WHERE dialog_id=55 AND message_id=7").fetchall() == [
         ("👍", 3)

@@ -40,7 +40,7 @@ class SourceFence:
                     bound_profile_account(conn) != account
                     or current_source(conn, self.dialog_id, self.message_id) != self.source
                     or conn.execute(
-                        "SELECT 1 FROM message_image_jobs WHERE account_id=? AND dialog_id=? AND message_id=? "
+                        "SELECT 1 FROM message_media_jobs WHERE account_id=? AND dialog_id=? AND message_id=? "
                         "AND attempt_generation=? AND source_generation=? AND state IN ('queued','running')",
                         (account, self.dialog_id, self.message_id, self.attempt, self.source.generation),
                     ).fetchone()
@@ -66,7 +66,7 @@ class DurableBudget:
         def spend(conn: sqlite3.Connection) -> bool:
             with write_transaction(conn):
                 result = conn.execute(
-                    "UPDATE message_image_jobs SET remaining=remaining-1, "
+                    "UPDATE message_media_jobs SET remaining=remaining-1, "
                     "setup_remaining=setup_remaining-? WHERE account_id=? AND dialog_id=? AND message_id=? "
                     "AND attempt_generation=? AND state IN ('queued','running') AND remaining>0 "
                     "AND (?=0 OR setup_remaining>0)",
@@ -85,7 +85,7 @@ class DurableBudget:
             with write_transaction(conn):
                 return (
                     conn.execute(
-                        "UPDATE message_image_jobs SET redirect_dc=? WHERE account_id=? AND dialog_id=? AND message_id=? "
+                        "UPDATE message_media_jobs SET redirect_dc=? WHERE account_id=? AND dialog_id=? AND message_id=? "
                         "AND attempt_generation=? AND state IN ('queued','running') AND redirect_dc IS NULL",
                         (dc_id, self.account_id, self.dialog_id, self.message_id, self.attempt),
                     ).rowcount
@@ -100,7 +100,7 @@ class DurableBudget:
             return cast(
                 tuple[int | None] | None,
                 conn.execute(
-                    "SELECT redirect_dc FROM message_image_jobs WHERE account_id=? AND dialog_id=? AND message_id=? "
+                    "SELECT redirect_dc FROM message_media_jobs WHERE account_id=? AND dialog_id=? AND message_id=? "
                     "AND attempt_generation=? AND state IN ('queued','running')",
                     (self.account_id, self.dialog_id, self.message_id, self.attempt),
                 ).fetchone(),

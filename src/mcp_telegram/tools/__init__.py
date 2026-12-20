@@ -29,7 +29,7 @@ from .entity_info import GetEntityInfo, get_entity_info
 from .feedback import SubmitFeedback, submit_feedback
 from .folders import GetFolder, ManageFolder, get_folder, manage_folder
 from .history_request import RequestMessageHistory, request_message_history
-from .message_images import MessageImage, get_message_image, prepare_message_image
+from .message_images import FetchMessageMedia, MessageImage, fetch_message_media
 from .reading import ListMessages, SearchMessages, list_messages, search_messages
 from .scheduled import ManageScheduledMessage, manage_scheduled_message
 from .stats import GetDialogStats, GetUsageStats, get_dialog_stats, get_usage_stats
@@ -44,6 +44,7 @@ from .unread import GetInbox, GetUnreadSummary, get_inbox, get_unread_summary
 __all__ = [
     "TOOL_REGISTRY",
     "DaemonNotRunningError",
+    "FetchMessageMedia",
     "GetDialogStats",
     "GetDraft",
     "GetEntityInfo",
@@ -72,12 +73,12 @@ __all__ = [
     "ToolResult",
     "TraceAccountMessages",
     "daemon_connection",
+    "fetch_message_media",
     "get_dialog_stats",
     "get_draft",
     "get_entity_info",
     "get_folder",
     "get_inbox",
-    "get_message_image",
     "get_my_recent_activity",
     "get_sync_status",
     "get_unread_summary",
@@ -96,7 +97,6 @@ __all__ = [
     "mcp_tool",
     "normalize_output_schema",
     "omit_none_mapping_values",
-    "prepare_message_image",
     "preserve_meaningful_nulls",
     "request_message_history",
     "search_messages",
