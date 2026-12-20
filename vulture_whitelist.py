@@ -176,6 +176,10 @@ TopicCatalogRepository.apply_page  # retained pure page projection transaction t
 TopicCatalogRepository.mark_not_applicable  # account/eligibility fencing tests
 EntityProfileRepository.refresh_state  # repository collection-page fencing assertions
 
+# Production streams artifacts via append_partial/commit_partial; media storage
+# durability, owner, MCP, and download tests call publish_image to seed durable .bin files.
+publish_image
+
 # Pinned Telethon iterator calls this capability cleanup dynamically after FileMigrate.
 _return_exported_sender
 

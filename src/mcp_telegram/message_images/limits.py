@@ -26,7 +26,6 @@ class MediaLimits:
     inline_image_max_bytes: int = INLINE_IMAGE_MAX_BYTES
     chunk_bytes: int = PHOTO_CHUNK_BYTES
     max_setup_attempts: int = MEDIA_MAX_SETUP_ATTEMPTS
-    max_slice_controls: int = MEDIA_MAX_SLICE_CONTROLS
     max_job_retries: int = MEDIA_MAX_JOB_RETRIES
     max_preemptions: int = MEDIA_MAX_PREEMPTIONS
     ttl_seconds: int = MEDIA_DEFAULT_TTL_SECONDS

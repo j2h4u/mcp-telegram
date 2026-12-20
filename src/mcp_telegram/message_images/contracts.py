@@ -5,7 +5,6 @@ from dataclasses import dataclass
 
 from ..image_authorization import ActiveSources, ScopeToken
 
-INLINE_IMAGE_MIME_TYPES: frozenset[str] = frozenset({"image/jpeg", "image/png", "image/webp"})
 _PNG_HEADER = b"\x89PNG\r\n\x1a\n"
 _WEBP_MIN_BYTES = 12
 

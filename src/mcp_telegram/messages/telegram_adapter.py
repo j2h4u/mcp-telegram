@@ -509,11 +509,6 @@ def extract_message_text(msg: object) -> str | None:
     return f"{native}\n{checklist}" if native and checklist else native or checklist or native
 
 
-def _extract_media_fact(msg: object) -> tuple[str | None, str | None]:
-    fact = extract_media_fact(_attr(msg, "media", None))
-    return (None, None) if fact is None else (fact.kind, encode_media_payload(fact))
-
-
 def _extract_edit_date(msg: object) -> int | None:
     edit_date_raw = _attr(msg, "edit_date", None)
     return int(edit_date_raw.timestamp()) if edit_date_raw is not None else None
