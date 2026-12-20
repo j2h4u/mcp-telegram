@@ -527,7 +527,7 @@ async def test_local_read_rechecks_source_after_file_io(  # noqa: PLR0915 - comp
         )
     started = threading.Event()
     proceed = threading.Event()
-    original = service._read_file
+    original = service._read_verified_inline
 
     def delayed(account: int, filename: str, digest: str, size: int) -> bytes | None:
         started.set()
@@ -535,7 +535,7 @@ async def test_local_read_rechecks_source_after_file_io(  # noqa: PLR0915 - comp
             raise TimeoutError("test read did not resume")
         return original(account, filename, digest, size)
 
-    monkeypatch.setattr(service, "_read_file", delayed)
+    monkeypatch.setattr(service, "_read_verified_inline", delayed)
     task = asyncio.create_task(service.read(7, 8))
     try:
         assert await asyncio.to_thread(started.wait, 5)
@@ -754,7 +754,7 @@ async def test_read_retries_when_artifact_is_retired_before_open(  # noqa: PLR09
             "VALUES(42,7,8,'running',1,1,'photo',99,2,1)"
         )
     started, proceed = threading.Event(), threading.Event()
-    original = service._read_file
+    original = service._read_verified_inline
 
     def delayed(account: int, filename: str, digest: str, size: int) -> bytes | None:
         if filename == old.filename:
@@ -762,7 +762,7 @@ async def test_read_retries_when_artifact_is_retired_before_open(  # noqa: PLR09
             assert proceed.wait(timeout=5)
         return original(account, filename, digest, size)
 
-    monkeypatch.setattr(service, "_read_file", delayed)
+    monkeypatch.setattr(service, "_read_verified_inline", delayed)
     task = asyncio.create_task(service.read(7, 8))
     try:
         assert await asyncio.to_thread(started.wait, 5)
