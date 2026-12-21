@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
+from jsonschema import validate
 from mcp.types import ImageContent, TextContent
 
 from mcp_telegram import server
@@ -88,7 +89,11 @@ async def test_fetch_message_media_real_framed_ipc(tmp_path: Path, monkeypatch: 
         metadata = cast(dict[str, object], result.structured_content)
         assert metadata["status"] == "available"
         assert "private" not in str(metadata)
-        assert "download_expires_at" in metadata
+        assert isinstance(metadata["download_expires_at"], str)
+        assert metadata["download_expires_at"].startswith("2023-11-14T")
+        tool = next(item for item in await server.list_tools() if item.name == "fetch_message_media")
+        assert tool.output_schema is not None
+        validate(instance=metadata, schema=tool.output_schema)
     finally:
         listener.close()
         await listener.wait_closed()
