@@ -741,7 +741,7 @@ _REGISTRY: dict[TelegramRpcSource, TelegramRpcConsumerSpec] = {
     TelegramRpcSource.MESSAGE_MEDIA_ACQUISITION: _consumer(
         "Message media acquisition",
         "Acquire one explicitly requested message attachment",
-        _I,
+        _L,
         TelegramFactDomain.MESSAGE_FACTS,
         AcquisitionRole.ENRICHMENT,
         AcquisitionTrigger.DURABLE_BACKLOG,

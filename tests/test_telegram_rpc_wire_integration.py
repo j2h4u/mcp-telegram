@@ -1720,7 +1720,7 @@ def _photo_lease(gate: TelegramRpcGate, budget: _PhotoBudget, attempts: int) -> 
     assert binding is not None and task is not None
     scope = TelegramRpcScope(
         TelegramRpcSource.MESSAGE_MEDIA_ACQUISITION,
-        RpcServiceClass.INTERACTIVE,
+        RpcServiceClass.LIVE_SYNC,
         time.monotonic() + 10,
         task,
         demand_kind=DemandKind.MESSAGE_MEDIA_ACQUISITION,
@@ -1952,7 +1952,7 @@ async def test_photo_permit_reserves_before_physical_claim_and_checks_source(ima
     capability.dialog_id = 11
     scope = TelegramRpcScope(
         TelegramRpcSource.MESSAGE_MEDIA_ACQUISITION,
-        RpcServiceClass.INTERACTIVE,
+        RpcServiceClass.LIVE_SYNC,
         time.monotonic() + 10,
         task,
         demand_kind=DemandKind.MESSAGE_MEDIA_ACQUISITION,

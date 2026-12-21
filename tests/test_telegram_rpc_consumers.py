@@ -272,7 +272,8 @@ def test_durable_demand_order_is_a_literal_complete_contract() -> None:
     assert {
         kind for kind, contract in TELEGRAM_DEMAND_CONTRACTS.items() if contract.execution_mode is ExecutionMode.DURABLE
     } == set(EXPECTED_DURABLE_DEMAND_ORDER)
-    assert demand_contract(DemandKind.MESSAGE_MEDIA_ACQUISITION).service_class is RpcServiceClass.INTERACTIVE
+    assert demand_contract(DemandKind.MESSAGE_MEDIA_ACQUISITION).service_class is RpcServiceClass.LIVE_SYNC
+    assert demand_contract(DemandKind.MESSAGE_MEDIA_ACQUISITION).admission_timeout_seconds >= 60.0
 
 
 def test_hydration_slice_bounds_cover_every_registered_handler_cost() -> None:
