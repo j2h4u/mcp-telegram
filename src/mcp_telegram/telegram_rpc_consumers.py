@@ -211,6 +211,7 @@ class DemandKind(StrEnum):
 RETAINED_DEMAND_KINDS = frozenset({DemandKind.ENTITY_PROFILE_REFRESH})
 
 DURABLE_DEMAND_ORDER: tuple[DemandKind, ...] = (
+    DemandKind.MESSAGE_MEDIA_ACQUISITION,
     DemandKind.SELF_PROFILE_MAINTENANCE,
     DemandKind.ENTITY_PROFILE_REFRESH,
     DemandKind.DELTA_GAP_FILL,
@@ -234,7 +235,6 @@ DURABLE_DEMAND_ORDER: tuple[DemandKind, ...] = (
     DemandKind.READ_RECEIPT_BATCH,
     DemandKind.SCHEDULED_REPAIR,
     DemandKind.SCHEDULED_DISCOVERY,
-    DemandKind.MESSAGE_MEDIA_ACQUISITION,
     DemandKind.DRAFT_SNAPSHOT,
     DemandKind.LINKED_CHAT_REFRESH,
 )
@@ -741,7 +741,7 @@ _REGISTRY: dict[TelegramRpcSource, TelegramRpcConsumerSpec] = {
     TelegramRpcSource.MESSAGE_MEDIA_ACQUISITION: _consumer(
         "Message media acquisition",
         "Acquire one explicitly requested message attachment",
-        _B,
+        _I,
         TelegramFactDomain.MESSAGE_FACTS,
         AcquisitionRole.ENRICHMENT,
         AcquisitionTrigger.DURABLE_BACKLOG,

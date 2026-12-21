@@ -117,6 +117,8 @@ async def _drive_wire(image_wire: _WireHarness, sink: _Writer, ready: asyncio.Ev
 async def test_foreign_four_mebibytes_preserves_aux_lease_across_four_slices(
     image_wire: _WireHarness, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr("mcp_telegram.telegram_image_download.PHOTO_MAX_SLICE_REQUESTS", 2)
+    monkeypatch.setattr("mcp_telegram.telegram_rpc.PHOTO_MAX_SLICE_REQUESTS", 2)
     gate, _, _, main_sink = image_wire
     assert gate.session is not None
     monkeypatch.setattr(gate.session, "get_input_entity", lambda _id: types.InputPeerUser(100, 9))
