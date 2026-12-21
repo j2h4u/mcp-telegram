@@ -32,6 +32,7 @@ from mcp_telegram.telegram_rpc_scheduler import RPC_SOURCE_SERVICE_CLASS
 from mcp_telegram.transcription_hydration import TranscriptionHydrationHandler
 
 EXPECTED_DURABLE_DEMAND_ORDER = (
+    DemandKind.MESSAGE_MEDIA_ACQUISITION,
     DemandKind.SELF_PROFILE_MAINTENANCE,
     DemandKind.ENTITY_PROFILE_REFRESH,
     DemandKind.DELTA_GAP_FILL,
@@ -55,7 +56,6 @@ EXPECTED_DURABLE_DEMAND_ORDER = (
     DemandKind.READ_RECEIPT_BATCH,
     DemandKind.SCHEDULED_REPAIR,
     DemandKind.SCHEDULED_DISCOVERY,
-    DemandKind.MESSAGE_MEDIA_ACQUISITION,
     DemandKind.DRAFT_SNAPSHOT,
     DemandKind.LINKED_CHAT_REFRESH,
 )
@@ -272,6 +272,7 @@ def test_durable_demand_order_is_a_literal_complete_contract() -> None:
     assert {
         kind for kind, contract in TELEGRAM_DEMAND_CONTRACTS.items() if contract.execution_mode is ExecutionMode.DURABLE
     } == set(EXPECTED_DURABLE_DEMAND_ORDER)
+    assert demand_contract(DemandKind.MESSAGE_MEDIA_ACQUISITION).service_class is RpcServiceClass.INTERACTIVE
 
 
 def test_hydration_slice_bounds_cover_every_registered_handler_cost() -> None:

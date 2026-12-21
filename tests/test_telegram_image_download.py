@@ -13,6 +13,7 @@ from telethon.tl import functions, types
 from mcp_telegram.telegram_image_download import (
     MEDIA_ABSOLUTE_MAX_BYTES,
     PHOTO_CHUNK_BYTES,
+    PHOTO_MAX_SLICE_REQUESTS,
     PhotoLocator,
     PhotoUnsupportedError,
     iter_photo_chunks,
@@ -92,16 +93,20 @@ def _logs() -> dict[str, Logger]:
 
 @pytest.mark.asyncio
 async def test_real_iterator_bounded_slice_and_resume() -> None:
-    size = 2 * PHOTO_CHUNK_BYTES + 3
+    size = PHOTO_MAX_SLICE_REQUESTS * PHOTO_CHUNK_BYTES + 3
     locator = _locator(size)
-    dispatch = _Dispatch([_file(b"a" * PHOTO_CHUNK_BYTES), _file(b"b" * PHOTO_CHUNK_BYTES), _file(b"end")])
+    dispatch = _Dispatch([_file(b"a" * PHOTO_CHUNK_BYTES)] * PHOTO_MAX_SLICE_REQUESTS + [_file(b"end")])
     first = [chunk async for chunk in iter_photo_chunks(locator, offset=0, dispatch=dispatch, log=_logs())]
     second = [
         chunk
-        async for chunk in iter_photo_chunks(locator, offset=2 * PHOTO_CHUNK_BYTES, dispatch=dispatch, log=_logs())
+        async for chunk in iter_photo_chunks(
+            locator, offset=PHOTO_MAX_SLICE_REQUESTS * PHOTO_CHUNK_BYTES, dispatch=dispatch, log=_logs()
+        )
     ]
-    assert [len(part) for part in first + second] == [PHOTO_CHUNK_BYTES, PHOTO_CHUNK_BYTES, 3]
-    assert [request[0] for request in dispatch.requests] == [0, PHOTO_CHUNK_BYTES, 2 * PHOTO_CHUNK_BYTES]
+    assert [len(part) for part in first + second] == [PHOTO_CHUNK_BYTES] * PHOTO_MAX_SLICE_REQUESTS + [3]
+    assert [request[0] for request in dispatch.requests] == [
+        index * PHOTO_CHUNK_BYTES for index in range(PHOTO_MAX_SLICE_REQUESTS + 1)
+    ]
     assert all(request[1] == PHOTO_CHUNK_BYTES and not request[2] for request in dispatch.requests)
     assert all(
         request[3] == bytes(cast(types.InputPhotoFileLocation, locator.location)) for request in dispatch.requests
@@ -111,14 +116,23 @@ async def test_real_iterator_bounded_slice_and_resume() -> None:
 
 @pytest.mark.asyncio
 async def test_real_iterator_migration_retries_through_callback_and_counts_request() -> None:
-    dispatch = _Dispatch([errors.FileMigrateError(None, capture=5), _file(b"a" * PHOTO_CHUNK_BYTES), _file(b"x")])
+    dispatch = _Dispatch(
+        [errors.FileMigrateError(None, capture=5)]
+        + [_file(b"a" * PHOTO_CHUNK_BYTES)] * (PHOTO_MAX_SLICE_REQUESTS - 1)
+        + [_file(b"x")]
+    )
     chunks = [
         chunk
-        async for chunk in iter_photo_chunks(_locator(PHOTO_CHUNK_BYTES + 1), offset=0, dispatch=dispatch, log=_logs())
+        async for chunk in iter_photo_chunks(
+            _locator(PHOTO_MAX_SLICE_REQUESTS * PHOTO_CHUNK_BYTES + 1), offset=0, dispatch=dispatch, log=_logs()
+        )
     ]
-    assert len(chunks) == 1 and len(chunks[0]) == PHOTO_CHUNK_BYTES
+    assert len(chunks) == PHOTO_MAX_SLICE_REQUESTS - 1
+    assert all(len(chunk) == PHOTO_CHUNK_BYTES for chunk in chunks)
     assert dispatch.destinations == [5]
-    assert [request[0] for request in dispatch.requests] == [0, 0]
+    assert [request[0] for request in dispatch.requests] == [0] + [
+        index * PHOTO_CHUNK_BYTES for index in range(PHOTO_MAX_SLICE_REQUESTS - 1)
+    ]
 
 
 @pytest.mark.asyncio
@@ -161,13 +175,18 @@ async def test_cdn_redirect_is_rejected_before_vendor_cdn_handling() -> None:
 
 @pytest.mark.asyncio
 async def test_second_call_migration_stops_slice_without_losing_first_chunk() -> None:
-    dispatch = _Dispatch([_file(b"a" * PHOTO_CHUNK_BYTES), errors.FileMigrateError(None, capture=5)])
+    dispatch = _Dispatch(
+        [_file(b"a" * PHOTO_CHUNK_BYTES)] * (PHOTO_MAX_SLICE_REQUESTS - 1) + [errors.FileMigrateError(None, capture=5)]
+    )
     chunks = [
         chunk
-        async for chunk in iter_photo_chunks(_locator(PHOTO_CHUNK_BYTES + 1), offset=0, dispatch=dispatch, log=_logs())
+        async for chunk in iter_photo_chunks(
+            _locator(PHOTO_MAX_SLICE_REQUESTS * PHOTO_CHUNK_BYTES), offset=0, dispatch=dispatch, log=_logs()
+        )
     ]
-    assert len(chunks) == 1 and len(chunks[0]) == PHOTO_CHUNK_BYTES
-    assert dispatch.destinations == [5] and len(dispatch.requests) == 2
+    assert len(chunks) == PHOTO_MAX_SLICE_REQUESTS - 1
+    assert all(len(chunk) == PHOTO_CHUNK_BYTES for chunk in chunks)
+    assert dispatch.destinations == [5] and len(dispatch.requests) == PHOTO_MAX_SLICE_REQUESTS
 
 
 @pytest.mark.asyncio

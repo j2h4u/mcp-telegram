@@ -344,7 +344,7 @@ async def iter_photo_chunks(
     log: dict[str, Logger],
     max_bytes: int = MEDIA_ABSOLUTE_MAX_BYTES,
 ) -> AsyncIterator[bytes]:
-    """Run one two-request slice using Telethon's pinned iterator."""
+    """Run one bounded slice using Telethon's pinned iterator."""
     _validate_locator(locator, offset, max_bytes=max_bytes)
     facade = _PhotoIteratorFacade(locator, dispatch, log)
     iterator = cast("TelegramClient", cast(object, facade)).iter_download(
