@@ -179,6 +179,34 @@ class UpdateIntakeQueue(asyncio.Queue[object]):
         return item
 
 
+def _pts_bearing(item: object, entry: object) -> bool:
+    info = PtsInfo.from_update(item)
+    return info is not None and info.entry == entry
+
+
+def _dropped_ids(items: list[object], emitted_ids: set[int], entry: object) -> set[int]:
+    return {id(item) for item in items if id(item) not in emitted_ids and _pts_bearing(item, entry)}
+
+
+def recover_difference_other_updates(diff: object, emitted: list[object], entry: object) -> None:
+    """Restore PTS-bearing ``other_updates`` the vendor box suppressed while the difference was active.
+
+    The vendor applies ``other_updates`` through the ordinary PTS filter before it ends the active
+    difference, so every update of this entry is dropped as "its difference is being fetched".
+    Those updates are authoritative server facts (deletions, edits, read cursors); keep them in
+    server order ahead of the synthesized ``new_messages`` updates.
+    """
+    other = getattr(diff, "other_updates", None)
+    items = cast(list[object], other) if isinstance(other, list) else []
+    emitted_ids = {id(item) for item in emitted}
+    keep = emitted_ids | _dropped_ids(items, emitted_ids, entry)
+    if keep == emitted_ids:
+        return
+    ordered = [item for item in items if id(item) in keep]
+    ordered_ids = {id(item) for item in ordered}
+    emitted[:] = ordered + [item for item in emitted if id(item) not in ordered_ids]
+
+
 class GateMessageBox(MessageBox):
     """Only delay requests; vendor ordering, gaps and fatal errors stay unchanged."""
 
@@ -370,6 +398,8 @@ class GateMessageBox(MessageBox):
             tuple[list[object], list[object], list[object]] | None, super().apply_difference(diff, chat_hashes)
         )
         if result is not None:
+            if isinstance(diff, (types.updates.Difference, types.updates.DifferenceSlice)):
+                recover_difference_other_updates(diff, result[0], ENTRY_ACCOUNT)
             self.observe_recovery_updates(result[0], "account", "recovery")
             self._associate_update_traces(sequence, result[0])
         return result
@@ -383,6 +413,9 @@ class GateMessageBox(MessageBox):
             super().apply_channel_difference(request, diff, chat_hashes),
         )
         if result is not None:
+            channel_id = getattr(getattr(request, "channel", None), "channel_id", None)
+            if isinstance(diff, types.updates.ChannelDifference) and isinstance(channel_id, int):
+                recover_difference_other_updates(diff, result[0], channel_id)
             self.observe_recovery_updates(result[0], "channel", "recovery")
             self._associate_update_traces(sequence, result[0])
         return result
