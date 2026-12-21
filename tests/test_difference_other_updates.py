@@ -3,6 +3,7 @@
 from datetime import UTC, datetime, timedelta
 from typing import Protocol, cast
 
+import pytest
 from telethon import types
 from telethon._updates import ChannelState, MessageBox, SessionState
 from telethon._updates.messagebox import ENTRY_ACCOUNT
@@ -52,7 +53,8 @@ def _cache() -> object:
     return EntityCache()
 
 
-def test_difference_recovers_account_delete_and_read_updates_in_server_order() -> None:
+@pytest.mark.asyncio
+async def test_difference_recovers_account_delete_and_read_updates_in_server_order() -> None:
     box = _box()
     box.try_begin_get_diff(ENTRY_ACCOUNT, "offline fixture")
     deletion = types.UpdateDeleteMessages([349147, 349156, 349160], 762867, 0)
@@ -76,7 +78,8 @@ def test_difference_recovers_account_delete_and_read_updates_in_server_order() -
     assert len(updates) == 3
 
 
-def test_difference_slice_recovers_account_other_updates() -> None:
+@pytest.mark.asyncio
+async def test_difference_slice_recovers_account_other_updates() -> None:
     box = _box()
     box.try_begin_get_diff(ENTRY_ACCOUNT, "offline fixture")
     deletion = types.UpdateDeleteMessages([349146], 762867, 0)
@@ -95,7 +98,8 @@ def test_difference_slice_recovers_account_other_updates() -> None:
     assert result[0] == [deletion]
 
 
-def test_difference_does_not_duplicate_updates_the_vendor_already_emitted() -> None:
+@pytest.mark.asyncio
+async def test_difference_does_not_duplicate_updates_the_vendor_already_emitted() -> None:
     box = _box()
     box.try_begin_get_diff(ENTRY_ACCOUNT, "offline fixture")
     unrelated = types.UpdateUserStatus(55, types.UserStatusOnline(DATE))
@@ -115,7 +119,8 @@ def test_difference_does_not_duplicate_updates_the_vendor_already_emitted() -> N
     assert result[0] == [unrelated, deletion]
 
 
-def test_channel_difference_recovers_channel_delete_updates() -> None:
+@pytest.mark.asyncio
+async def test_channel_difference_recovers_channel_delete_updates() -> None:
     for final in (False, True):
         box = _box()
         box.try_begin_get_diff(CHANNEL_ID, "offline fixture")
