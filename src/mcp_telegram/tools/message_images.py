@@ -173,9 +173,10 @@ async def fetch_message_media(args: FetchMessageMedia) -> ToolResult:
             byte_size = payload.get("byte_size")
             expected_size = byte_size if type(byte_size) is int else None
             _image, mime = decode_image(encoded, response.get("image_mime_type"), expected_size=expected_size)
+            projected = structured_result(payload).structured_content
             return ToolResult(
                 content=[ImageContent(type="image", data=cast(str, encoded), mime_type=mime)],
-                structured_content=payload,
+                structured_content=projected,
             )
         if encoded is not None:
             raise ValueError("unexpected image payload")
