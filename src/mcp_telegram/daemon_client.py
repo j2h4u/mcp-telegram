@@ -447,8 +447,12 @@ class DaemonConnection:
         limit: int | None = None,
         dialog_type: str | None = None,
         exclude_self: bool = False,
+        unread_only: bool = False,
         last_message_since_utc: int | None = None,
         last_message_until_utc: int | None = None,
+        first_message_since_utc: int | None = None,
+        first_message_until_utc: int | None = None,
+        last_message_direction: str | None = None,
         navigation: str | None = None,
         order: str | None = None,
     ) -> dict:
@@ -473,6 +477,9 @@ class DaemonConnection:
                     ("dialog_type", dialog_type),
                     ("last_message_since_utc", last_message_since_utc),
                     ("last_message_until_utc", last_message_until_utc),
+                    ("first_message_since_utc", first_message_since_utc),
+                    ("first_message_until_utc", first_message_until_utc),
+                    ("last_message_direction", last_message_direction),
                     ("navigation", navigation),
                     ("order", order),
                 )
@@ -481,6 +488,8 @@ class DaemonConnection:
         )
         if exclude_self:
             payload["exclude_self"] = True
+        if unread_only:
+            payload["unread_only"] = True
         return await self.request(payload)
 
     async def list_folders(self) -> dict:
