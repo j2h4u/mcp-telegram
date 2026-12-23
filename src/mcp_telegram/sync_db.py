@@ -39,7 +39,8 @@ _REMOVE_PROFILE_STORIES_MIGRATION = 112
 _HISTORY_RECEIPTS_MIGRATION = 113
 _RECENT_HISTORY_MIGRATION = 114
 _MESSAGE_MEDIA_MIGRATION = 115
-_CURRENT_SCHEMA_VERSION = _MESSAGE_MEDIA_MIGRATION
+_DIALOG_MESSAGE_BOUNDS_MIGRATION = 116
+_CURRENT_SCHEMA_VERSION = _DIALOG_MESSAGE_BOUNDS_MIGRATION
 _TODO_MEDIA_MIGRATION = 103
 _RICH_COMPOSITION_MIGRATION = 102
 _TOPIC_ATTRIBUTION_CORRECTION_MIGRATION = 101
@@ -5168,7 +5169,81 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:  # noqa: PLR0915
     current = _apply_migration_113(conn, current)
     current = _apply_migration_114(conn, current)
     current = _apply_migration_115(conn, current)
+    current = _apply_migration_116(conn, current)
     logger.info("sync_db migrations applied through version %d", _CURRENT_SCHEMA_VERSION)
+
+
+_DIALOG_MESSAGE_BOUNDS_REFRESH_SQL = (
+    "INSERT INTO dialog_message_bounds(dialog_id,first_message_at,latest_message_id,latest_sent_at,latest_out) "
+    "SELECT {dialog_id},"
+    "(SELECT f.sent_at FROM messages f WHERE f.dialog_id={dialog_id} AND f.is_deleted=0 ORDER BY f.sent_at ASC LIMIT 1),"
+    'l.message_id,l.sent_at,l."out" '
+    'FROM (SELECT message_id,sent_at,"out" FROM messages WHERE dialog_id={dialog_id} AND is_deleted=0 '
+    "ORDER BY message_id DESC LIMIT 1) l"
+)
+
+
+def _dialog_message_bounds_recompute_trigger(name: str, event: str, row: str) -> str:
+    refresh = _DIALOG_MESSAGE_BOUNDS_REFRESH_SQL.format(dialog_id=f"{row}.dialog_id")
+    return (
+        f"CREATE TRIGGER {name} {event} BEGIN "
+        f"DELETE FROM dialog_message_bounds WHERE dialog_id={row}.dialog_id; {refresh}; END"
+    )
+
+
+def _apply_migration_116(conn: sqlite3.Connection, current: int) -> int:
+    """Maintain first/latest retained message bounds per dialog for list_dialogs."""
+    if _CURRENT_SCHEMA_VERSION < _DIALOG_MESSAGE_BOUNDS_MIGRATION:
+        return current
+    return _apply_migration(
+        conn,
+        current,
+        _DIALOG_MESSAGE_BOUNDS_MIGRATION,
+        [
+            (
+                "CREATE TABLE dialog_message_bounds ("
+                "dialog_id INTEGER PRIMARY KEY, "
+                "first_message_at INTEGER NOT NULL, "
+                "latest_message_id INTEGER NOT NULL, "
+                "latest_sent_at INTEGER NOT NULL, "
+                "latest_out INTEGER NOT NULL CHECK(latest_out IN (0,1))"
+                ") WITHOUT ROWID"
+            ),
+            (
+                "INSERT INTO dialog_message_bounds(dialog_id,first_message_at,latest_message_id,latest_sent_at,latest_out) "
+                "WITH all_dialogs AS (SELECT dialog_id FROM dialogs UNION SELECT dialog_id FROM synced_dialogs), "
+                "bounds AS (SELECT d.dialog_id AS dialog_id, "
+                "(SELECT m.sent_at FROM messages m WHERE m.dialog_id=d.dialog_id AND m.is_deleted=0 "
+                "ORDER BY m.sent_at ASC LIMIT 1) AS first_message_at, "
+                "(SELECT m.message_id FROM messages m WHERE m.dialog_id=d.dialog_id AND m.is_deleted=0 "
+                "ORDER BY m.message_id DESC LIMIT 1) AS latest_message_id FROM all_dialogs d) "
+                'SELECT b.dialog_id,b.first_message_at,b.latest_message_id,m.sent_at,m."out" '
+                "FROM bounds b JOIN messages m ON m.dialog_id=b.dialog_id AND m.message_id=b.latest_message_id "
+                "WHERE b.first_message_at IS NOT NULL"
+            ),
+            (
+                "CREATE TRIGGER dialog_message_bounds_insert AFTER INSERT ON messages WHEN NEW.is_deleted=0 BEGIN "
+                "INSERT INTO dialog_message_bounds(dialog_id,first_message_at,latest_message_id,latest_sent_at,latest_out) "
+                'VALUES(NEW.dialog_id,NEW.sent_at,NEW.message_id,NEW.sent_at,NEW."out") '
+                "ON CONFLICT(dialog_id) DO UPDATE SET "
+                "first_message_at=MIN(first_message_at,excluded.first_message_at), "
+                "latest_sent_at=CASE WHEN excluded.latest_message_id>=latest_message_id "
+                "THEN excluded.latest_sent_at ELSE latest_sent_at END, "
+                "latest_out=CASE WHEN excluded.latest_message_id>=latest_message_id "
+                "THEN excluded.latest_out ELSE latest_out END, "
+                "latest_message_id=MAX(latest_message_id,excluded.latest_message_id); END"
+            ),
+            _dialog_message_bounds_recompute_trigger(
+                "dialog_message_bounds_update",
+                'AFTER UPDATE OF is_deleted,sent_at,"out" ON messages WHEN OLD.is_deleted IS NOT NEW.is_deleted '
+                'OR OLD.sent_at IS NOT NEW.sent_at OR OLD."out" IS NOT NEW."out"',
+                "NEW",
+            ),
+            _dialog_message_bounds_recompute_trigger(
+                "dialog_message_bounds_delete", "AFTER DELETE ON messages WHEN OLD.is_deleted=0", "OLD"
+            ),
+        ],
+    )
 
 
 def _apply_migration_115(conn: sqlite3.Connection, current: int) -> int:

@@ -126,7 +126,17 @@ def test_migration_retains_rich_facts_and_only_normalizes_recognizable_todo(
                 ).fetchall(),
             )
         }
-        assert before | {"history_receipts_message_delete", "history_receipts_message_deleted"} == after
+        assert (
+            before
+            | {
+                "history_receipts_message_delete",
+                "history_receipts_message_deleted",
+                "dialog_message_bounds_insert",
+                "dialog_message_bounds_update",
+                "dialog_message_bounds_delete",
+            }
+            == after
+        )
 
 
 @pytest.mark.asyncio

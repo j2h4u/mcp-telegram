@@ -616,6 +616,22 @@ class _SearchMessagesRequest:
 
 
 _DIRECTORY_PAGE_LIMIT = 500
+_TIME_DIRECTORY_ORDERS = (
+    "last_message_at_asc",
+    "last_message_at_desc",
+    "first_message_at_asc",
+    "first_message_at_desc",
+)
+_DIRECTORY_PAGE_KEYS = (
+    "navigation",
+    "dialog_type",
+    "last_message_since_utc",
+    "last_message_until_utc",
+    "first_message_since_utc",
+    "first_message_until_utc",
+    "last_message_direction",
+    "order",
+)
 
 
 @dataclass(frozen=True)
@@ -664,6 +680,9 @@ class DirectoryRequest:
     exclude_self: bool
     last_message_since_utc: int | None
     last_message_until_utc: int | None
+    first_message_since_utc: int | None
+    first_message_until_utc: int | None
+    last_message_direction: str | None
     order: str | None
     paged: bool
 
@@ -933,6 +952,9 @@ class ReadingService:
             exclude_self=cast(bool, req.get("exclude_self", False)),
             last_message_since_utc=cast(int | None, req.get("last_message_since_utc")),
             last_message_until_utc=cast(int | None, req.get("last_message_until_utc")),
+            first_message_since_utc=cast(int | None, req.get("first_message_since_utc")),
+            first_message_until_utc=cast(int | None, req.get("first_message_until_utc")),
+            last_message_direction=cast(str | None, req.get("last_message_direction")),
             order=cast(str | None, req.get("order")),
             paged=paged,
         )
@@ -1740,6 +1762,8 @@ class ReadingService:
             "type": row["type"],
             "topic_capability": row["topic_capability"],
             "last_message_at": row["last_message_at"],
+            "first_message_at": _object_to_int_or_none(row.get("first_message_at")),
+            "last_message_direction": _object_to_str_or_none(row.get("last_message_direction")),
             "archived": None if row["archived"] is None else bool(row["archived"]),
             # Telegram-authoritative dialog fact. NULL means this snapshot has
             # not observed a count; never infer it from local message rows.
@@ -3914,8 +3938,14 @@ class ReadingService:
 
     @staticmethod
     def _directory_order_error(req: dict) -> dict | None:
-        if req.get("order") is not None and req["order"] not in ("last_message_at_asc", "last_message_at_desc"):
+        if req.get("order") is not None and req["order"] not in _TIME_DIRECTORY_ORDERS:
             return {"ok": False, "error": "invalid_input", "message": "Unknown directory order."}
+        if req.get("last_message_direction") not in (None, "incoming", "outgoing"):
+            return {
+                "ok": False,
+                "error": "invalid_input",
+                "message": "last_message_direction must be incoming or outgoing.",
+            }
         return None
 
     @staticmethod
@@ -3925,16 +3955,27 @@ class ReadingService:
             return error
         if req.get("limit") is not None and not 1 <= req["limit"] <= _DIRECTORY_PAGE_LIMIT:
             return {"ok": False, "error": "invalid_input", "message": "limit must be between 1 and 500."}
-        lower, upper = req.get("last_message_since_utc"), req.get("last_message_until_utc")
-        if lower is not None and upper is not None and lower > upper:
+        if any(ReadingService._directory_bounds_reversed(req, prefix) for prefix in ("last_message", "first_message")):
             return {"ok": False, "error": "invalid_input", "message": "Time bounds must not be reversed."}
         if req.get("folder_id") is not None and req["folder_id"] < 0:
             return {"ok": False, "error": "invalid_input", "message": "folder_id must be nonnegative."}
         return None
 
     @staticmethod
+    def _directory_bounds_reversed(req: dict, prefix: str) -> bool:
+        lower, upper = req.get(f"{prefix}_since_utc"), req.get(f"{prefix}_until_utc")
+        return lower is not None and upper is not None and lower > upper
+
+    @staticmethod
     def _directory_integer_error(req: dict) -> dict | None:
-        for key in ("folder_id", "last_message_since_utc", "last_message_until_utc", "limit"):
+        for key in (
+            "folder_id",
+            "last_message_since_utc",
+            "last_message_until_utc",
+            "first_message_since_utc",
+            "first_message_until_utc",
+            "limit",
+        ):
             if req.get(key) is not None and type(req[key]) is not int:
                 return {"ok": False, "error": "invalid_input", "message": f"{key} must be an integer."}
         return None
@@ -3996,6 +4037,9 @@ class ReadingService:
             req.exclude_self,
             req.last_message_since_utc,
             req.last_message_until_utc,
+            req.first_message_since_utc,
+            req.first_message_until_utc,
+            req.last_message_direction,
             ReadingService._directory_order(req),
         ]
         return hashlib.sha256(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
@@ -4069,6 +4113,14 @@ class ReadingService:
     def _directory_order(req: DirectoryRequest) -> str:
         return req.order or ("last_message_at_desc" if req.folder_id is not None else "dialog_id_asc")
 
+    @staticmethod
+    def _directory_order_column(req: DirectoryRequest) -> str:
+        return (
+            "first_message_at"
+            if ReadingService._directory_order(req).startswith("first_message_at_")
+            else "last_message_at"
+        )
+
     def _directory_account_coverage(self, conn: sqlite3.Connection, account: int, directory: dict) -> dict[str, object]:
         result = self._scheduled_account_coverage(conn, account_id=account, directory_coverage=directory)
         if not isinstance(result, dict):
@@ -4124,7 +4176,7 @@ class ReadingService:
         examined = None
         for row in candidates:
             dialog_id = _object_to_int(row["dialog_id"])
-            examined = (dialog_id, _object_to_int_or_none(row["last_message_at"]))
+            examined = (dialog_id, _object_to_int_or_none(row[ReadingService._directory_order_column(req)]))
             item = selected_by_id.get(dialog_id)
             if item is None or not ReadingService._directory_page_matches(
                 req, row, identities[dialog_id], folders, archived, account
@@ -4164,13 +4216,21 @@ class ReadingService:
             return False
         if not ReadingService._directory_time_matches(req, row):
             return False
+        if req.last_message_direction is not None and row["last_message_direction"] != req.last_message_direction:
+            return False
         return ReadingService._directory_folder_matches(req.folder_id, dialog_id, folders, archived)
 
     @staticmethod
     def _directory_time_matches(req: DirectoryRequest, row: Mapping[str, object]) -> bool:
-        value = _object_to_int_or_none(row["last_message_at"])
-        lower = cast(int | None, req.last_message_since_utc)
-        upper = cast(int | None, req.last_message_until_utc)
+        return ReadingService._within_bounds(
+            row["last_message_at"], req.last_message_since_utc, req.last_message_until_utc
+        ) and ReadingService._within_bounds(
+            row["first_message_at"], req.first_message_since_utc, req.first_message_until_utc
+        )
+
+    @staticmethod
+    def _within_bounds(raw_value: object, lower: int | None, upper: int | None) -> bool:
+        value = _object_to_int_or_none(raw_value)
         return not (
             (lower is not None and (value is None or value < lower))
             or (upper is not None and (value is None or value >= upper))
@@ -4324,11 +4384,7 @@ class ReadingService:
     @staticmethod
     def _is_dialogs_page(req: dict) -> bool:
         return (
-            any(
-                req.get(key) is not None
-                for key in ("navigation", "dialog_type", "last_message_since_utc", "last_message_until_utc", "order")
-            )
-            or req.get("exclude_self", False) is not False
+            any(req.get(key) is not None for key in _DIRECTORY_PAGE_KEYS) or req.get("exclude_self", False) is not False
         )
 
     def _list_dialogs_sync(self, conn: sqlite3.Connection, req: DirectoryRequest | DirectoryRejectedRequest) -> dict:

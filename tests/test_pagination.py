@@ -325,3 +325,23 @@ class TestAccountTraceDecodeValidation:
         )
         with pytest.raises(ValueError, match="sent_before"):
             decode_account_trace_navigation(token, context)
+
+
+@pytest.mark.parametrize("order", ["first_message_at_asc", "first_message_at_desc"])
+def test_dialog_directory_navigation_accepts_first_message_orders(order: str) -> None:
+    from mcp_telegram.pagination import (
+        DialogDirectoryNavigationToken,
+        decode_dialog_directory_navigation,
+        encode_dialog_directory_navigation,
+    )
+
+    token = DialogDirectoryNavigationToken(
+        account_id=42,
+        fingerprint="a" * 64,
+        last_dialog_id=10,
+        upper_dialog_id=100,
+        order=order,
+        last_message_at=1_700_000_000,
+    )
+    encoded = encode_dialog_directory_navigation(token)
+    assert decode_dialog_directory_navigation(encoded) == token
