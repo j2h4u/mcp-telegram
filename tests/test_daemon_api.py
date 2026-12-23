@@ -51,6 +51,8 @@ from mcp_telegram.runtime_observations import RuntimeObservationSink, record_run
 from mcp_telegram.sqlite_writer import SQLiteWriter
 from mcp_telegram.sync_db import (
     _DIALOG_FACT_OBSERVATIONS_DDL,
+    _DRAFT_CURRENT_DDL,
+    _DRAFT_SYNC_STATE_DDL,
     _RUNTIME_OBSERVATIONS_V54_DDL,
     _apply_migration_84,
     _apply_migrations,
@@ -1018,9 +1020,15 @@ def _make_db(*, with_fts: bool = False, with_entities: bool = False, db_path: Pa
 def _make_db_with_dialogs(
     *, with_fts: bool = False, with_entities: bool = False, db_path: Path | None = None
 ) -> sqlite3.Connection:
-    """_make_db() + dialogs table + 4 indexes (Phase 40 schema v17)."""
+    """_make_db() + dialogs table + 4 indexes (Phase 40 schema v17).
+
+    The draft projection uses the current DDL: list_dialogs reads draft coverage,
+    and a hand-written subset would diverge from the columns that code selects.
+    """
     conn = _make_db(with_fts=with_fts, with_entities=with_entities, db_path=db_path)
     conn.execute(_DIALOG_FACT_OBSERVATIONS_DDL)
+    conn.execute(_DRAFT_CURRENT_DDL)
+    conn.execute(_DRAFT_SYNC_STATE_DDL)
     conn.execute(
         "CREATE TABLE IF NOT EXISTS dialog_message_bounds ("
         "dialog_id INTEGER PRIMARY KEY, first_message_at INTEGER NOT NULL, "

@@ -2129,8 +2129,11 @@ class DaemonAPIServer:
 
     @staticmethod
     def _directory_audit_requested(req: dict[str, object]) -> bool:
-        return any(req.get(key) is not None for key in _DIRECTORY_AUDIT_KEYS) or (
-            req.get("exclude_self") is not None and req.get("exclude_self") is not False
+        return (
+            any(req.get(key) is not None for key in _DIRECTORY_AUDIT_KEYS)
+            or (req.get("exclude_self") is not None and req.get("exclude_self") is not False)
+            or (req.get("unread_only") is not None and req.get("unread_only") is not False)
+            or req.get("message_state") == "draft"
         )
 
     @staticmethod

@@ -96,7 +96,18 @@ def _canonical_catalog(*, dialogs: list[dict[str, object]] | None = None) -> dic
         "data": {
             "dialogs": [] if dialogs is None else dialogs,
             "snapshot_age_h": None,
+            "directory_coverage": {
+                "status": "never",
+                "publication_generation": None,
+                "observation_started_at": None,
+                "age_seconds": None,
+                "refresh_status": "pending",
+                "reason": None,
+                "lookup_complete": False,
+                "lookup_fresh": False,
+            },
             "scheduled_coverage": {"state": "unknown", "account_id": None},
+            "draft_coverage": {"state": "unknown", "account_id": None, "reason": "draft_sync_not_observed"},
             "bootstrap_pending": False,
             "scope": "all",
             "folder_snapshot": {
@@ -182,11 +193,35 @@ async def test_list_topics_saved_messages_action_is_specific() -> None:
     assert "Retry ListTopics" not in _error_text(result)
 
 
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("bootstrap_pending", 0),
+        ("directory_coverage", "unknown"),
+        ("scheduled_coverage", []),
+        ("draft_coverage", None),
+    ],
+)
 @pytest.mark.asyncio
-async def test_list_dialogs_rejects_malformed_top_level_catalog() -> None:
+async def test_list_dialogs_rejects_malformed_top_level_catalog(field: str, value: object) -> None:
+    response = _canonical_catalog()
+    cast(dict[str, object], response["data"])[field] = value
+
+    with _patched_daemon(response):
+        result = await list_dialogs(ListDialogs())
+
+    assert result.is_error is True
+    assert result.structured_content is None
+    assert "daemon_protocol_error" in _error_text(result)
+
+
+@pytest.mark.parametrize("missing", ["scope", "directory_coverage", "scheduled_coverage", "draft_coverage"])
+@pytest.mark.asyncio
+async def test_list_dialogs_rejects_missing_top_level_catalog_field(missing: str) -> None:
+    """The daemon ships with this worker, so an absent receipt is a broken contract, never a default."""
     response = _canonical_catalog()
     data = cast(dict[str, object], response["data"])
-    data["bootstrap_pending"] = 0
+    del data[missing]
 
     with _patched_daemon(response):
         result = await list_dialogs(ListDialogs())
@@ -197,17 +232,49 @@ async def test_list_dialogs_rejects_malformed_top_level_catalog() -> None:
 
 
 @pytest.mark.asyncio
-async def test_list_dialogs_rejects_missing_top_level_catalog_field() -> None:
-    response = _canonical_catalog()
-    data = cast(dict[str, object], response["data"])
-    del data["scope"]
+async def test_list_dialogs_reports_draft_summary_as_the_daemon_sent_it() -> None:
+    from jsonschema import validate
 
+    from mcp_telegram.tools import TOOL_REGISTRY
+    from mcp_telegram.tools._base import omit_none_mapping_values
+
+    drafted, read, unobserved = _make_dialog_dict(), _make_dialog_dict(), _make_dialog_dict()
+    drafted.update(has_draft=True, draft_count=2, draft_updated_at=1798040259)
+    read.update(has_draft=False, draft_count=0)
+    response = _canonical_catalog(dialogs=[drafted, read, unobserved])
+    data = cast(dict[str, object], response["data"])
+    data["draft_coverage"] = {
+        "state": "complete",
+        "account_id": 42,
+        "status": "ready",
+        "reason": None,
+        "observation_completed_at": 500,
+    }
     with _patched_daemon(response):
         result = await list_dialogs(ListDialogs())
 
-    assert result.is_error is True
-    assert result.structured_content is None
-    assert "daemon_protocol_error" in _error_text(result)
+    assert result.is_error is False
+    payload = cast(dict[str, object], result.structured_content)
+    rows = cast(list[dict[str, object]], payload["dialogs"])
+    draft_keys = {"has_draft", "draft_count", "draft_updated_at"}
+    assert {key: rows[0][key] for key in draft_keys} == {
+        "has_draft": True,
+        "draft_count": 2,
+        "draft_updated_at": "2026-12-23T15:37:39+00:00",
+    }
+    assert (rows[1]["has_draft"], rows[1]["draft_count"]) == (False, 0)
+    assert not draft_keys & rows[2].keys()
+    # The shared temporal contract renders *_at values in the response timezone.
+    assert payload["draft_coverage"] == {
+        "state": "complete",
+        "account_id": 42,
+        "status": "ready",
+        "reason": None,
+        "observation_completed_at": "1970-01-01T00:08:20+00:00",
+    }
+    schema = TOOL_REGISTRY["list_dialogs"].output_schema
+    assert schema is not None
+    validate(omit_none_mapping_values(payload), schema)
 
 
 @pytest.mark.asyncio
@@ -417,6 +484,7 @@ async def test_audit_cursor_and_utc_bounds_pass_unchanged_to_daemon() -> None:
         limit=None,
         dialog_type="user",
         exclude_self=True,
+        unread_only=False,
         last_message_since_utc=1767225600,
         last_message_until_utc=None,
         first_message_since_utc=None,
@@ -432,6 +500,34 @@ async def test_audit_cursor_and_utc_bounds_pass_unchanged_to_daemon() -> None:
     validate(omit_none_mapping_values(payload), schema)
 
 
+@pytest.mark.asyncio
+async def test_unread_only_and_draft_state_reach_the_daemon_unchanged() -> None:
+    response = _canonical_catalog()
+    cast(dict[str, object], response["data"])["navigation"] = {
+        "has_more": False,
+        "order": "dialog_id_asc",
+        "consistency": "live",
+        "next_navigation": None,
+    }
+    conn = MagicMock()
+    mock_list = AsyncMock(return_value=response)
+    conn.list_dialogs = mock_list
+
+    @asynccontextmanager
+    async def cm():
+        yield conn
+
+    with patch("mcp_telegram.tools.discovery.daemon_connection", side_effect=cm):
+        result = await list_dialogs(ListDialogs(unread_only=True, message_state="draft"))
+
+    assert result.is_error is False
+    assert mock_list.await_args is not None
+    assert mock_list.await_args.kwargs["unread_only"] is True
+    assert mock_list.await_args.kwargs["message_state"] == "draft"
+    filters = cast(dict[str, object], cast(dict[str, object], result.structured_content)["filters"])
+    assert (filters["unread_only"], filters["message_state"]) == (True, "draft")
+
+
 @pytest.mark.parametrize(
     "kwargs",
     [
@@ -443,6 +539,8 @@ async def test_audit_cursor_and_utc_bounds_pass_unchanged_to_daemon() -> None:
         {"view": "folders", "last_message_direction": "incoming"},
         {"first_message_since_utc": "2026-01-02T00:00:00Z", "first_message_until_utc": "2026-01-01T00:00:00Z"},
         {"last_message_direction": "inbound"},
+        {"view": "folders", "unread_only": True},
+        {"view": "folders", "message_state": "draft"},
         {"dialog_type": "User"},
     ],
 )
@@ -468,3 +566,17 @@ async def test_audit_requires_valid_navigation_receipt() -> None:
         result = await list_dialogs(ListDialogs(navigation="start"))
     assert result.is_error is True
     assert "navigation is missing" in _error_text(result)
+
+
+def test_message_state_symmetry_across_dialog_and_message_tools() -> None:
+    from typing import get_args
+
+    from mcp_telegram.tools.reading import ListMessages, SearchMessages
+
+    dialog_states = set(get_args(ListDialogs.model_fields["message_state"].annotation))
+    message_states = set(get_args(ListMessages.model_fields["message_state"].annotation))
+    search_states = set(get_args(SearchMessages.model_fields["message_state"].annotation))
+
+    assert dialog_states == {"sent", "scheduled", "draft", "all"}
+    assert message_states == {"sent", "scheduled", "draft", "all"}
+    assert search_states == {"sent", "scheduled", "all"}

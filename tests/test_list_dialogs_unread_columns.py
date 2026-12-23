@@ -695,6 +695,18 @@ async def test_list_dialogs_structured_output_includes_unread_values_and_channel
                 },
             ],
             "snapshot_age_h": None,
+            "directory_coverage": {
+                "status": "never",
+                "publication_generation": None,
+                "observation_started_at": None,
+                "age_seconds": None,
+                "refresh_status": "pending",
+                "reason": None,
+                "lookup_complete": False,
+                "lookup_fresh": False,
+            },
+            "scheduled_coverage": {"state": "unknown", "account_id": None},
+            "draft_coverage": {"state": "unknown", "account_id": None, "reason": "draft_sync_not_observed"},
             "bootstrap_pending": False,
             "scope": "all",
             "folder_snapshot": {

@@ -5,7 +5,13 @@ from mcp_telegram.server import _bounded_account_protection, _is_valid_active_ac
 from mcp_telegram.tools._base import ACTIVE_ACCOUNT_PROTECTION_SCHEMA
 from mcp_telegram.tools.reading import LIST_MESSAGES_OUTPUT_SCHEMA, _list_messages_coverage
 from tests.test_daemon_api import _insert_synced_dialog
-from tests.test_scheduled_read_surface import _create_draft_projection, _create_scheduled_table, _make_scheduled_server
+from tests.test_scheduled_read_surface import (
+    _DRAFT_CURRENT_COLUMNS,
+    _DRAFT_SYNC_STATE_COLUMNS,
+    _create_draft_projection,
+    _create_scheduled_table,
+    _make_scheduled_server,
+)
 
 
 def test_protection_schema_preserves_unbounded_transient_attempts_and_scheduled_trial() -> None:
@@ -66,10 +72,12 @@ async def test_combined_empty_requires_each_projection(
         "INSERT INTO scheduled_reconciliation_state(dialog_id,coverage_state,baseline_observed_at) VALUES (42,?,50)",
         (scheduled_state,),
     )
-    conn.execute("INSERT INTO draft_sync_state VALUES (7, 'ready', 'complete', 50, 50, NULL)")
+    conn.execute(
+        f"INSERT INTO draft_sync_state ({_DRAFT_SYNC_STATE_COLUMNS}) VALUES (7, 'ready', 'complete', 50, 50, NULL)"
+    )
     if draft_state == "absent":
         conn.execute(
-            "INSERT INTO draft_current VALUES (7,42,0,0,'empty',NULL,NULL,NULL,NULL,NULL,NULL,NULL,"
+            f"INSERT INTO draft_current ({_DRAFT_CURRENT_COLUMNS}) VALUES (7,42,0,0,'empty',NULL,NULL,NULL,NULL,NULL,NULL,NULL,"
             "NULL,NULL,1,'snapshot_empty',50,50,50,1,1)"
         )
     conn.commit()

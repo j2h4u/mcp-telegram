@@ -447,6 +447,7 @@ class DaemonConnection:
         limit: int | None = None,
         dialog_type: str | None = None,
         exclude_self: bool = False,
+        unread_only: bool = False,
         last_message_since_utc: int | None = None,
         last_message_until_utc: int | None = None,
         first_message_since_utc: int | None = None,
@@ -487,6 +488,8 @@ class DaemonConnection:
         )
         if exclude_self:
             payload["exclude_self"] = True
+        if unread_only:
+            payload["unread_only"] = True
         return await self.request(payload)
 
     async def list_folders(self) -> dict:
