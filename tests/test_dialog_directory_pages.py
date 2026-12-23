@@ -806,3 +806,64 @@ async def test_unread_and_draft_filters_apply_inside_a_folder() -> None:
         assert _ids(await _read_directory(reader, {**folder, "message_state": "draft", "unread_only": True})) == []
     finally:
         conn.close()
+
+
+async def test_draft_and_unread_filters_compose_with_direction_bounds_and_self_exclusion() -> None:
+    """Each remaining directory selector combines with both new filters."""
+    conn = _directory_db()
+    try:
+        conn.execute("UPDATE dialog_directory_state SET account_id=42 WHERE singleton=1")
+        # dialog: first message at, latest message at, latest message is outgoing, unread
+        facts = {
+            42: (10, 20, False, 1),
+            2: (100, 300, False, 1),
+            3: (200, 250, True, 0),
+            4: (120, 260, False, 1),
+            5: (40, 50, False, 0),
+        }
+        for dialog_id, (first_at, last_at, latest_out, unread) in facts.items():
+            conn.execute(
+                "INSERT INTO dialogs(dialog_id,name,type,last_message_at,top_message_id,unread_count,unread_mark) "
+                "VALUES(?,?,'user',?,?,?,0)",
+                (dialog_id, f"peer {dialog_id}", last_at, dialog_id * 10 + 2, unread),
+            )
+            conn.executemany(
+                'INSERT INTO messages(dialog_id,message_id,sent_at,text,"out",is_service,is_deleted) VALUES(?,?,?,?,?,0,0)',
+                [
+                    (dialog_id, dialog_id * 10 + 1, first_at, "first", 0),
+                    (dialog_id, dialog_id * 10 + 2, last_at, "latest", int(latest_out)),
+                ],
+            )
+        for dialog_id in (42, 2, 3, 5):
+            _seed_draft_scope(conn, dialog_id, topic_id=0, state="present", observed_at=400 + dialog_id % 7)
+        conn.execute(
+            "INSERT INTO draft_sync_state(account_id,status,coverage_status,observation_completed_at) VALUES(42,'ready','complete',500)"
+        )
+        conn.commit()
+        reader = _directory_reader(conn)
+        account = {"verified_account_id": 42}
+        drafts = {**account, "message_state": "draft"}
+        not_self = {**drafts, "exclude_self": True}
+        unread_only = {**account, "unread_only": True}
+
+        assert _ids(await _read_directory(reader, drafts)) == [2, 3, 5, 42]
+        assert _ids(await _read_directory(reader, not_self)) == [2, 3, 5]
+        assert _ids(await _read_directory(reader, {**not_self, "last_message_since_utc": 100})) == [2, 3]
+        assert _ids(await _read_directory(reader, {**not_self, "first_message_since_utc": 100})) == [2, 3]
+        assert _ids(await _read_directory(reader, {**not_self, "first_message_until_utc": 150})) == [2, 5]
+        incoming_drafts = await _read_directory(reader, {**not_self, "last_message_direction": "incoming"})
+        assert _ids(incoming_drafts) == [2, 5]
+        assert all(row["last_message_direction"] == "incoming" for row in incoming_drafts["data"]["dialogs"])
+
+        assert _ids(await _read_directory(reader, unread_only)) == [2, 4, 42]
+        assert _ids(await _read_directory(reader, {**unread_only, "last_message_until_utc": 100})) == [42]
+        assert _ids(
+            await _read_directory(reader, {**unread_only, "exclude_self": True, "last_message_since_utc": 100})
+        ) == [2, 4]
+        assert _ids(
+            await _read_directory(
+                reader, {**unread_only, "last_message_direction": "incoming", "first_message_since_utc": 50}
+            )
+        ) == [2, 4]
+    finally:
+        conn.close()
