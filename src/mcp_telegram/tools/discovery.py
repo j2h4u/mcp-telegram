@@ -85,6 +85,18 @@ LIST_DIALOGS_OUTPUT_SCHEMA = {
                         "enum": ["incoming", "outgoing"],
                         "description": "Who wrote the latest message: incoming (the other side) or outgoing (you). Omitted when retained history does not reach the latest known message.",
                     },
+                    "has_draft": {
+                        "type": "boolean",
+                        "description": "True when an active draft is retained for this dialog. False only when draft_coverage.state is complete and no draft is retained. Omitted otherwise.",
+                    },
+                    "draft_count": {
+                        "type": "integer",
+                        "description": "Number of retained active drafts in this dialog; can exceed 1 in forum topics. Present exactly when has_draft is present.",
+                    },
+                    "draft_updated_at": {
+                        "type": ["integer", "string"],
+                        "description": "ISO-8601 time in the response timezone (see time_context) when Telegram first showed the content still retained for the newest draft of this dialog. Later updates that confirm unchanged content leave it in place. Present only with has_draft=true.",
+                    },
                     "unread_count": {"type": ["integer", "null"]},
                     "sync_coverage_pct": {"type": ["integer", "null"]},
                     "saved_message_count": {"type": "integer"},
@@ -238,8 +250,8 @@ LIST_DIALOGS_OUTPUT_SCHEMA = {
                 "filter": {"type": ["string", "null"]},
                 "message_state": {
                     "type": "string",
-                    "enum": ["sent", "scheduled", "all"],
-                    "description": "Filter dialog summaries by pending scheduled lifecycle state.",
+                    "enum": ["sent", "scheduled", "draft", "all"],
+                    "description": "Filter dialog summaries by pending scheduled or active draft lifecycle state.",
                 },
                 "scope": {"type": "string", "enum": ["all", "own_only"]},
                 "folder_id": {"type": ["integer", "null"]},
@@ -250,6 +262,7 @@ LIST_DIALOGS_OUTPUT_SCHEMA = {
                     "enum": ["user", "bot", "service", "channel", "supergroup", "forum", "group", "unknown", None],
                 },
                 "exclude_self": {"type": "boolean"},
+                "unread_only": {"type": "boolean"},
                 "last_message_since_utc": {"type": ["string", "null"]},
                 "last_message_until_utc": {"type": ["string", "null"]},
                 "first_message_since_utc": {"type": ["string", "null"]},
@@ -275,6 +288,7 @@ LIST_DIALOGS_OUTPUT_SCHEMA = {
         },
         "snapshot_age_h": {"type": ["integer", "null"]},
         "scheduled_coverage": {"type": "object"},
+        "draft_coverage": {"type": "object"},
         "directory_coverage": {
             "type": "object",
             "properties": {
@@ -352,6 +366,9 @@ class _DialogSurface:
     last_message_at: int | str | None
     first_message_at: int | str | None
     last_message_direction: str | None
+    has_draft: bool | None
+    draft_count: int | None
+    draft_updated_at: int | str | None
     unread_count: int | None
     access_lost_at: int | None
     members: int | None
@@ -393,6 +410,7 @@ class _ListDialogsSurface:
     folder_snapshot: _FolderSnapshotSurface
     directory_coverage: dict[str, object]
     scheduled_coverage: dict[str, object]
+    draft_coverage: dict[str, object]
     folder_membership_unknown_count: int
     navigation: dict[str, object] | None
 
@@ -477,6 +495,14 @@ def _strict_string_list_or_none(data: Mapping[str, object], name: str, *, contex
     if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
         raise SyncReadModelContractError(f"{context}.{name} must be an array of strings or null")
     return value
+
+
+def _strict_object(data: Mapping[str, object], name: str, *, context: str) -> dict[str, object]:
+    """Return a required JSON object as the daemon sent it, without reshaping it."""
+    value = _required(data, name, context=context)
+    if not isinstance(value, Mapping):
+        raise SyncReadModelContractError(f"{context}.{name} must be an object")
+    return dict(value)
 
 
 def _strict_int_list(data: Mapping[str, object], name: str, *, context: str) -> list[int]:
@@ -567,6 +593,13 @@ def _strict_dialog(value: object, index: int) -> _DialogSurface:
         last_message_at=_strict_optional_timestamp(value, "last_message_at", context=context),
         first_message_at=_strict_optional_timestamp(value, "first_message_at", context=context),
         last_message_direction=_strict_message_direction(value, context=context),
+        has_draft=_strict_optional_bool(value, "has_draft", context=context) if "has_draft" in value else None,
+        draft_count=_strict_optional_int(value, "draft_count", context=context) if "draft_count" in value else None,
+        draft_updated_at=(
+            _strict_optional_timestamp(value, "draft_updated_at", context=context)
+            if "draft_updated_at" in value
+            else None
+        ),
         unread_count=_strict_optional_int(value, "unread_count", context=context),
         access_lost_at=_strict_optional_int(value, "access_lost_at", context=context),
         members=_strict_optional_int(value, "members", context=context),
@@ -635,25 +668,9 @@ def _strict_list_dialogs_data(
         bootstrap_pending=bootstrap_pending,
         scope=cast(str, scope),
         folder_snapshot=_strict_folder_snapshot(_required(raw_data, "folder_snapshot", context="list_dialogs")),
-        directory_coverage=(
-            dict(raw_data["directory_coverage"])
-            if isinstance(raw_data.get("directory_coverage"), Mapping)
-            else {
-                "status": "never",
-                "publication_generation": 0,
-                "observation_started_at": 0,
-                "age_seconds": 0,
-                "refresh_status": "never",
-                "reason": None,
-                "lookup_complete": False,
-                "lookup_fresh": False,
-            }
-        ),
-        scheduled_coverage=(
-            dict(raw_data["scheduled_coverage"])
-            if isinstance(raw_data.get("scheduled_coverage"), Mapping)
-            else {"state": "unknown", "account_id": None, "reason": "coverage_unavailable"}
-        ),
+        directory_coverage=_strict_object(raw_data, "directory_coverage", context="list_dialogs"),
+        scheduled_coverage=_strict_object(raw_data, "scheduled_coverage", context="list_dialogs"),
+        draft_coverage=_strict_object(raw_data, "draft_coverage", context="list_dialogs"),
         folder_membership_unknown_count=(
             _strict_int(raw_data, "folder_membership_unknown_count", context="list_dialogs")
             if "folder_membership_unknown_count" in raw_data
@@ -782,8 +799,12 @@ class ListDialogs(ToolArgs):
     DM rows include 'unread_in' (incoming unread by me) and 'unread_out' (outgoing
     unread by peer) when known; unknown counts and non-DM fields are omitted.
 
-    Dialog rows include a local scheduled buffer summary. Use message_state="scheduled" to
-    return only dialogs with future or unresolved pending queue facts; "all" is the default.
+    Dialog rows include a local scheduled buffer summary and draft presence summary
+    (without draft body text). Use message_state="scheduled" for dialogs with future or
+    unresolved pending queue facts, or message_state="draft" for dialogs with active
+    drafts; "all" is the default. Set unread_only=True to keep only dialogs where
+    Telegram reports unread activity (unread messages, mentions, reactions, or an
+    unread mark).
     Use scope="own_only" for direct user and bot chats, your personal or administered
     broadcast channels, and the discussion group linked to your personal channel.
 
@@ -801,11 +822,15 @@ class ListDialogs(ToolArgs):
     exclude_archived: bool = False
     ignore_pinned: bool = False
     filter: str | None = Field(default=None, max_length=200)
-    message_state: Literal["sent", "scheduled", "all"] = "all"
+    message_state: Literal["sent", "scheduled", "draft", "all"] = "all"
     scope: Literal["all", "own_only"] = "all"
     folder_id: int | None = Field(default=None, ge=0)
     dialog_type: Literal["user", "bot", "service", "channel", "supergroup", "forum", "group", "unknown"] | None = None
     exclude_self: bool = False
+    unread_only: bool = Field(
+        default=False,
+        description="Keep only dialogs where Telegram reports unread activity: unread messages, mentions, reactions, or an unread mark (the same rule as get_unread_summary). Dialogs whose unread facts were never observed are excluded.",
+    )
     last_message_since_utc: str | None = Field(
         default=None,
         description="Inclusive UTC bound on the latest observed message creation time; unknown times are excluded.",
@@ -857,6 +882,7 @@ class ListDialogs(ToolArgs):
                 self.limit is not None,
                 self.dialog_type is not None,
                 self.exclude_self,
+                self.unread_only,
                 self.last_message_since_utc is not None,
                 self.last_message_until_utc is not None,
                 self.first_message_since_utc is not None,
@@ -895,6 +921,7 @@ def _list_dialogs_filters(args: ListDialogs) -> dict[str, object]:
         filters.update(
             dialog_type=args.dialog_type,
             exclude_self=args.exclude_self,
+            unread_only=args.unread_only,
             last_message_since_utc=args.last_message_since_utc,
             last_message_until_utc=args.last_message_until_utc,
             first_message_since_utc=args.first_message_since_utc,
@@ -912,6 +939,8 @@ def _directory_audit_requested(args: ListDialogs) -> bool:
         (
             args.dialog_type is not None,
             args.exclude_self,
+            args.unread_only,
+            args.message_state == "draft",
             args.last_message_since_utc is not None,
             args.last_message_until_utc is not None,
             args.first_message_since_utc is not None,
@@ -947,6 +976,7 @@ async def _fetch_directory_audit(conn: DaemonConnection, args: ListDialogs) -> d
         limit=args.limit,
         dialog_type=args.dialog_type,
         exclude_self=args.exclude_self,
+        unread_only=args.unread_only,
         last_message_since_utc=_directory_boundary_seconds(args.last_message_since_utc, "last_message_since_utc"),
         last_message_until_utc=_directory_boundary_seconds(args.last_message_until_utc, "last_message_until_utc"),
         first_message_since_utc=_directory_boundary_seconds(args.first_message_since_utc, "first_message_since_utc"),
@@ -1043,6 +1073,17 @@ def _known_message_direction(dialog: _DialogSurface) -> dict[str, str]:
     return {} if dialog.last_message_direction is None else {"last_message_direction": dialog.last_message_direction}
 
 
+def _known_draft_summary(dialog: _DialogSurface) -> dict[str, object]:
+    result: dict[str, object] = {}
+    if dialog.has_draft is not None:
+        result["has_draft"] = dialog.has_draft
+    if dialog.draft_count is not None:
+        result["draft_count"] = dialog.draft_count
+    if dialog.draft_updated_at is not None:
+        result["draft_updated_at"] = dialog.draft_updated_at
+    return result
+
+
 def _known_dialog_dates(dialog: _DialogSurface) -> dict[str, int]:
     return {
         key: value
@@ -1105,6 +1146,7 @@ async def list_dialogs(args: ListDialogs) -> ToolResult:
                 "last_message_at": dialog.last_message_at,
                 "first_message_at": dialog.first_message_at,
                 **_known_message_direction(dialog),
+                **_known_draft_summary(dialog),
                 "unread_count": dialog.unread_count,
                 "sync_coverage_pct": wire["sync_coverage_pct"],
                 "saved_message_count": wire["saved_message_count"],
@@ -1149,6 +1191,7 @@ async def list_dialogs(args: ListDialogs) -> ToolResult:
         "folder_snapshot": surface.folder_snapshot.to_wire(),
         "directory_coverage": surface.directory_coverage,
         "scheduled_coverage": surface.scheduled_coverage,
+        "draft_coverage": surface.draft_coverage,
         "folder_membership_unknown_count": surface.folder_membership_unknown_count,
         "warnings": warnings,
         **_directory_navigation_output(surface),

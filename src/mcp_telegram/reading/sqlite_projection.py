@@ -251,6 +251,17 @@ _LAST_MESSAGE_DIRECTION_SQL = """CASE
         THEN CASE dmb.latest_out WHEN 1 THEN 'outgoing' ELSE 'incoming' END
     END"""
 
+# One rule for "Telegram reports unread activity in this dialog", shared by every
+# listing that filters on it. It reads the ``dialogs`` row aliased ``d``. A fact
+# Telegram never provided counts as no activity, so a dialog whose facts are all
+# unobserved is not selected. Callers must not restate the rule: change it here.
+TELEGRAM_UNREAD_SQL = """(
+    COALESCE(d.unread_count, 0) > 0
+    OR COALESCE(d.unread_mark, 0) <> 0
+    OR COALESCE(d.unread_mentions_count, 0) > 0
+    OR COALESCE(d.unread_reactions_count, 0) > 0
+)"""
+
 _LIST_DIALOGS_SQL = """
 WITH agent_visible_dialogs AS (
     SELECT
@@ -327,7 +338,7 @@ ORDER BY pinned DESC, last_message_at DESC, dialog_id ASC
 # Both branches remain keyset-bounded and SQLite merges their primary-key order.
 _DIALOG_DIRECTORY_BASE_SQL = """
 SELECT d.dialog_id AS dialog_id, d.archived, d.pinned, d.members, d.joined_at, d.created_at, d.last_message_at, d.snapshot_at,
-       d.unread_mentions_count, d.unread_reactions_count, d.unread_count,
+       d.unread_mentions_count, d.unread_reactions_count, d.unread_count, __TELEGRAM_UNREAD__ AS telegram_unread,
        CASE tc.applicable WHEN 1 THEN 'supported' WHEN 0 THEN 'unsupported' ELSE 'unknown' END AS topic_capability,
        sd.status AS sync_status, sd.total_messages, sd.last_synced_at, sd.last_event_at,
        sd.last_delta_checked_at, sd.access_lost_at, sd.history_depth_complete,
@@ -342,7 +353,7 @@ WHERE NOT EXISTS (SELECT 1 FROM dialog_listing_observations lo JOIN dialog_direc
 UNION ALL
 SELECT sd.dialog_id AS dialog_id, NULL AS archived, NULL AS pinned, NULL AS members, NULL AS joined_at, NULL AS created_at,
        NULL AS last_message_at, NULL AS snapshot_at, NULL AS unread_mentions_count,
-       NULL AS unread_reactions_count, NULL AS unread_count,
+       NULL AS unread_reactions_count, NULL AS unread_count, 0 AS telegram_unread,
        CASE tc.applicable WHEN 1 THEN 'supported' WHEN 0 THEN 'unsupported' ELSE 'unknown' END AS topic_capability,
        sd.status AS sync_status, sd.total_messages, sd.last_synced_at, sd.last_event_at,
        sd.last_delta_checked_at, sd.access_lost_at, sd.history_depth_complete,
@@ -354,7 +365,7 @@ WHERE sd.status='access_lost' AND d.dialog_id IS NULL
   AND :archived_filter IS NULL AND :pinned_filter IS NULL
   AND NOT EXISTS (SELECT 1 FROM dialog_listing_observations lo JOIN dialog_directory_publication p ON p.singleton=1 AND p.account_id=lo.account_id WHERE lo.dialog_id=sd.dialog_id AND lo.state='not_returned')
   AND sd.dialog_id > :after_id AND sd.dialog_id <= :upper_id
-""".replace("__DIRECTION__", _LAST_MESSAGE_DIRECTION_SQL)
+""".replace("__DIRECTION__", _LAST_MESSAGE_DIRECTION_SQL).replace("__TELEGRAM_UNREAD__", TELEGRAM_UNREAD_SQL)
 _DIALOG_DIRECTORY_PAGE_SQL = _DIALOG_DIRECTORY_BASE_SQL + "ORDER BY dialog_id ASC LIMIT 501"
 _DIALOG_DIRECTORY_FIRST_BASE_SQL = _DIALOG_DIRECTORY_BASE_SQL.replace("sd.dialog_id > :after_id AND ", "").replace(
     "d.dialog_id > :after_id AND ", ""
@@ -432,12 +443,7 @@ WITH matching AS (
     LEFT JOIN synced_dialogs sd USING(dialog_id)
     WHERE NOT EXISTS (SELECT 1 FROM dialog_listing_observations lo JOIN dialog_directory_publication p ON p.singleton=1 AND p.account_id=lo.account_id WHERE lo.dialog_id=d.dialog_id AND lo.state='not_returned')
       AND (sd.status IS NULL OR sd.status <> 'access_lost')
-      AND (
-          COALESCE(d.unread_count, 0) > 0
-          OR COALESCE(d.unread_mark, 0) <> 0
-          OR COALESCE(d.unread_mentions_count, 0) > 0
-          OR COALESCE(d.unread_reactions_count, 0) > 0
-      )
+      AND __TELEGRAM_UNREAD__
 )
 SELECT
     matching.*,
@@ -451,7 +457,7 @@ ORDER BY
     last_message_at DESC,
     dialog_id ASC
 LIMIT :limit
-"""
+""".replace("__TELEGRAM_UNREAD__", TELEGRAM_UNREAD_SQL)
 
 # Contract note (WR-06): results are emitted as unread_in / unread_out only for DMs.
 _COUNT_SYNCED_MESSAGES_SQL = "SELECT COUNT(*) FROM messages WHERE dialog_id = ? AND is_deleted = 0"
@@ -910,7 +916,7 @@ def _add_read_state_positions(state: ReadState, values: _ReadStateValues) -> Non
 
 _FOLDER_DIALOG_ROWS_SQL = """
 SELECT m.dialog_id, d.archived, d.pinned, d.members, d.joined_at, d.created_at, d.last_message_at, d.snapshot_at,
-       d.unread_mentions_count, d.unread_reactions_count, d.unread_count,
+       d.unread_mentions_count, d.unread_reactions_count, d.unread_count, __TELEGRAM_UNREAD__ AS telegram_unread,
        CASE tc.applicable WHEN 1 THEN 'supported' WHEN 0 THEN 'unsupported' ELSE 'unknown' END AS topic_capability,
        sd.status AS sync_status, sd.total_messages, sd.last_synced_at, sd.last_event_at,
        sd.last_delta_checked_at, sd.access_lost_at, sd.history_depth_complete,
@@ -926,4 +932,4 @@ WHERE f.account_id=:account_id AND f.folder_id=:folder_id AND f.deleted=0
   AND f.catalog_member IS NOT 0 AND m.state='present'
   AND (:archived_filter IS NULL OR d.archived=:archived_filter)
   AND (:pinned_filter IS NULL OR d.pinned=:pinned_filter)
-""".replace("__DIRECTION__", _LAST_MESSAGE_DIRECTION_SQL)
+""".replace("__DIRECTION__", _LAST_MESSAGE_DIRECTION_SQL).replace("__TELEGRAM_UNREAD__", TELEGRAM_UNREAD_SQL)

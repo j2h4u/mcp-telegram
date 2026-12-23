@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import sqlite3
 import threading
 from pathlib import Path
 from typing import cast
@@ -41,16 +42,61 @@ async def _assert_invalid_folder_ipc(socket: Path) -> None:
         await writer.wait_closed()
 
 
+def _seed_dialog_directory(conn: sqlite3.Connection) -> None:
+    """Retain drafts in dialogs 1 and 2 and unread messages in dialogs 1, 42 and 50 for account 42."""
+    conn.execute("UPDATE dialog_directory_state SET account_id=42 WHERE singleton=1")
+    conn.executemany(
+        "INSERT INTO dialogs(dialog_id,name,type,last_message_at,unread_count,unread_mark) VALUES (?,?,?,?,?,0)",
+        [
+            (1, "one", "user", 100, 1),
+            (2, "two", "user", 100, 0),
+            (42, "self", "user", 100, 1),
+            (50, "bot", "bot", 100, 1),
+        ],
+    )
+    conn.execute(
+        "INSERT INTO draft_sync_state(account_id,status,coverage_status,observation_completed_at) "
+        "VALUES(42,'ready','complete',500)"
+    )
+    conn.executemany(
+        "INSERT INTO draft_current(account_id,dialog_id,state,text,composition_complete,source_kind,"
+        "source_observed_at,observation_started_at,observation_completed_at,projection_revision,normalization_version) "
+        "VALUES(42,?,'present','draft',1,'snapshot_present',410,410,410,1,1)",
+        [(1,), (2,)],
+    )
+    conn.commit()
+
+
+async def _assert_draft_and_unread_filters(schema: dict[str, object]) -> None:
+    """Both new filters cross the real socket and satisfy the published output schema."""
+    drafts = await mcp_server.call_tool("list_dialogs", {"message_state": "draft"})
+    assert drafts.is_error is False
+    draft_payload = cast(dict[str, object], drafts.structured_content)
+    validate(draft_payload, schema)
+    draft_rows = cast(list[dict[str, object]], draft_payload["dialogs"])
+    assert [(row["id"], row["has_draft"], row["draft_count"], row["draft_updated_at"]) for row in draft_rows] == [
+        (1, True, 1, "1970-01-01T00:06:50+00:00"),
+        (2, True, 1, "1970-01-01T00:06:50+00:00"),
+    ]
+    assert draft_payload["draft_coverage"] == {
+        "state": "complete",
+        "account_id": 42,
+        "status": "ready",
+        "observation_completed_at": "1970-01-01T00:08:20+00:00",
+    }
+    unread = await mcp_server.call_tool("list_dialogs", {"unread_only": True})
+    assert unread.is_error is False
+    unread_payload = cast(dict[str, object], unread.structured_content)
+    validate(unread_payload, schema)
+    unread_rows = cast(list[dict[str, object]], unread_payload["dialogs"])
+    assert [row["id"] for row in unread_rows] == [1, 42, 50]
+
+
 @pytest.mark.asyncio
 async def test_directory_audit_registered_mcp_real_ipc(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(mcp_server, "_schedule_telemetry", lambda _event: None)
     daemon, conn, feedback, _ = _local_daemon(tmp_path, object())
-    conn.execute("UPDATE dialog_directory_state SET account_id=42 WHERE singleton=1")
-    conn.executemany(
-        "INSERT INTO dialogs(dialog_id,name,type,last_message_at) VALUES (?,?,?,?)",
-        [(1, "one", "user", 100), (2, "two", "user", 100), (42, "self", "user", 100), (50, "bot", "bot", 100)],
-    )
-    conn.commit()
+    _seed_dialog_directory(conn)
     daemon.self_id = 42
     await daemon._publish_auth_scope(TelegramAuthScope(AUTH_SCOPE_VERSION, 42, 2, 99))
     socket = tmp_path / "daemon.sock"
@@ -76,6 +122,7 @@ async def test_directory_audit_registered_mcp_real_ipc(tmp_path: Path, monkeypat
             assert changed.is_error is True
             assert isinstance(changed.content[0], TextContent)
             assert "restart" in changed.content[0].text.lower()
+            await _assert_draft_and_unread_filters(schema)
             malformed = await daemon._list_dialogs({"exclude_self": "false"})
             assert malformed["ok"] is False
             await _assert_invalid_folder_ipc(socket)
