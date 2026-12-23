@@ -2,6 +2,8 @@ import pytest
 
 from tests.test_daemon_api import _insert_message, _insert_synced_dialog, _make_db_with_dialogs, _seed_dialog_row
 from tests.test_scheduled_read_surface import (
+    _DRAFT_CURRENT_COLUMNS,
+    _DRAFT_SYNC_STATE_COLUMNS,
     FUTURE_BASE,
     _create_draft_projection,
     _create_scheduled_table,
@@ -23,10 +25,10 @@ async def test_unbound_queue_hides_legacy_rows_but_keeps_local_history(owner: st
     _insert_scheduled(conn, 90, FUTURE_BASE, "unattributed legacy")
     _create_draft_projection(conn)
     conn.execute(
-        "INSERT INTO draft_current VALUES (7,1,0,0,'present','retained draft','[]',NULL,NULL,NULL,NULL,NULL,"
+        f"INSERT INTO draft_current ({_DRAFT_CURRENT_COLUMNS}) VALUES (7,1,0,0,'present','retained draft','[]',NULL,NULL,NULL,NULL,NULL,"
         "0,0,1,'realtime_present',30,30,30,1,1)"
     )
-    conn.execute("INSERT INTO draft_sync_state VALUES (7,'ready','complete',30,30,NULL)")
+    conn.execute(f"INSERT INTO draft_sync_state ({_DRAFT_SYNC_STATE_COLUMNS}) VALUES (7,'ready','complete',30,30,NULL)")
     if owner == "missing":
         conn.execute("DELETE FROM scheduled_sync_state WHERE key='account'")
     else:

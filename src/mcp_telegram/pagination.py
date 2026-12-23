@@ -20,6 +20,13 @@ AccountTraceView = Literal["dialogs", "messages"]
 _MAX_SCOPE_DIALOG_IDS = 2
 _DIRECTORY_TOKEN_MAX_SIZE = 2048
 _DIRECTORY_TOKEN_VERSION = 2
+DIRECTORY_ORDERS = (
+    "dialog_id_asc",
+    "last_message_at_asc",
+    "last_message_at_desc",
+    "first_message_at_asc",
+    "first_message_at_desc",
+)
 _SHA256_HEX_LENGTH = 64
 
 
@@ -797,7 +804,7 @@ def decode_dialog_directory_navigation(token: str) -> DialogDirectoryNavigationT
         data["kind"] != "dialog_directory"
         or data["version"] != _DIRECTORY_TOKEN_VERSION
         or type(data["version"]) is not int
-        or data["order"] not in ("dialog_id_asc", "last_message_at_asc", "last_message_at_desc")
+        or data["order"] not in DIRECTORY_ORDERS
     ):
         raise ValueError("Invalid directory navigation kind or version")
     result = DialogDirectoryNavigationToken(
@@ -813,7 +820,7 @@ def decode_dialog_directory_navigation(token: str) -> DialogDirectoryNavigationT
 
 
 def _validate_dialog_directory_navigation(token: DialogDirectoryNavigationToken) -> None:
-    if token.order not in ("dialog_id_asc", "last_message_at_asc", "last_message_at_desc") or (
+    if token.order not in DIRECTORY_ORDERS or (
         token.last_message_at is not None
         and (type(token.last_message_at) is not int or not -(2**63) <= token.last_message_at < 2**63)
     ):

@@ -54,7 +54,12 @@ from ..sync_read_model import (
 )
 from ..sync_transactions import read_snapshot
 from ..temporal import parse_utc_boundary, read_time_bounds
-from .draft_projection import draft_message_key, read_drafts
+from .draft_projection import (
+    DialogDraftSummary,
+    draft_message_key,
+    read_drafts,
+    retained_draft_summaries,
+)
 from .query_records import read_message_from_row, row_value
 from .scheduled_projection import (
     build_scheduled_global_list_query,
@@ -616,6 +621,22 @@ class _SearchMessagesRequest:
 
 
 _DIRECTORY_PAGE_LIMIT = 500
+_TIME_DIRECTORY_ORDERS = (
+    "last_message_at_asc",
+    "last_message_at_desc",
+    "first_message_at_asc",
+    "first_message_at_desc",
+)
+_DIRECTORY_PAGE_KEYS = (
+    "navigation",
+    "dialog_type",
+    "last_message_since_utc",
+    "last_message_until_utc",
+    "first_message_since_utc",
+    "first_message_until_utc",
+    "last_message_direction",
+    "order",
+)
 
 
 @dataclass(frozen=True)
@@ -664,8 +685,12 @@ class DirectoryRequest:
     exclude_self: bool
     last_message_since_utc: int | None
     last_message_until_utc: int | None
+    first_message_since_utc: int | None
+    first_message_until_utc: int | None
+    last_message_direction: str | None
     order: str | None
     paged: bool
+    unread_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -694,6 +719,7 @@ class _DialogPageData(TypedDict):
     scheduled_coverage: dict[str, object]
     folder_snapshot: NotRequired[dict[str, object]]
     folder_membership_unknown_count: NotRequired[int]
+    draft_coverage: NotRequired[dict[str, object]]
     navigation: NotRequired[dict[str, object]]
 
 
@@ -933,8 +959,12 @@ class ReadingService:
             exclude_self=cast(bool, req.get("exclude_self", False)),
             last_message_since_utc=cast(int | None, req.get("last_message_since_utc")),
             last_message_until_utc=cast(int | None, req.get("last_message_until_utc")),
+            first_message_since_utc=cast(int | None, req.get("first_message_since_utc")),
+            first_message_until_utc=cast(int | None, req.get("first_message_until_utc")),
+            last_message_direction=cast(str | None, req.get("last_message_direction")),
             order=cast(str | None, req.get("order")),
             paged=paged,
+            unread_only=cast(bool, req.get("unread_only", False)),
         )
 
     @staticmethod
@@ -1596,11 +1626,11 @@ class ReadingService:
         return False
 
     def _list_dialogs_request_error(self, request: _ListDialogsRequest) -> dict | None:
-        if request.message_state not in {"sent", "scheduled", "all"}:
+        if request.message_state not in {"sent", "scheduled", "draft", "all"}:
             return {
                 "ok": False,
                 "error": "invalid_message_state",
-                "message": "message_state must be sent, scheduled, or all",
+                "message": "message_state must be sent, scheduled, draft, or all",
             }
         if request.scope not in {"all", "own_only"}:
             return {
@@ -1740,6 +1770,8 @@ class ReadingService:
             "type": row["type"],
             "topic_capability": row["topic_capability"],
             "last_message_at": row["last_message_at"],
+            "first_message_at": _object_to_int_or_none(row.get("first_message_at")),
+            "last_message_direction": _object_to_str_or_none(row.get("last_message_direction")),
             "archived": None if row["archived"] is None else bool(row["archived"]),
             # Telegram-authoritative dialog fact. NULL means this snapshot has
             # not observed a count; never infer it from local message rows.
@@ -3905,7 +3937,7 @@ class ReadingService:
             not isinstance(req["dialog_type"], str) or req["dialog_type"] not in valid
         ):
             return {"ok": False, "error": "invalid_input", "message": "Unknown dialog type."}
-        for key in ("exclude_self", "exclude_archived", "ignore_pinned"):
+        for key in ("exclude_self", "exclude_archived", "ignore_pinned", "unread_only"):
             if key in req and type(req[key]) is not bool:
                 return {"ok": False, "error": "invalid_input", "message": f"{key} must be a boolean."}
         if req.get("filter") is not None and not isinstance(req["filter"], str):
@@ -3914,8 +3946,14 @@ class ReadingService:
 
     @staticmethod
     def _directory_order_error(req: dict) -> dict | None:
-        if req.get("order") is not None and req["order"] not in ("last_message_at_asc", "last_message_at_desc"):
+        if req.get("order") is not None and req["order"] not in _TIME_DIRECTORY_ORDERS:
             return {"ok": False, "error": "invalid_input", "message": "Unknown directory order."}
+        if req.get("last_message_direction") not in (None, "incoming", "outgoing"):
+            return {
+                "ok": False,
+                "error": "invalid_input",
+                "message": "last_message_direction must be incoming or outgoing.",
+            }
         return None
 
     @staticmethod
@@ -3925,16 +3963,27 @@ class ReadingService:
             return error
         if req.get("limit") is not None and not 1 <= req["limit"] <= _DIRECTORY_PAGE_LIMIT:
             return {"ok": False, "error": "invalid_input", "message": "limit must be between 1 and 500."}
-        lower, upper = req.get("last_message_since_utc"), req.get("last_message_until_utc")
-        if lower is not None and upper is not None and lower > upper:
+        if any(ReadingService._directory_bounds_reversed(req, prefix) for prefix in ("last_message", "first_message")):
             return {"ok": False, "error": "invalid_input", "message": "Time bounds must not be reversed."}
         if req.get("folder_id") is not None and req["folder_id"] < 0:
             return {"ok": False, "error": "invalid_input", "message": "folder_id must be nonnegative."}
         return None
 
     @staticmethod
+    def _directory_bounds_reversed(req: dict, prefix: str) -> bool:
+        lower, upper = req.get(f"{prefix}_since_utc"), req.get(f"{prefix}_until_utc")
+        return lower is not None and upper is not None and lower > upper
+
+    @staticmethod
     def _directory_integer_error(req: dict) -> dict | None:
-        for key in ("folder_id", "last_message_since_utc", "last_message_until_utc", "limit"):
+        for key in (
+            "folder_id",
+            "last_message_since_utc",
+            "last_message_until_utc",
+            "first_message_since_utc",
+            "first_message_until_utc",
+            "limit",
+        ):
             if req.get(key) is not None and type(req[key]) is not int:
                 return {"ok": False, "error": "invalid_input", "message": f"{key} must be an integer."}
         return None
@@ -3996,6 +4045,10 @@ class ReadingService:
             req.exclude_self,
             req.last_message_since_utc,
             req.last_message_until_utc,
+            req.first_message_since_utc,
+            req.first_message_until_utc,
+            req.last_message_direction,
+            req.unread_only,
             ReadingService._directory_order(req),
         ]
         return hashlib.sha256(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
@@ -4069,6 +4122,14 @@ class ReadingService:
     def _directory_order(req: DirectoryRequest) -> str:
         return req.order or ("last_message_at_desc" if req.folder_id is not None else "dialog_id_asc")
 
+    @staticmethod
+    def _directory_order_column(req: DirectoryRequest) -> str:
+        return (
+            "first_message_at"
+            if ReadingService._directory_order(req).startswith("first_message_at_")
+            else "last_message_at"
+        )
+
     def _directory_account_coverage(self, conn: sqlite3.Connection, account: int, directory: dict) -> dict[str, object]:
         result = self._scheduled_account_coverage(conn, account_id=account, directory_coverage=directory)
         if not isinstance(result, dict):
@@ -4098,6 +4159,7 @@ class ReadingService:
             if request.message_state == "scheduled" and scheduled_coverage.get("state") != "unknown"
             else {}
         )
+        draft_summaries = self._directory_draft_summaries(conn, account, ids, request.message_state)
         own = own_only_basis_by_dialog(conn, ids) if request.scope == "own_only" else {}
         folders = folders_by_dialog(conn, ids, account_id=account) if req.folder_id not in (None, 1) else {}
         archived = self._directory_archived_facts(conn, ids) if req.folder_id == 1 else {}
@@ -4105,7 +4167,18 @@ class ReadingService:
             candidates, request, dialog_filter, summaries, own, identities, conn, {}
         )
         selected_by_id = {_object_to_int(item[0]["dialog_id"]): item for item in selectable}
-        return self._directory_take_candidates(req, candidates, identities, folders, archived, account, selected_by_id)
+        return self._directory_take_candidates(
+            req, candidates, identities, folders, archived, account, selected_by_id, draft_summaries
+        )
+
+    @staticmethod
+    def _directory_draft_summaries(
+        conn: sqlite3.Connection, account: int | None, ids: Sequence[int], message_state: str
+    ) -> Mapping[int, DialogDraftSummary]:
+        """Select message_state="draft" by retained drafts; an unobserved account selects nothing."""
+        if message_state != "draft":
+            return {}
+        return retained_draft_summaries(conn, account, ids)[1]
 
     @staticmethod
     def _directory_take_candidates(  # noqa: PLR0913, PLR0917
@@ -4116,6 +4189,7 @@ class ReadingService:
         archived: Mapping[int, bool | None],
         account: int,
         selected_by_id: dict[int, _SelectedDialog],
+        draft_summaries: Mapping[int, DialogDraftSummary],
     ) -> tuple[list[_SelectedDialog], tuple[int, int | None] | None]:
         limit = req.limit or 100
         if type(limit) is not int or not 1 <= limit <= _DIRECTORY_PAGE_LIMIT:
@@ -4124,10 +4198,10 @@ class ReadingService:
         examined = None
         for row in candidates:
             dialog_id = _object_to_int(row["dialog_id"])
-            examined = (dialog_id, _object_to_int_or_none(row["last_message_at"]))
+            examined = (dialog_id, _object_to_int_or_none(row[ReadingService._directory_order_column(req)]))
             item = selected_by_id.get(dialog_id)
             if item is None or not ReadingService._directory_page_matches(
-                req, row, identities[dialog_id], folders, archived, account
+                req, row, identities[dialog_id], folders, archived, account, draft_summaries
             ):
                 continue
             selected.append(item)
@@ -4156,6 +4230,7 @@ class ReadingService:
         folders: Mapping[int, list[dict[str, object]]],
         archived: Mapping[int, bool | None],
         account: int,
+        draft_summaries: Mapping[int, DialogDraftSummary],
     ) -> bool:
         dialog_id = _object_to_int(row["dialog_id"])
         if req.dialog_type is not None and identity.dialog_type.value != req.dialog_type:
@@ -4164,13 +4239,35 @@ class ReadingService:
             return False
         if not ReadingService._directory_time_matches(req, row):
             return False
+        if not ReadingService._directory_state_matches(req, row, dialog_id, draft_summaries):
+            return False
         return ReadingService._directory_folder_matches(req.folder_id, dialog_id, folders, archived)
 
     @staticmethod
+    def _directory_state_matches(
+        req: DirectoryRequest,
+        row: Mapping[str, object],
+        dialog_id: int,
+        draft_summaries: Mapping[int, DialogDraftSummary],
+    ) -> bool:
+        if req.last_message_direction is not None and row["last_message_direction"] != req.last_message_direction:
+            return False
+        if req.selection.message_state == "draft" and dialog_id not in draft_summaries:
+            return False
+        # ``telegram_unread`` is TELEGRAM_UNREAD_SQL evaluated over this candidate row.
+        return not req.unread_only or row["telegram_unread"] == 1
+
+    @staticmethod
     def _directory_time_matches(req: DirectoryRequest, row: Mapping[str, object]) -> bool:
-        value = _object_to_int_or_none(row["last_message_at"])
-        lower = cast(int | None, req.last_message_since_utc)
-        upper = cast(int | None, req.last_message_until_utc)
+        return ReadingService._within_bounds(
+            row["last_message_at"], req.last_message_since_utc, req.last_message_until_utc
+        ) and ReadingService._within_bounds(
+            row["first_message_at"], req.first_message_since_utc, req.first_message_until_utc
+        )
+
+    @staticmethod
+    def _within_bounds(raw_value: object, lower: int | None, upper: int | None) -> bool:
+        value = _object_to_int_or_none(raw_value)
         return not (
             (lower is not None and (value is None or value < lower))
             or (upper is not None and (value is None or value >= upper))
@@ -4324,11 +4421,10 @@ class ReadingService:
     @staticmethod
     def _is_dialogs_page(req: dict) -> bool:
         return (
-            any(
-                req.get(key) is not None
-                for key in ("navigation", "dialog_type", "last_message_since_utc", "last_message_until_utc", "order")
-            )
+            any(req.get(key) is not None for key in _DIRECTORY_PAGE_KEYS)
             or req.get("exclude_self", False) is not False
+            or req.get("unread_only", False) is not False
+            or req.get("message_state") == "draft"
         )
 
     def _list_dialogs_sync(self, conn: sqlite3.Connection, req: DirectoryRequest | DirectoryRejectedRequest) -> dict:
@@ -4483,7 +4579,36 @@ class ReadingService:
             )
             if dialog_id in availability:
                 dialog["availability"] = availability[dialog_id]
+        self._decorate_draft_facts(conn, account, data)
         data["folder_snapshot"] = folder_snapshot(
             conn, stale_after_seconds=req.context.folder_snapshot_stale_after_seconds, account_id=account
         )
         data["folder_membership_unknown_count"] = self._directory_folder_unknown_count(conn, folder_id, account)
+
+    @staticmethod
+    def _decorate_draft_facts(conn: sqlite3.Connection, account: int | None, data: _DialogPageData) -> None:
+        """Attach the account's draft coverage and each listed dialog's retained-draft summary."""
+        coverage, summaries = retained_draft_summaries(
+            conn, account, [_object_to_int(dialog["id"]) for dialog in data["dialogs"]]
+        )
+        for dialog in data["dialogs"]:
+            ReadingService._apply_dialog_draft_summary(dialog, coverage, summaries.get(_object_to_int(dialog["id"])))
+        data["draft_coverage"] = coverage
+
+    @staticmethod
+    def _apply_dialog_draft_summary(
+        dialog: dict[str, object],
+        draft_coverage: Mapping[str, object],
+        summary: DialogDraftSummary | None,
+    ) -> None:
+        """Report retained drafts, and assert their absence only under complete coverage."""
+        state = draft_coverage.get("state")
+        if state == "unknown":
+            return
+        if summary is not None:
+            dialog["has_draft"] = True
+            dialog["draft_count"] = summary.count
+            dialog["draft_updated_at"] = summary.content_observed_at
+        elif state == "complete":
+            dialog["has_draft"] = False
+            dialog["draft_count"] = 0
