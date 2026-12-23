@@ -1841,3 +1841,47 @@ def test_runtime_factory_guards_writes_after_bootstrap(tmp_path: Path) -> None:
     with closing(open_sync_db_reader(path)) as conn:
         assert load_self_profile_last_success_at(conn) == 123
         assert conn.execute("SELECT value FROM daemon_state WHERE key='bypass'").fetchone() is None
+
+
+def test_dialog_message_bounds_backfill_and_triggers(tmp_path: Path) -> None:
+    path = tmp_path / "sync.db"
+    ensure_sync_schema(path)
+    with closing(_open_db(path)) as conn:
+        conn.execute("INSERT INTO dialogs(dialog_id, name, type) VALUES (1, 'Peer', 'user')")
+        conn.executemany(
+            'INSERT INTO messages(dialog_id, message_id, sent_at, text, "out", is_service, is_deleted) '
+            "VALUES (1, ?, ?, 'm', ?, 0, 0)",
+            [(10, 100, 1), (20, 200, 0)],
+        )
+        conn.commit()
+        assert conn.execute("SELECT * FROM dialog_message_bounds WHERE dialog_id=1").fetchone() == (1, 100, 20, 200, 0)
+
+        conn.execute("DROP TRIGGER dialog_message_bounds_insert")
+        conn.execute("DROP TRIGGER dialog_message_bounds_update")
+        conn.execute("DROP TRIGGER dialog_message_bounds_delete")
+        conn.execute("DROP TABLE dialog_message_bounds")
+        conn.execute("DELETE FROM schema_version WHERE version = 116")
+        conn.commit()
+
+    ensure_sync_schema(path)
+    with closing(_open_db(path)) as conn:
+        assert conn.execute("SELECT * FROM dialog_message_bounds WHERE dialog_id=1").fetchone() == (1, 100, 20, 200, 0)
+
+        # Older message updates first_message_at without moving latest.
+        conn.execute(
+            'INSERT INTO messages(dialog_id, message_id, sent_at, text, "out", is_service, is_deleted) '
+            "VALUES (1, 5, 50, 'earlier', 1, 0, 0)"
+        )
+        assert conn.execute("SELECT * FROM dialog_message_bounds WHERE dialog_id=1").fetchone() == (1, 50, 20, 200, 0)
+
+        # Soft-deleting latest recomputes latest from remaining rows.
+        conn.execute("UPDATE messages SET is_deleted=1 WHERE dialog_id=1 AND message_id=20")
+        assert conn.execute("SELECT * FROM dialog_message_bounds WHERE dialog_id=1").fetchone() == (1, 50, 10, 100, 1)
+
+        # Updating sent_at / out recomputes bounds.
+        conn.execute('UPDATE messages SET sent_at=25, "out"=0 WHERE dialog_id=1 AND message_id=5')
+        assert conn.execute("SELECT * FROM dialog_message_bounds WHERE dialog_id=1").fetchone() == (1, 25, 10, 100, 1)
+
+        # Physical delete of remaining rows removes the dialog row.
+        conn.execute("DELETE FROM messages WHERE dialog_id=1")
+        assert conn.execute("SELECT * FROM dialog_message_bounds WHERE dialog_id=1").fetchone() is None

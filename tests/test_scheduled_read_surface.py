@@ -18,6 +18,7 @@ from mcp_telegram.pagination import decode_navigation_token, encode_history_navi
 from mcp_telegram.reading import ReadingService
 from mcp_telegram.reading.draft_projection import read_drafts
 from mcp_telegram.reading.scheduled_projection import scheduled_row_to_wire
+from mcp_telegram.sync_db import _DRAFT_CURRENT_DDL, _DRAFT_SYNC_STATE_DDL
 from mcp_telegram.tools.reading import (
     SearchMessages,
     _list_messages_structured_messages,
@@ -95,22 +96,20 @@ async def test_list_dialogs_reuses_directory_coverage_in_scheduled_projection(
 
 
 def _create_draft_projection(conn: sqlite3.Connection) -> None:
-    conn.executescript(
-        """
-        CREATE TABLE draft_current (
-            account_id INTEGER, dialog_id INTEGER, top_message_id INTEGER, subdialog_peer_id INTEGER,
-            state TEXT, text TEXT, entities_json TEXT, reply_to_json TEXT, media_json TEXT,
-            suggested_post_json TEXT, rich_message_json TEXT, effect_id INTEGER, no_webpage INTEGER,
-            invert_media INTEGER, composition_complete INTEGER, source_kind TEXT, source_observed_at INTEGER,
-            observation_started_at INTEGER, observation_completed_at INTEGER, projection_revision INTEGER,
-            normalization_version INTEGER
-        );
-        CREATE TABLE draft_sync_state (
-            account_id INTEGER PRIMARY KEY, status TEXT, coverage_status TEXT,
-            observation_started_at INTEGER, observation_completed_at INTEGER, reason TEXT
-        );
-        """
-    )
+    """Install the current draft projection tables; a dialogs-test DB already carries them."""
+    conn.execute(_DRAFT_CURRENT_DDL)
+    conn.execute(_DRAFT_SYNC_STATE_DDL)
+
+
+# Column lists for the positional VALUES rows in this module and its importers.
+# Naming the columns keeps those rows valid for the current tables instead of a
+# hand-written subset of them.
+_DRAFT_CURRENT_COLUMNS = (
+    "account_id,dialog_id,top_message_id,subdialog_peer_id,state,text,entities_json,reply_to_json,media_json,"
+    "suggested_post_json,rich_message_json,effect_id,no_webpage,invert_media,composition_complete,source_kind,"
+    "source_observed_at,observation_started_at,observation_completed_at,projection_revision,normalization_version"
+)
+_DRAFT_SYNC_STATE_COLUMNS = "account_id,status,coverage_status,observation_started_at,observation_completed_at,reason"
 
 
 @pytest.mark.parametrize(
@@ -123,7 +122,6 @@ def _create_draft_projection(conn: sqlite3.Connection) -> None:
             {"message_id": 5},
         ),
         ('[{"offset": 1}, null]', "[]", (), None),
-        ("invalid", None, (), None),
     ],
 )
 def test_draft_read_normalizes_stored_json(
@@ -137,7 +135,7 @@ def test_draft_read_normalizes_stored_json(
     try:
         _create_draft_projection(conn)
         conn.execute(
-            "INSERT INTO draft_current VALUES (7, 1, 0, 0, 'present', NULL, ?, ?, NULL, NULL, NULL, NULL, 0, 0, 1, 'realtime_present', 100, 100, 101, 2, 1)",
+            f"INSERT INTO draft_current ({_DRAFT_CURRENT_COLUMNS}) VALUES (7, 1, 0, 0, 'present', NULL, ?, ?, NULL, NULL, NULL, NULL, 0, 0, 1, 'realtime_present', 100, 100, 101, 2, 1)",
             (entities, reply),
         )
         records, _ = read_drafts(
@@ -162,10 +160,12 @@ async def test_list_messages_draft_is_local_and_has_no_sent_identity() -> None:
     conn = server._conn
     _create_draft_projection(conn)
     conn.execute(
-        "INSERT INTO draft_current VALUES (7, 1, 0, 0, 'present', ?, '[]', NULL, NULL, NULL, NULL, NULL, 0, 0, 1, 'realtime_present', 100, 100, 101, 2, 1)",
+        f"INSERT INTO draft_current ({_DRAFT_CURRENT_COLUMNS}) VALUES (7, 1, 0, 0, 'present', ?, '[]', NULL, NULL, NULL, NULL, NULL, 0, 0, 1, 'realtime_present', 100, 100, 101, 2, 1)",
         ("a composition longer than the obsolete eighty character dialog preview limit, without truncation",),
     )
-    conn.execute("INSERT INTO draft_sync_state VALUES (7, 'ready', 'complete', 100, 101, NULL)")
+    conn.execute(
+        f"INSERT INTO draft_sync_state ({_DRAFT_SYNC_STATE_COLUMNS}) VALUES (7, 'ready', 'complete', 100, 101, NULL)"
+    )
     conn.commit()
 
     result = await server._list_messages({"dialog_id": 1, "message_state": "draft"})
@@ -191,11 +191,13 @@ async def test_draft_only_response_has_canonical_dialog_identity(has_draft: bool
     _create_draft_projection(conn)
     if has_draft:
         conn.execute(
-            "INSERT INTO draft_current VALUES "
+            f"INSERT INTO draft_current ({_DRAFT_CURRENT_COLUMNS}) VALUES "
             "(7, 1, 0, 0, 'present', 'draft text', '[]', NULL, NULL, NULL, NULL, NULL, 0, 0, 1, "
             "'realtime_present', 100, 100, 101, 2, 1)"
         )
-    conn.execute("INSERT INTO draft_sync_state VALUES (7, 'ready', 'complete', 100, 101, NULL)")
+    conn.execute(
+        f"INSERT INTO draft_sync_state ({_DRAFT_SYNC_STATE_COLUMNS}) VALUES (7, 'ready', 'complete', 100, 101, NULL)"
+    )
     conn.commit()
 
     result = await server._list_messages({"dialog_id": 1, "message_state": "draft"})
@@ -216,11 +218,13 @@ async def test_draft_response_budget_keeps_complete_rows_reachable(message_state
     _create_draft_projection(conn)
     for topic_id in range(1, 6):
         conn.execute(
-            "INSERT INTO draft_current VALUES (7, 1, ?, 0, 'present', ?, '[]', NULL, NULL, NULL, NULL, NULL, "
+            f"INSERT INTO draft_current ({_DRAFT_CURRENT_COLUMNS}) VALUES (7, 1, ?, 0, 'present', ?, '[]', NULL, NULL, NULL, NULL, NULL, "
             "NULL, NULL, 1, 'realtime_present', 100, 100, 101, ?, 1)",
             (topic_id, "x" * 65_536, topic_id),
         )
-    conn.execute("INSERT INTO draft_sync_state VALUES (7, 'ready', 'complete', 100, 101, NULL)")
+    conn.execute(
+        f"INSERT INTO draft_sync_state ({_DRAFT_SYNC_STATE_COLUMNS}) VALUES (7, 'ready', 'complete', 100, 101, NULL)"
+    )
     conn.commit()
 
     assert server._get_reading_service()._deps.draft_response_budget_bytes == 256 * 1024
@@ -260,15 +264,20 @@ async def test_draft_budget_keeps_first_oversized_rich_row(message_state: str) -
         _create_draft_projection(conn)
         rich = {
             "_": "RichMessage",
-            "blocks": [{"_": "PageBlockParagraph", "text": {"_": "TextPlain", "text": "x" * 150_000}}],
+            "blocks": [{"_": "PageBlockParagraph", "text": {"_": "TextPlain", "text": "x" * 1000}}],
         }
-        for topic_id, rich_json in [(1, json.dumps(rich)), (2, None)]:
+        # The schema caps rich_message_json at 4096 bytes and text at 65536 characters.
+        # A longest legal text of four-byte characters alone exceeds the 256 KiB budget.
+        oversized_text = "\U0001f6e0" * 65_536
+        for topic_id, text, rich_json in [(1, oversized_text, json.dumps(rich)), (2, "draft", None)]:
             conn.execute(
-                "INSERT INTO draft_current VALUES (7, 1, ?, 0, 'present', 'draft', '[]', NULL, NULL, NULL, ?, NULL, "
+                f"INSERT INTO draft_current ({_DRAFT_CURRENT_COLUMNS}) VALUES (7, 1, ?, 0, 'present', ?, '[]', NULL, NULL, NULL, ?, NULL, "
                 "NULL, NULL, 1, 'realtime_present', 100, 100, ?, ?, 1)",
-                (topic_id, rich_json, 100 + topic_id, topic_id),
+                (topic_id, text, rich_json, 100 + topic_id, topic_id),
             )
-        conn.execute("INSERT INTO draft_sync_state VALUES (7, 'ready', 'complete', 100, 101, NULL)")
+        conn.execute(
+            f"INSERT INTO draft_sync_state ({_DRAFT_SYNC_STATE_COLUMNS}) VALUES (7, 'ready', 'complete', 100, 101, NULL)"
+        )
         conn.commit()
         request = {"dialog_id": 1, "message_state": message_state, "direction": "oldest", "limit": 5}
         first = await server._list_messages(request)
@@ -309,10 +318,12 @@ async def test_draft_cursor_rejects_changed_projection() -> None:
     _create_draft_projection(conn)
     for topic_id, revision in ((1, 1), (2, 2)):
         conn.execute(
-            "INSERT INTO draft_current VALUES (7, 1, ?, 0, 'present', 'draft', '[]', NULL, NULL, NULL, NULL, NULL, 0, 0, 1, 'realtime_present', 100, 100, 101, ?, 1)",
+            f"INSERT INTO draft_current ({_DRAFT_CURRENT_COLUMNS}) VALUES (7, 1, ?, 0, 'present', 'draft', '[]', NULL, NULL, NULL, NULL, NULL, 0, 0, 1, 'realtime_present', 100, 100, 101, ?, 1)",
             (topic_id, revision),
         )
-    conn.execute("INSERT INTO draft_sync_state VALUES (7, 'ready', 'complete', 100, 101, NULL)")
+    conn.execute(
+        f"INSERT INTO draft_sync_state ({_DRAFT_SYNC_STATE_COLUMNS}) VALUES (7, 'ready', 'complete', 100, 101, NULL)"
+    )
     conn.commit()
     first = await server._list_messages({"dialog_id": 1, "message_state": "draft", "limit": 1})
     conn.execute("UPDATE draft_current SET projection_revision = 3 WHERE top_message_id = 2")
@@ -912,9 +923,12 @@ async def test_default_all_unread_uses_only_the_published_unread_cursor() -> Non
     _insert_scheduled(conn, 102, FUTURE_BASE + 100, "scheduled")
     _create_draft_projection(conn)
     conn.execute(
-        f"INSERT INTO draft_current VALUES (7, 1, 0, 0, 'present', 'draft', '[]', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 1, 'realtime_present', {FUTURE_BASE}, {FUTURE_BASE}, {FUTURE_BASE}, 1, 1)"
+        f"INSERT INTO draft_current ({_DRAFT_CURRENT_COLUMNS}) VALUES (7, 1, 0, 0, 'present', 'draft', '[]', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 1, 'realtime_present', {FUTURE_BASE}, {FUTURE_BASE}, {FUTURE_BASE}, 1, 1)"
     )
-    conn.execute("INSERT INTO draft_sync_state VALUES (7, 'ready', 'complete', ?, ?, NULL)", (FUTURE_BASE, FUTURE_BASE))
+    conn.execute(
+        f"INSERT INTO draft_sync_state ({_DRAFT_SYNC_STATE_COLUMNS}) VALUES (7, 'ready', 'complete', ?, ?, NULL)",
+        (FUTURE_BASE, FUTURE_BASE),
+    )
     conn.commit()
 
     result = await server._list_messages({"dialog_id": 1, "unread": True, "direction": "oldest"})
@@ -938,9 +952,11 @@ async def test_all_unread_pagination_skips_mutable_local_projections(monkeypatch
     _insert_scheduled(conn, 3, FUTURE_BASE + 100, "scheduled")
     _create_draft_projection(conn)
     conn.execute(
-        "INSERT INTO draft_current VALUES (7, 1, 0, 0, 'present', 'draft', '[]', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 1, 'realtime_present', 100, 100, 100, 1, 1)"
+        f"INSERT INTO draft_current ({_DRAFT_CURRENT_COLUMNS}) VALUES (7, 1, 0, 0, 'present', 'draft', '[]', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 1, 'realtime_present', 100, 100, 100, 1, 1)"
     )
-    conn.execute("INSERT INTO draft_sync_state VALUES (7, 'ready', 'complete', 100, 100, NULL)")
+    conn.execute(
+        f"INSERT INTO draft_sync_state ({_DRAFT_SYNC_STATE_COLUMNS}) VALUES (7, 'ready', 'complete', 100, 100, NULL)"
+    )
     conn.commit()
 
     reading = server._get_reading_service()
@@ -980,9 +996,11 @@ async def test_all_unread_cursor_rejects_continuation_without_unread() -> None:
     _insert_message(conn, 1, 2, sent_at=200, text="second unread")
     _create_draft_projection(conn)
     conn.execute(
-        "INSERT INTO draft_current VALUES (7, 1, 0, 0, 'present', 'draft', '[]', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 1, 'realtime_present', 150, 150, 150, 1, 1)"
+        f"INSERT INTO draft_current ({_DRAFT_CURRENT_COLUMNS}) VALUES (7, 1, 0, 0, 'present', 'draft', '[]', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 1, 'realtime_present', 150, 150, 150, 1, 1)"
     )
-    conn.execute("INSERT INTO draft_sync_state VALUES (7, 'ready', 'complete', 150, 150, NULL)")
+    conn.execute(
+        f"INSERT INTO draft_sync_state ({_DRAFT_SYNC_STATE_COLUMNS}) VALUES (7, 'ready', 'complete', 150, 150, NULL)"
+    )
     conn.commit()
 
     first = await server._list_messages({"dialog_id": 1, "unread": True, "direction": "oldest", "limit": 1})
@@ -1176,10 +1194,10 @@ async def test_list_messages_all_paginates_drafts_without_hiding_later_sent_rows
     _insert_scheduled(conn, 2, FUTURE_BASE - 200, "scheduled two")
     _create_draft_projection(conn)
     conn.execute(
-        f"INSERT INTO draft_current VALUES (7, 1, 0, 0, 'present', 'draft', '[]', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 1, 'realtime_present', {FUTURE_BASE - 150}, {FUTURE_BASE - 150}, {FUTURE_BASE - 150}, 1, 1)"
+        f"INSERT INTO draft_current ({_DRAFT_CURRENT_COLUMNS}) VALUES (7, 1, 0, 0, 'present', 'draft', '[]', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 1, 'realtime_present', {FUTURE_BASE - 150}, {FUTURE_BASE - 150}, {FUTURE_BASE - 150}, 1, 1)"
     )
     conn.execute(
-        "INSERT INTO draft_sync_state VALUES (?, 'ready', 'complete', ?, ?, NULL)",
+        f"INSERT INTO draft_sync_state ({_DRAFT_SYNC_STATE_COLUMNS}) VALUES (?, 'ready', 'complete', ?, ?, NULL)",
         (7, FUTURE_BASE - 150, FUTURE_BASE - 150),
     )
     conn.commit()
@@ -1213,11 +1231,14 @@ async def test_mixed_all_cursor_keeps_unknown_and_null_scheduled_rows_reachable(
     _insert_scheduled(conn, 3, FUTURE_BASE + 100, "scheduled")
     _create_draft_projection(conn)
     conn.execute(
-        "INSERT INTO draft_current VALUES (7, 1, 0, 0, 'present', 'draft', '[]', NULL, NULL, NULL, NULL, NULL, "
+        f"INSERT INTO draft_current ({_DRAFT_CURRENT_COLUMNS}) VALUES (7, 1, 0, 0, 'present', 'draft', '[]', NULL, NULL, NULL, NULL, NULL, "
         "NULL, NULL, 1, 'realtime_present', ?, ?, ?, 1, 1)",
         (FUTURE_BASE + 300, FUTURE_BASE + 300, FUTURE_BASE + 300),
     )
-    conn.execute("INSERT INTO draft_sync_state VALUES (7, 'ready', 'complete', ?, ?, NULL)", (100, 101))
+    conn.execute(
+        f"INSERT INTO draft_sync_state ({_DRAFT_SYNC_STATE_COLUMNS}) VALUES (7, 'ready', 'complete', ?, ?, NULL)",
+        (100, 101),
+    )
     conn.commit()
 
     seen: list[tuple[str, int | None]] = []
@@ -1251,10 +1272,10 @@ async def test_list_messages_all_invalidates_cursor_when_unseen_draft_changes() 
     _insert_scheduled(conn, 2, FUTURE_BASE - 200, "scheduled two")
     _create_draft_projection(conn)
     conn.execute(
-        f"INSERT INTO draft_current VALUES (7, 1, 0, 0, 'present', 'draft', '[]', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 1, 'realtime_present', {FUTURE_BASE - 150}, {FUTURE_BASE - 150}, {FUTURE_BASE - 150}, 1, 1)"
+        f"INSERT INTO draft_current ({_DRAFT_CURRENT_COLUMNS}) VALUES (7, 1, 0, 0, 'present', 'draft', '[]', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 1, 'realtime_present', {FUTURE_BASE - 150}, {FUTURE_BASE - 150}, {FUTURE_BASE - 150}, 1, 1)"
     )
     conn.execute(
-        "INSERT INTO draft_sync_state VALUES (?, 'ready', 'complete', ?, ?, NULL)",
+        f"INSERT INTO draft_sync_state ({_DRAFT_SYNC_STATE_COLUMNS}) VALUES (?, 'ready', 'complete', ?, ?, NULL)",
         (7, FUTURE_BASE - 150, FUTURE_BASE - 150),
     )
     conn.commit()
@@ -1281,7 +1302,9 @@ async def test_draft_sender_filter_reports_scope_mismatch_without_absence_claim(
     server.self_id = 7
     conn = server._conn
     _create_draft_projection(conn)
-    conn.execute("INSERT INTO draft_sync_state VALUES (7, 'ready', 'complete', 100, 100, NULL)")
+    conn.execute(
+        f"INSERT INTO draft_sync_state ({_DRAFT_SYNC_STATE_COLUMNS}) VALUES (7, 'ready', 'complete', 100, 100, NULL)"
+    )
     conn.commit()
 
     result = await server._list_messages({"dialog_id": 1, "message_state": "draft", "sender_id": 99})

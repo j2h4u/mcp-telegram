@@ -320,3 +320,94 @@ def _draft_freshness(state_row: Mapping[str, object], fresh: bool) -> DraftCover
     if str(state_row["status"]) in {"unknown", "recovery_needed", "recovering", "failed"}:
         return DraftCoverageFreshness.STALE
     return DraftCoverageFreshness.UNKNOWN
+
+
+@dataclass(frozen=True, slots=True)
+class DialogDraftSummary:
+    """Active drafts retained for one dialog, reported without their text.
+
+    ``content_observed_at`` is when Telegram first showed the content that is
+    still retained for the newest draft. A later update or snapshot confirming
+    unchanged content leaves it in place, so it follows content changes and
+    not how recently the account was observed.
+    """
+
+    count: int
+    content_observed_at: int
+
+
+def _draft_account_state(status: str, coverage_status: str) -> str:
+    """Name how much the account's draft knowledge supports a dialog listing."""
+    if status == "ready" and coverage_status == "complete":
+        return "complete"
+    if status != "unknown" or coverage_status != "unknown":
+        return "partial"
+    return "unknown"
+
+
+def draft_account_coverage(conn: sqlite3.Connection, account_id: int | None) -> dict[str, object]:
+    """Summarize what is known about the account's drafts for a dialog listing.
+
+    ``complete`` means a finished draft snapshot covered every dialog, so a
+    dialog without a retained draft is observed to have none. ``partial`` keeps
+    retained drafts visible while no snapshot has finished or an ambiguous
+    update left a recovery pending; absence is then not asserted.
+    """
+    if account_id is None:
+        return {"state": "unknown", "account_id": None, "reason": "account_unverified"}
+    row = _draft_sync_state(conn, account_id)
+    if row is None or _optional_int(row["account_id"]) != account_id:
+        return {"state": "unknown", "account_id": account_id, "reason": "draft_sync_not_observed"}
+    status = str(row["status"])
+    coverage_status = str(row["coverage_status"])
+    state = _draft_account_state(status, coverage_status)
+    reason = row["reason"]
+    coverage: dict[str, object] = {
+        "state": state,
+        "account_id": account_id,
+        "status": status,
+        "reason": reason if isinstance(reason, str) else None,
+    }
+    if state == "complete":
+        coverage["observation_completed_at"] = _optional_int(row["observation_completed_at"])
+    return coverage
+
+
+def draft_summary_by_dialog(
+    conn: sqlite3.Connection,
+    *,
+    account_id: int,
+    dialog_ids: Sequence[int],
+) -> dict[int, DialogDraftSummary]:
+    """Return the active drafts retained for each dialog that has at least one."""
+    if not dialog_ids:
+        return {}
+    unique_ids = list(dict.fromkeys(int(dialog_id) for dialog_id in dialog_ids))
+    rows = cast(
+        list[tuple[int, int, int]],
+        conn.execute(
+            "SELECT dialog_id, COUNT(*), MAX(observation_completed_at) FROM draft_current "
+            "WHERE account_id = ? AND state = 'present' "
+            "AND dialog_id IN (SELECT CAST(value AS INTEGER) FROM json_each(?)) "
+            "GROUP BY dialog_id",
+            (account_id, json.dumps(unique_ids, separators=(",", ":"))),
+        ).fetchall(),
+    )
+    return {int(row[0]): DialogDraftSummary(count=int(row[1]), content_observed_at=int(row[2])) for row in rows}
+
+
+def retained_draft_summaries(
+    conn: sqlite3.Connection, account_id: int | None, dialog_ids: Sequence[int]
+) -> tuple[dict[str, object], dict[int, DialogDraftSummary]]:
+    """Return the account's draft coverage and the retained drafts of the given dialogs.
+
+    Retained drafts are read whenever anything was observed. Nothing is read for
+    an unobserved account, so its dialogs are never given invented draft facts.
+    """
+    coverage = draft_account_coverage(conn, account_id)
+    summaries = (
+        draft_summary_by_dialog(conn, account_id=account_id, dialog_ids=dialog_ids)
+        if account_id is not None and coverage["state"] != "unknown"
+        else {}
+    )
+    return coverage, summaries
