@@ -449,6 +449,9 @@ class DaemonConnection:
         exclude_self: bool = False,
         last_message_since_utc: int | None = None,
         last_message_until_utc: int | None = None,
+        first_message_since_utc: int | None = None,
+        first_message_until_utc: int | None = None,
+        last_message_direction: str | None = None,
         navigation: str | None = None,
         order: str | None = None,
     ) -> dict:
@@ -473,6 +476,9 @@ class DaemonConnection:
                     ("dialog_type", dialog_type),
                     ("last_message_since_utc", last_message_since_utc),
                     ("last_message_until_utc", last_message_until_utc),
+                    ("first_message_since_utc", first_message_since_utc),
+                    ("first_message_until_utc", first_message_until_utc),
+                    ("last_message_direction", last_message_direction),
                     ("navigation", navigation),
                     ("order", order),
                 )

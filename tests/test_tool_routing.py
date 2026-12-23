@@ -317,6 +317,7 @@ def _canonical_dialog_row(
         "type": "User",
         "topic_capability": "unknown",
         "last_message_at": 1700000000,
+        "first_message_at": None,
         "unread_count": 0,
         "access_lost_at": None,
         "members": None,

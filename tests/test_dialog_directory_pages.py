@@ -441,3 +441,67 @@ async def test_archived_folder_orders_by_time() -> None:
     second = await _read_directory(reader, {**req, "navigation": first["data"]["navigation"]["next_navigation"]})
     assert [row["id"] for row in second["data"]["dialogs"]] == [1]
     conn.close()
+
+
+async def test_first_message_bounds_order_and_last_message_direction() -> None:
+    conn = _directory_db()
+    conn.execute("UPDATE dialog_directory_state SET account_id=42 WHERE singleton=1")
+    conn.executemany(
+        "INSERT INTO dialogs(dialog_id,name,type,last_message_at,top_message_id) VALUES(?,?,'user',?,?)",
+        [
+            (1, "new_in", 300, 12),
+            (2, "old_out", 400, 22),
+            (3, "lagging", 500, 99),
+            (4, "empty", None, None),
+        ],
+    )
+    conn.executemany(
+        'INSERT INTO messages(dialog_id,message_id,sent_at,text,"out",is_service,is_deleted) VALUES(?,?,?,?,?,0,0)',
+        [
+            (1, 11, 200, "hi", 1),
+            (1, 12, 300, "hello back", 0),
+            (2, 21, 100, "old", 0),
+            (2, 22, 400, "reply", 1),
+            (3, 31, 150, "stale local", 0),
+        ],
+    )
+    conn.commit()
+    server = make_server(conn)
+    server.self_id = 42
+    reader = server._get_reading_service()
+
+    asc = await _read_directory(
+        reader, {"verified_account_id": 42, "dialog_type": "user", "order": "first_message_at_asc", "limit": 2}
+    )
+    assert [row["id"] for row in asc["data"]["dialogs"]] == [2, 3]
+    assert [row["first_message_at"] for row in asc["data"]["dialogs"]] == [100, 150]
+    assert asc["data"]["dialogs"][0]["last_message_direction"] == "outgoing"
+    assert asc["data"]["dialogs"][1]["last_message_direction"] is None
+
+    cont = await _read_directory(
+        reader,
+        {
+            "verified_account_id": 42,
+            "dialog_type": "user",
+            "order": "first_message_at_asc",
+            "limit": 2,
+            "navigation": asc["data"]["navigation"]["next_navigation"],
+        },
+    )
+    assert [row["id"] for row in cont["data"]["dialogs"]] == [1, 4]
+    assert cont["data"]["dialogs"][0]["last_message_direction"] == "incoming"
+    assert cont["data"]["dialogs"][1]["first_message_at"] is None
+    assert cont["data"]["dialogs"][1]["last_message_direction"] is None
+
+    filtered = await _read_directory(
+        reader,
+        {
+            "verified_account_id": 42,
+            "dialog_type": "user",
+            "first_message_since_utc": 150,
+            "first_message_until_utc": 250,
+            "last_message_direction": "incoming",
+        },
+    )
+    assert [row["id"] for row in filtered["data"]["dialogs"]] == [1]
+    conn.close()

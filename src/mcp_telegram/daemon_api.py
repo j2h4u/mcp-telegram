@@ -151,6 +151,16 @@ from .topics.catalog import TopicCatalogRepository
 
 _CHANNEL_MARK_OFFSET = 1_000_000_000_000
 _MAX_DELETION_TARGETS = 99
+_DIRECTORY_AUDIT_KEYS = (
+    "navigation",
+    "order",
+    "dialog_type",
+    "last_message_since_utc",
+    "last_message_until_utc",
+    "first_message_since_utc",
+    "first_message_until_utc",
+    "last_message_direction",
+)
 
 
 def _valid_message_id(value: object) -> bool:
@@ -2119,13 +2129,8 @@ class DaemonAPIServer:
 
     @staticmethod
     def _directory_audit_requested(req: dict[str, object]) -> bool:
-        return (
-            req.get("navigation") is not None
-            or req.get("order") is not None
-            or req.get("dialog_type") is not None
-            or (req.get("exclude_self") is not None and req.get("exclude_self") is not False)
-            or req.get("last_message_since_utc") is not None
-            or req.get("last_message_until_utc") is not None
+        return any(req.get(key) is not None for key in _DIRECTORY_AUDIT_KEYS) or (
+            req.get("exclude_self") is not None and req.get("exclude_self") is not False
         )
 
     @staticmethod

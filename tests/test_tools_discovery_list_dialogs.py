@@ -44,6 +44,7 @@ def _make_dialog_dict(*, opts: _DialogDictOptions | None = None, **kwargs: objec
         "type": opts.type_,
         "topic_capability": "unknown",
         "last_message_at": 1700000000,
+        "first_message_at": None,
         "unread_count": 0,
         "members": None,
         "joined_at": None,
@@ -418,6 +419,9 @@ async def test_audit_cursor_and_utc_bounds_pass_unchanged_to_daemon() -> None:
         exclude_self=True,
         last_message_since_utc=1767225600,
         last_message_until_utc=None,
+        first_message_since_utc=None,
+        first_message_until_utc=None,
+        last_message_direction=None,
         navigation="opaque.token",
         order=None,
     )
@@ -435,6 +439,10 @@ async def test_audit_cursor_and_utc_bounds_pass_unchanged_to_daemon() -> None:
         {"view": "folders", "dialog_type": "user"},
         {"last_message_since_utc": "2026-01-01T00:00:00+01:00"},
         {"last_message_since_utc": "2026-01-02T00:00:00Z", "last_message_until_utc": "2026-01-01T00:00:00Z"},
+        {"view": "folders", "first_message_since_utc": "2026-01-01T00:00:00Z"},
+        {"view": "folders", "last_message_direction": "incoming"},
+        {"first_message_since_utc": "2026-01-02T00:00:00Z", "first_message_until_utc": "2026-01-01T00:00:00Z"},
+        {"last_message_direction": "inbound"},
         {"dialog_type": "User"},
     ],
 )

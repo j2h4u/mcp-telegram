@@ -242,6 +242,15 @@ def _build_access_metadata(
 # LOWER() is ASCII-only.
 # `:archived_filter` and `:pinned_filter` are 0 (filter rows where col=0)
 # or None (no filter).
+# Direction of the retained latest message, reported only when local history
+# reaches Telegram's known top message (otherwise the newest local row may be stale).
+_LAST_MESSAGE_DIRECTION_SQL = """CASE
+        WHEN dmb.latest_out IS NULL THEN NULL
+        WHEN (d.top_message_id IS NOT NULL AND dmb.latest_message_id >= d.top_message_id)
+          OR (d.top_message_id IS NULL AND (d.last_message_at IS NULL OR dmb.latest_sent_at >= d.last_message_at))
+        THEN CASE dmb.latest_out WHEN 1 THEN 'outgoing' ELSE 'incoming' END
+    END"""
+
 _LIST_DIALOGS_SQL = """
 WITH agent_visible_dialogs AS (
     SELECT
@@ -262,9 +271,12 @@ WITH agent_visible_dialogs AS (
         sd.last_synced_at,
         sd.last_event_at,
         sd.last_delta_checked_at,
-        sd.access_lost_at, sd.history_depth_complete
+        sd.access_lost_at, sd.history_depth_complete,
+        dmb.first_message_at AS first_message_at,
+        __DIRECTION__ AS last_message_direction
     FROM dialogs d
     LEFT JOIN synced_dialogs sd USING(dialog_id)
+    LEFT JOIN dialog_message_bounds dmb ON dmb.dialog_id = d.dialog_id
     LEFT JOIN topic_catalog_state tc ON tc.dialog_id = d.dialog_id
     WHERE NOT EXISTS (SELECT 1 FROM dialog_listing_observations lo JOIN dialog_directory_publication p ON p.singleton=1 AND p.account_id=lo.account_id WHERE lo.dialog_id=d.dialog_id AND lo.state='not_returned')
 
@@ -288,9 +300,12 @@ WITH agent_visible_dialogs AS (
         sd.last_synced_at,
         sd.last_event_at,
         sd.last_delta_checked_at,
-        sd.access_lost_at, sd.history_depth_complete
+        sd.access_lost_at, sd.history_depth_complete,
+        dmb.first_message_at AS first_message_at,
+        NULL AS last_message_direction
     FROM synced_dialogs sd
     LEFT JOIN dialogs d USING(dialog_id)
+    LEFT JOIN dialog_message_bounds dmb ON dmb.dialog_id = sd.dialog_id
     LEFT JOIN topic_catalog_state tc ON tc.dialog_id = sd.dialog_id
     WHERE sd.status = 'access_lost' AND d.dialog_id IS NULL
       AND NOT EXISTS (SELECT 1 FROM dialog_listing_observations lo JOIN dialog_directory_publication p ON p.singleton=1 AND p.account_id=lo.account_id WHERE lo.dialog_id=sd.dialog_id AND lo.state='not_returned')
@@ -300,12 +315,13 @@ SELECT
     members, joined_at, created_at, last_message_at, snapshot_at,
     unread_mentions_count, unread_reactions_count, unread_count,
     CASE topic_applicable WHEN 1 THEN 'supported' WHEN 0 THEN 'unsupported' ELSE 'unknown' END AS topic_capability,
-    sync_status, total_messages, last_synced_at, last_event_at, last_delta_checked_at, access_lost_at, history_depth_complete
+    sync_status, total_messages, last_synced_at, last_event_at, last_delta_checked_at, access_lost_at, history_depth_complete,
+    first_message_at, last_message_direction
 FROM agent_visible_dialogs
 WHERE (:archived_filter IS NULL OR archived = :archived_filter)
 AND (:pinned_filter IS NULL OR pinned = :pinned_filter)
 ORDER BY pinned DESC, last_message_at DESC, dialog_id ASC
-"""
+""".replace("__DIRECTION__", _LAST_MESSAGE_DIRECTION_SQL)
 
 
 # Both branches remain keyset-bounded and SQLite merges their primary-key order.
@@ -314,8 +330,10 @@ SELECT d.dialog_id AS dialog_id, d.archived, d.pinned, d.members, d.joined_at, d
        d.unread_mentions_count, d.unread_reactions_count, d.unread_count,
        CASE tc.applicable WHEN 1 THEN 'supported' WHEN 0 THEN 'unsupported' ELSE 'unknown' END AS topic_capability,
        sd.status AS sync_status, sd.total_messages, sd.last_synced_at, sd.last_event_at,
-       sd.last_delta_checked_at, sd.access_lost_at, sd.history_depth_complete
+       sd.last_delta_checked_at, sd.access_lost_at, sd.history_depth_complete,
+       dmb.first_message_at AS first_message_at, __DIRECTION__ AS last_message_direction
 FROM dialogs d LEFT JOIN synced_dialogs sd USING(dialog_id)
+LEFT JOIN dialog_message_bounds dmb ON dmb.dialog_id=d.dialog_id
 LEFT JOIN topic_catalog_state tc ON tc.dialog_id=d.dialog_id
 WHERE NOT EXISTS (SELECT 1 FROM dialog_listing_observations lo JOIN dialog_directory_publication p ON p.singleton=1 AND p.account_id=lo.account_id WHERE lo.dialog_id=d.dialog_id AND lo.state='not_returned')
   AND d.dialog_id > :after_id AND d.dialog_id <= :upper_id
@@ -327,14 +345,16 @@ SELECT sd.dialog_id AS dialog_id, NULL AS archived, NULL AS pinned, NULL AS memb
        NULL AS unread_reactions_count, NULL AS unread_count,
        CASE tc.applicable WHEN 1 THEN 'supported' WHEN 0 THEN 'unsupported' ELSE 'unknown' END AS topic_capability,
        sd.status AS sync_status, sd.total_messages, sd.last_synced_at, sd.last_event_at,
-       sd.last_delta_checked_at, sd.access_lost_at, sd.history_depth_complete
+       sd.last_delta_checked_at, sd.access_lost_at, sd.history_depth_complete,
+       dmb.first_message_at AS first_message_at, NULL AS last_message_direction
 FROM synced_dialogs sd NOT INDEXED LEFT JOIN dialogs d USING(dialog_id)
+LEFT JOIN dialog_message_bounds dmb ON dmb.dialog_id=sd.dialog_id
 LEFT JOIN topic_catalog_state tc ON tc.dialog_id=sd.dialog_id
 WHERE sd.status='access_lost' AND d.dialog_id IS NULL
   AND :archived_filter IS NULL AND :pinned_filter IS NULL
   AND NOT EXISTS (SELECT 1 FROM dialog_listing_observations lo JOIN dialog_directory_publication p ON p.singleton=1 AND p.account_id=lo.account_id WHERE lo.dialog_id=sd.dialog_id AND lo.state='not_returned')
   AND sd.dialog_id > :after_id AND sd.dialog_id <= :upper_id
-"""
+""".replace("__DIRECTION__", _LAST_MESSAGE_DIRECTION_SQL)
 _DIALOG_DIRECTORY_PAGE_SQL = _DIALOG_DIRECTORY_BASE_SQL + "ORDER BY dialog_id ASC LIMIT 501"
 _DIALOG_DIRECTORY_FIRST_BASE_SQL = _DIALOG_DIRECTORY_BASE_SQL.replace("sd.dialog_id > :after_id AND ", "").replace(
     "d.dialog_id > :after_id AND ", ""
@@ -344,17 +364,16 @@ _DIALOG_DIRECTORY_FIRST_PAGE_SQL = _DIALOG_DIRECTORY_FIRST_BASE_SQL + "ORDER BY 
 
 def directory_time_page_sql(*, folder: bool, order: str, continuation: bool) -> str:
     base = (_FOLDER_DIALOG_ROWS_SQL + " AND m.dialog_id <= :upper_id") if folder else _DIALOG_DIRECTORY_FIRST_BASE_SQL
+    column = "first_message_at" if order.startswith("first_message_at_") else "last_message_at"
     comparison = ">" if order.endswith("asc") else "<"
     seek = (
-        f" WHERE (last_message_at IS NULL AND :after_time IS NOT NULL) OR (last_message_at IS :after_time AND dialog_id > :after_id) OR (last_message_at {comparison} :after_time)"
+        f" WHERE ({column} IS NULL AND :after_time IS NOT NULL) OR ({column} IS :after_time AND dialog_id > :after_id) OR ({column} {comparison} :after_time)"
         if continuation
         else ""
     )
     direction = "ASC" if comparison == ">" else "DESC"
     return (
-        f"SELECT * FROM ({base})"
-        + seek
-        + f" ORDER BY last_message_at IS NULL, last_message_at {direction}, dialog_id ASC LIMIT 501"
+        f"SELECT * FROM ({base})" + seek + f" ORDER BY {column} IS NULL, {column} {direction}, dialog_id ASC LIMIT 501"
     )
 
 
@@ -894,15 +913,17 @@ SELECT m.dialog_id, d.archived, d.pinned, d.members, d.joined_at, d.created_at, 
        d.unread_mentions_count, d.unread_reactions_count, d.unread_count,
        CASE tc.applicable WHEN 1 THEN 'supported' WHEN 0 THEN 'unsupported' ELSE 'unknown' END AS topic_capability,
        sd.status AS sync_status, sd.total_messages, sd.last_synced_at, sd.last_event_at,
-       sd.last_delta_checked_at, sd.access_lost_at, sd.history_depth_complete
+       sd.last_delta_checked_at, sd.access_lost_at, sd.history_depth_complete,
+       dmb.first_message_at AS first_message_at, __DIRECTION__ AS last_message_direction
 FROM telegram_folder_local_members m
 JOIN telegram_folder_rules f ON f.namespace=m.namespace AND f.folder_id=m.folder_id
 JOIN telegram_folder_projection_state ps ON ps.singleton=1 AND ps.account_id=f.account_id
 LEFT JOIN dialogs d ON d.dialog_id=m.dialog_id
 LEFT JOIN synced_dialogs sd ON sd.dialog_id=m.dialog_id
+LEFT JOIN dialog_message_bounds dmb ON dmb.dialog_id=m.dialog_id
 LEFT JOIN topic_catalog_state tc ON tc.dialog_id=m.dialog_id
 WHERE f.account_id=:account_id AND f.folder_id=:folder_id AND f.deleted=0
   AND f.catalog_member IS NOT 0 AND m.state='present'
   AND (:archived_filter IS NULL OR d.archived=:archived_filter)
   AND (:pinned_filter IS NULL OR d.pinned=:pinned_filter)
-"""
+""".replace("__DIRECTION__", _LAST_MESSAGE_DIRECTION_SQL)
