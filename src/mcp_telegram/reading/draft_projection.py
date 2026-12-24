@@ -91,6 +91,10 @@ def _decode_json(value: object | None) -> object | None:
     try:
         return cast(object, json.loads(value))
     except json.JSONDecodeError:
+        # Reachable despite json_valid() in _DRAFT_CURRENT_DDL: SQLite json_valid() and
+        # length() read TEXT only up to the first NUL, so valid JSON followed by a NUL passes
+        # the CHECK but json.loads rejects it. Our writers never emit a raw NUL (json.dumps
+        # escapes it); one externally written or corrupted field must not fail the whole read.
         return None
 
 
