@@ -122,7 +122,12 @@ _DRAFT_SYNC_STATE_COLUMNS = "account_id,status,coverage_status,observation_start
             {"message_id": 5},
         ),
         ('[{"offset": 1}, null]', "[]", (), None),
+        # Admitted by the real draft_current CHECK: SQLite json_valid() and length() read
+        # TEXT only up to the first NUL byte. json.loads rejects it, so read_drafts must
+        # yield no entities here and still read the reply of the same row.
+        ('[{"offset": 1}]\x00', '{"message_id": 5}', (), {"message_id": 5}),
     ],
+    ids=["nested-null-value", "null-item-is-not-an-object", "nul-after-valid-json"],
 )
 def test_draft_read_normalizes_stored_json(
     entities: str,
