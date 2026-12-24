@@ -2100,12 +2100,12 @@ async def test_directory_publication_keeps_prior_unread_when_rule_is_null(
     conn = _open_sync_db(db_path)
     try:
         conn.execute("INSERT INTO dialogs(dialog_id,name,type,snapshot_at) VALUES (1,'Old','user',1)")
-        conn.execute("INSERT INTO dialog_directory_facts VALUES (1,'contact',1,0,500,10)")
+        conn.execute("INSERT INTO dialog_directory_facts VALUES (1,'contact',1,1,500,10)")
         conn.commit()
     finally:
         conn.close()
     # Dialog 1 arrives with an unobserved mark (rule 1 is NULL for 0/NULL/0), so
-    # the directory keeps its prior unread 0; dialog 2 has unread_count=5 and no
+    # the directory keeps its prior unread 1; dialog 2 has unread_count=5 and no
     # facts row, so 1 is written.
     unobserved_mark = _dialog(1, 8)
     unread = _dialog(2, 9)
@@ -2132,7 +2132,7 @@ async def test_directory_publication_keeps_prior_unread_when_rule_is_null(
     try:
         assert conn.execute("SELECT unread_count,unread_mark FROM dialogs WHERE dialog_id=1").fetchone() == (0, None)
         assert conn.execute("SELECT unread,observed_at FROM dialog_directory_facts WHERE dialog_id=1").fetchone() == (
-            0,
+            1,
             10,
         )
         assert conn.execute("SELECT unread,observed_at FROM dialog_directory_facts WHERE dialog_id=2").fetchone() == (

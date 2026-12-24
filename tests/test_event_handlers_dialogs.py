@@ -725,9 +725,12 @@ async def test_realtime_unread_mark_writes_one_only_when_rule_one_holds(
     shutdown_event: asyncio.Event,
 ) -> None:
     """UpdateDialogUnreadMark writes dialog_directory_facts.unread=1 when rule 1 holds and never 0."""
-    read_id, mentioned_id, unseen_id = (get_peer_id(PeerUser(user_id=user_id)) for user_id in (7001, 7002, 7003))
-    for dialog_id in (read_id, mentioned_id, unseen_id):
+    read_id, mentioned_id, unseen_id, unobserved_id = (
+        get_peer_id(PeerUser(user_id=user_id)) for user_id in (7001, 7002, 7003, 7004)
+    )
+    for dialog_id in (read_id, mentioned_id, unseen_id, unobserved_id):
         _insert_dialog(sync_db, dialog_id, snapshot_at=1)
+    # The fourth dialog keeps the never-observed facts (count NULL, mark NULL, mentions 0).
     sync_db.execute(
         "UPDATE dialogs SET unread_count=0,unread_mark=0 WHERE dialog_id IN (?,?,?)", (read_id, mentioned_id, unseen_id)
     )
@@ -737,7 +740,7 @@ async def test_realtime_unread_mark_writes_one_only_when_rule_one_holds(
     mgr = _make_manager(mock_client, sync_db, shutdown_event)
     mgr.bind_demand_sink(MagicMock())
 
-    for user_id in (7001, 7002, 7003):
+    for user_id in (7001, 7002, 7003, 7004):
         await mgr.on_raw_dialog_pinned(
             UpdateDialogUnreadMark(peer=DialogPeer(peer=PeerUser(user_id=user_id)), unread=False)
         )
@@ -748,9 +751,10 @@ async def test_realtime_unread_mark_writes_one_only_when_rule_one_holds(
     assert sync_db.execute(
         "SELECT unread FROM dialog_directory_facts WHERE dialog_id=?", (mentioned_id,)
     ).fetchone() == (1,)
-    # rule 1 false without a prior row: no row is created.
+    # rule 1 false (0, 0, 0), and rule 1 unknown (count never observed; the mark update makes it NULL/0/0),
+    # without a prior row: no row is created.
     assert sync_db.execute(
-        "SELECT COUNT(*) FROM dialog_directory_facts WHERE dialog_id=?", (unseen_id,)
+        "SELECT COUNT(*) FROM dialog_directory_facts WHERE dialog_id IN (?,?)", (unseen_id, unobserved_id)
     ).fetchone() == (0,)
 
 
@@ -758,9 +762,12 @@ def test_inbox_read_fact_writes_one_only_when_rule_one_holds(sync_db: _SQLiteCon
     """_apply_inbox_read_fact writes dialog_directory_facts.unread=1 when rule 1 holds and never 0."""
     from mcp_telegram.sync_transactions import write_transaction
 
-    read_id, mentioned_id, unseen_id = (get_peer_id(PeerUser(user_id=user_id)) for user_id in (7101, 7102, 7103))
-    for dialog_id in (read_id, mentioned_id, unseen_id):
+    read_id, mentioned_id, unseen_id, unobserved_id = (
+        get_peer_id(PeerUser(user_id=user_id)) for user_id in (7101, 7102, 7103, 7104)
+    )
+    for dialog_id in (read_id, mentioned_id, unseen_id, unobserved_id):
         _insert_dialog(sync_db, dialog_id, snapshot_at=1)
+    # The fourth dialog keeps the never-observed facts (count NULL, mark NULL, mentions 0).
     sync_db.execute(
         "UPDATE dialogs SET unread_count=5,unread_mark=0 WHERE dialog_id IN (?,?,?)", (read_id, mentioned_id, unseen_id)
     )
@@ -771,6 +778,9 @@ def test_inbox_read_fact_writes_one_only_when_rule_one_holds(sync_db: _SQLiteCon
     for dialog_id in (read_id, mentioned_id, unseen_id):
         with write_transaction(sync_db):
             _apply_inbox_read_fact(sync_db, dialog_id, max_id=10, unread_count=0, observed_at=100)
+    # An update that carries no unread count leaves the never-observed facts alone.
+    with write_transaction(sync_db):
+        _apply_inbox_read_fact(sync_db, unobserved_id, max_id=10, unread_count=None, observed_at=100)
 
     # (count=0, mark=0, mentions=0) over a prior unread=1: the 1 stays, 0 is never written.
     assert sync_db.execute("SELECT unread FROM dialog_directory_facts WHERE dialog_id=?", (read_id,)).fetchone() == (1,)
@@ -778,9 +788,10 @@ def test_inbox_read_fact_writes_one_only_when_rule_one_holds(sync_db: _SQLiteCon
     assert sync_db.execute(
         "SELECT unread FROM dialog_directory_facts WHERE dialog_id=?", (mentioned_id,)
     ).fetchone() == (1,)
-    # rule 1 false without a prior row: no row is created.
+    # rule 1 false (0, 0, 0), and rule 1 unknown (count and mark never observed), without a prior row:
+    # no row is created.
     assert sync_db.execute(
-        "SELECT COUNT(*) FROM dialog_directory_facts WHERE dialog_id=?", (unseen_id,)
+        "SELECT COUNT(*) FROM dialog_directory_facts WHERE dialog_id IN (?,?)", (unseen_id, unobserved_id)
     ).fetchone() == (0,)
 
 

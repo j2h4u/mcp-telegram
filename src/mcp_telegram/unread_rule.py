@@ -55,8 +55,6 @@ def has_unread_activity(
 
 
 def _column_prefix(dialog_alias: str) -> str:
-    if dialog_alias and not dialog_alias.isidentifier():
-        raise ValueError("dialog alias must be an identifier")
     return f"{dialog_alias}." if dialog_alias else ""
 
 

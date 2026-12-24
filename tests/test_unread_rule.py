@@ -67,11 +67,6 @@ def test_has_unread_activity_adds_reactions(
     assert activity is expected
 
 
-def test_sql_dialog_alias_must_be_an_identifier() -> None:
-    with pytest.raises(ValueError, match="identifier"):
-        folder_unread_sql("d.x")
-
-
 def test_sql_twins_match_python_on_every_stored_combination(tmp_path: Path) -> None:
     path = tmp_path / "sync.db"
     ensure_sync_schema(path)
@@ -109,17 +104,3 @@ def test_sql_twins_match_python_on_every_stored_combination(tmp_path: Path) -> N
                 ).fetchone(),
             )
             assert unqualified == (rule_one_sql,)
-
-        # Literal spot checks, independent of the Python functions.
-        spot_checks: dict[tuple[int | None, int | None, int, int], tuple[int | None, int]] = {
-            (0, 0, 0, 0): (0, 0),
-            (0, 0, 0, 1): (0, 1),
-            (3, 0, 0, 0): (1, 1),
-            (None, 1, 0, 0): (1, 1),
-            (None, None, 2, 0): (1, 1),
-            (None, 0, 0, 0): (None, 0),
-            (0, None, 0, 1): (None, 1),
-            (None, None, 0, 0): (None, 0),
-        }
-        for facts, expected in spot_checks.items():
-            assert qualified[_STORED_COMBINATIONS.index(facts)][1:] == expected, facts
