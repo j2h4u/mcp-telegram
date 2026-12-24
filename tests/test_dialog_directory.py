@@ -40,6 +40,7 @@ from mcp_telegram.dialog_directory_tl import (
 )
 from mcp_telegram.dialog_identity import capture_identity_baseline, publish_dialog_identity
 from mcp_telegram.dialog_identity_contracts import IDENTITY_OMITTED, DialogIdentityObservation
+from mcp_telegram.dialog_targeted_metadata import capture_dialog_revision, publish_targeted_dialog
 from mcp_telegram.entity_profile.repository import _read_profile_admission_state
 from mcp_telegram.flood import TelegramRpcThrottled
 from mcp_telegram.image_authorization import ScopeCell, ScopeToken
@@ -2085,6 +2086,108 @@ async def test_directory_publication_merges_eligibility_for_unchanged_existing_d
         ).fetchone() == ("bot", 0, 0, 10)
         assert conn.execute("SELECT top_message_id FROM dialogs WHERE dialog_id=1").fetchone() == (8,)
         assert conn.execute("SELECT revision FROM dialogs WHERE dialog_id=1").fetchone()[0] > 0
+    finally:
+        conn.close()
+
+
+@pytest.mark.asyncio
+async def test_directory_publication_keeps_prior_unread_when_rule_is_null(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path = tmp_path / "sync.db"
+    ensure_sync_schema(db_path)
+    monkeypatch.setattr("mcp_telegram.dialog_directory.time.time", lambda: 20)
+    conn = _open_sync_db(db_path)
+    try:
+        conn.execute("INSERT INTO dialogs(dialog_id,name,type,snapshot_at) VALUES (1,'Old','user',1)")
+        conn.execute("INSERT INTO dialog_directory_facts VALUES (1,'contact',1,0,500,10)")
+        conn.commit()
+    finally:
+        conn.close()
+    # Dialog 1 arrives with an unobserved mark (rule 1 is NULL for 0/NULL/0), so
+    # the directory keeps its prior unread 0; dialog 2 has unread_count=5 and no
+    # facts row, so 1 is written.
+    unobserved_mark = _dialog(1, 8)
+    unread = _dialog(2, 9)
+    unread.unread_count = 5
+    response = types.messages.Dialogs(
+        dialogs=[unobserved_mark, unread],
+        messages=[_message(unobserved_mark, 0), _message(unread, 1)],
+        chats=[],
+        users=[
+            types.User(id=1, first_name="One", access_hash=42, bot=True),
+            types.User(id=2, first_name="Two", access_hash=42),
+        ],
+    )
+    directory = CanonicalDialogDirectory(
+        _FakeClient([_pinned_response(), _pinned_response(), response]),
+        db_path,
+        asyncio.Event(),
+        writer=_writer(db_path),
+    )
+
+    await _run_slices(directory, 3)
+
+    conn = _open_sync_db(db_path)
+    try:
+        assert conn.execute("SELECT unread_count,unread_mark FROM dialogs WHERE dialog_id=1").fetchone() == (0, None)
+        assert conn.execute("SELECT unread,observed_at FROM dialog_directory_facts WHERE dialog_id=1").fetchone() == (
+            0,
+            10,
+        )
+        assert conn.execute("SELECT unread,observed_at FROM dialog_directory_facts WHERE dialog_id=2").fetchone() == (
+            1,
+            20,
+        )
+    finally:
+        conn.close()
+
+
+def test_publish_targeted_dialog_writes_rule_result_and_null_overwrites(tmp_path: Path) -> None:
+    db_path = tmp_path / "sync.db"
+    ensure_sync_schema(db_path)
+    conn = _open_sync_db(db_path)
+    try:
+        conn.execute(
+            "INSERT INTO dialogs(dialog_id,unread_count,unread_mark,unread_mentions_count,unread_reactions_count) "
+            "VALUES (11,NULL,NULL,0,0)"
+        )
+        conn.execute("INSERT INTO dialog_directory_facts VALUES (11,NULL,NULL,1,NULL,1)")
+        conn.commit()
+
+        def publish(count: int, mark: bool | None, order: int) -> None:
+            dialog = types.Dialog(
+                peer=types.PeerUser(11),
+                top_message=7,
+                read_inbox_max_id=0,
+                read_outbox_max_id=0,
+                unread_count=count,
+                unread_mentions_count=0,
+                unread_reactions_count=0,
+                unread_poll_votes_count=0,
+                notify_settings=types.PeerNotifySettings(),
+                unread_mark=mark,
+                folder_id=1,
+            )
+            with write_transaction(conn):
+                publish_targeted_dialog(
+                    conn,
+                    11,
+                    dialog,
+                    (),
+                    observed_at=order,
+                    order=order,
+                    baseline_revision=capture_dialog_revision(conn, 11),
+                )
+
+        # (count, mark, mentions) -> rule 1; the stored row is read back after every publication.
+        publish(count=0, mark=None, order=1)
+        assert conn.execute("SELECT unread FROM dialog_directory_facts WHERE dialog_id=11").fetchone() == (None,)
+        publish(count=3, mark=None, order=2)
+        assert conn.execute("SELECT unread FROM dialog_directory_facts WHERE dialog_id=11").fetchone() == (1,)
+        publish(count=0, mark=False, order=3)
+        assert conn.execute("SELECT unread FROM dialog_directory_facts WHERE dialog_id=11").fetchone() == (0,)
+        assert conn.execute("SELECT unread_count,unread_mark FROM dialogs WHERE dialog_id=11").fetchone() == (0, 0)
     finally:
         conn.close()
 

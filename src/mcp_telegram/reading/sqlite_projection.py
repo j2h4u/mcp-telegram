@@ -11,6 +11,7 @@ from typing import Literal, NotRequired, Protocol, TypedDict, cast
 from ..alert_policy import incoming_human_dm_sql
 from ..models import DialogType, ReadMessage, ReadState
 from ..sync_read_model import compute_sync_coverage, history_sync_state, local_history_coverage
+from ..unread_rule import has_unread_activity_sql
 
 _SELECT_SYNC_STATUS_SQL = "SELECT status FROM synced_dialogs WHERE dialog_id = ?"
 _MESSAGE_SENT_AT_SQL = "SELECT sent_at FROM messages WHERE dialog_id = ? AND message_id = ?"
@@ -251,17 +252,6 @@ _LAST_MESSAGE_DIRECTION_SQL = """CASE
         THEN CASE dmb.latest_out WHEN 1 THEN 'outgoing' ELSE 'incoming' END
     END"""
 
-# One rule for "Telegram reports unread activity in this dialog", shared by every
-# listing that filters on it. It reads the ``dialogs`` row aliased ``d``. A fact
-# Telegram never provided counts as no activity, so a dialog whose facts are all
-# unobserved is not selected. Callers must not restate the rule: change it here.
-TELEGRAM_UNREAD_SQL = """(
-    COALESCE(d.unread_count, 0) > 0
-    OR COALESCE(d.unread_mark, 0) <> 0
-    OR COALESCE(d.unread_mentions_count, 0) > 0
-    OR COALESCE(d.unread_reactions_count, 0) > 0
-)"""
-
 _LIST_DIALOGS_SQL = """
 WITH agent_visible_dialogs AS (
     SELECT
@@ -365,7 +355,7 @@ WHERE sd.status='access_lost' AND d.dialog_id IS NULL
   AND :archived_filter IS NULL AND :pinned_filter IS NULL
   AND NOT EXISTS (SELECT 1 FROM dialog_listing_observations lo JOIN dialog_directory_publication p ON p.singleton=1 AND p.account_id=lo.account_id WHERE lo.dialog_id=sd.dialog_id AND lo.state='not_returned')
   AND sd.dialog_id > :after_id AND sd.dialog_id <= :upper_id
-""".replace("__DIRECTION__", _LAST_MESSAGE_DIRECTION_SQL).replace("__TELEGRAM_UNREAD__", TELEGRAM_UNREAD_SQL)
+""".replace("__DIRECTION__", _LAST_MESSAGE_DIRECTION_SQL).replace("__TELEGRAM_UNREAD__", has_unread_activity_sql("d"))
 _DIALOG_DIRECTORY_PAGE_SQL = _DIALOG_DIRECTORY_BASE_SQL + "ORDER BY dialog_id ASC LIMIT 501"
 _DIALOG_DIRECTORY_FIRST_BASE_SQL = _DIALOG_DIRECTORY_BASE_SQL.replace("sd.dialog_id > :after_id AND ", "").replace(
     "d.dialog_id > :after_id AND ", ""
@@ -457,7 +447,7 @@ ORDER BY
     last_message_at DESC,
     dialog_id ASC
 LIMIT :limit
-""".replace("__TELEGRAM_UNREAD__", TELEGRAM_UNREAD_SQL)
+""".replace("__TELEGRAM_UNREAD__", has_unread_activity_sql("d"))
 
 # Contract note (WR-06): results are emitted as unread_in / unread_out only for DMs.
 _COUNT_SYNCED_MESSAGES_SQL = "SELECT COUNT(*) FROM messages WHERE dialog_id = ? AND is_deleted = 0"
@@ -932,4 +922,4 @@ WHERE f.account_id=:account_id AND f.folder_id=:folder_id AND f.deleted=0
   AND f.catalog_member IS NOT 0 AND m.state='present'
   AND (:archived_filter IS NULL OR d.archived=:archived_filter)
   AND (:pinned_filter IS NULL OR d.pinned=:pinned_filter)
-""".replace("__DIRECTION__", _LAST_MESSAGE_DIRECTION_SQL).replace("__TELEGRAM_UNREAD__", TELEGRAM_UNREAD_SQL)
+""".replace("__DIRECTION__", _LAST_MESSAGE_DIRECTION_SQL).replace("__TELEGRAM_UNREAD__", has_unread_activity_sql("d"))

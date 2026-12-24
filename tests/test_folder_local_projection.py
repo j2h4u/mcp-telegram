@@ -322,6 +322,14 @@ def test_three_valued_precedence_and_missing_explicit_peer() -> None:
     assert evaluate(FolderRule(5, "None"), DialogFacts(3, DialogCategory.CONTACT), now=10) is MembershipState.ABSENT
 
 
+def test_exclude_read_maps_three_valued_unread() -> None:
+    rule = FolderRule(4, "Unread", categories=frozenset({DialogCategory.CONTACT}), exclude_read=True)
+
+    assert evaluate(rule, DialogFacts(1, DialogCategory.CONTACT, unread=None), now=10) is MembershipState.UNKNOWN
+    assert evaluate(rule, DialogFacts(1, DialogCategory.CONTACT, unread=False), now=10) is MembershipState.ABSENT
+    assert evaluate(rule, DialogFacts(1, DialogCategory.CONTACT, unread=True), now=10) is MembershipState.PRESENT
+
+
 def test_projection_retains_unknown_and_custom_pin_order(tmp_path: Path) -> None:
     conn = _conn(tmp_path / "sync.db")
     try:

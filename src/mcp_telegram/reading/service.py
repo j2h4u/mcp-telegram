@@ -4254,7 +4254,7 @@ class ReadingService:
             return False
         if req.selection.message_state == "draft" and dialog_id not in draft_summaries:
             return False
-        # ``telegram_unread`` is TELEGRAM_UNREAD_SQL evaluated over this candidate row.
+        # ``telegram_unread`` is ``unread_rule.has_unread_activity_sql("d")`` evaluated over this candidate row.
         return not req.unread_only or row["telegram_unread"] == 1
 
     @staticmethod
