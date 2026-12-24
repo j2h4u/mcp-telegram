@@ -1,4 +1,5 @@
 settings:
+  triage_policy: .archon/factory/policy/triage.md
   land_policy: .archon/factory/policy/land.md
   test_policy: .archon/factory/policy/tests.md
   host_policy: .archon/factory/policy/host.md
