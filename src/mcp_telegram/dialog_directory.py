@@ -73,6 +73,7 @@ from .telegram_rpc_scheduler import (
     rpc_scope,
 )
 from .telethon_dialog import DialogDates, extract_dialog_dates, observe_dialog_identity
+from .unread_rule import folder_unread, folder_unread_sql
 from .unread_state import apply_unread_facts
 
 logger = logging.getLogger(__name__)
@@ -1500,10 +1501,8 @@ def _publish_ordered_scalar_facts(conn: sqlite3.Connection, generation: int) -> 
         if mute_order is not None and claim_dialog_fact(conn, dialog_id, "mute_until", mute_order):
             conn.execute("UPDATE dialog_directory_facts SET mute_until=? WHERE dialog_id=?", (mute_until, dialog_id))
         conn.execute(
-            "UPDATE dialog_directory_facts SET unread=COALESCE((SELECT CASE "
-            "WHEN unread_count>0 OR unread_mentions_count>0 OR unread_mark=1 THEN 1 "
-            "WHEN unread_count IS NOT NULL AND unread_mark IS NOT NULL THEN 0 ELSE NULL END "
-            "FROM dialogs WHERE dialog_id=?),unread) WHERE dialog_id=?",
+            "UPDATE dialog_directory_facts SET unread=COALESCE((SELECT "
+            f"{folder_unread_sql('')} FROM dialogs WHERE dialog_id=?),unread) WHERE dialog_id=?",
             (dialog_id, dialog_id),
         )
 
@@ -1582,17 +1581,12 @@ def _eligibility_category(entity: object | None) -> str | None:
 
 
 def _three_valued_unread(raw: object) -> int | None:
-    operands: list[bool | None] = []
-    for field in ("unread_count", "unread_mentions_count"):
-        value = _nullable_int(getattr(raw, field, None))
-        operands.append(None if value is None else value > 0)
+    """Evaluate rule 1 over the unread facts Telegram carried on one raw dialog."""
+    count = _nullable_int(getattr(raw, "unread_count", None))
     mark = getattr(raw, "unread_mark", None)
-    operands.append(mark if isinstance(mark, bool) else None)
-    if any(operand is True for operand in operands):
-        return 1
-    if all(operand is False for operand in operands):
-        return 0
-    return None
+    mentions = _nullable_int(getattr(raw, "unread_mentions_count", None))
+    unread = folder_unread(count, int(mark) if isinstance(mark, bool) else None, mentions)
+    return None if unread is None else int(unread)
 
 
 def _mute_until(settings: object | None) -> int | None:
