@@ -217,6 +217,7 @@ from .telethon_dialog import classify_dialog_type, observe_dialog_identity
 from .topics.catalog import TopicCatalogRepository
 from .topics.contracts import is_topic_capable
 from .topics.sqlite_repository import SQLiteTopicMetadataRepository
+from .unread_rule import folder_unread
 from .unread_state import apply_unread_facts
 
 logger = logging.getLogger(__name__)
@@ -570,7 +571,7 @@ def _current_unread_eligibility(conn: sqlite3.Connection, dialog_id: int) -> int
     row = cast(
         tuple[int | None, int | None, int | None] | None,
         conn.execute(
-            "SELECT unread_count,unread_mentions_count,unread_mark FROM dialogs WHERE dialog_id=?", (dialog_id,)
+            "SELECT unread_count,unread_mark,unread_mentions_count FROM dialogs WHERE dialog_id=?", (dialog_id,)
         ).fetchone(),
     )
     if row is None:
@@ -578,9 +579,7 @@ def _current_unread_eligibility(conn: sqlite3.Connection, dialog_id: int) -> int
     # Realtime inbox and mark updates do not carry an unread-mentions
     # observation. A stored zero may merely be the row default, so they can
     # establish a positive aggregate but cannot manufacture a false one.
-    if any(value is not None and value > 0 for value in row[:2]) or row[2] == 1:
-        return 1
-    return None
+    return 1 if folder_unread(*row) is True else None
 
 
 @dataclass(frozen=True, slots=True)

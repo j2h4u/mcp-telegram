@@ -13,6 +13,7 @@ from .dialog_directory import _eligibility_category, _staged_dialog_projection, 
 from .dialog_directory_tl import RawDialogFact
 from .dialog_fact_observations import claim_dialog_fact
 from .read_state import apply_read_cursor
+from .unread_rule import folder_unread_sql
 from .unread_state import apply_unread_facts
 
 
@@ -127,9 +128,8 @@ def publish_targeted_dialog(  # noqa: PLR0913 - independent observation fences
         observation_order=order,
     )
     conn.execute(
-        "UPDATE dialog_directory_facts SET unread=(SELECT CASE WHEN unread_count>0 OR unread_mentions_count>0 "
-        "OR unread_mark=1 THEN 1 WHEN unread_count IS NOT NULL AND unread_mark IS NOT NULL THEN 0 ELSE NULL END "
-        "FROM dialogs WHERE dialog_id=?) WHERE dialog_id=? AND EXISTS (SELECT 1 FROM dialogs WHERE dialog_id=?)",
+        f"UPDATE dialog_directory_facts SET unread=(SELECT {folder_unread_sql('')} FROM dialogs WHERE dialog_id=?) "
+        "WHERE dialog_id=? AND EXISTS (SELECT 1 FROM dialogs WHERE dialog_id=?)",
         (dialog_id, dialog_id, dialog_id),
     )
     _publish_read_cursors(conn, dialog_id, observed.read_inbox_max_id, observed.read_outbox_max_id)

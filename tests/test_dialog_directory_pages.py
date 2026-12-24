@@ -741,6 +741,29 @@ async def test_unread_only_selects_exactly_what_the_unread_summary_selects() -> 
         conn.close()
 
 
+async def test_unread_only_includes_never_observed_dialog_with_reactions_only() -> None:
+    conn = _directory_db()
+    try:
+        conn.execute("UPDATE dialog_directory_state SET account_id=42 WHERE singleton=1")
+        conn.executemany(
+            "INSERT INTO dialogs(dialog_id,name,type,last_message_at,unread_count,unread_mark,"
+            "unread_mentions_count,unread_reactions_count) VALUES(?,?,?,?,?,?,?,?)",
+            [
+                (1, "reactions only, count and mark never observed", "user", 300, None, None, 0, 1),
+                (2, "count and mark never observed, no activity", "user", 290, None, None, 0, 0),
+                (3, "reactions only, read", "user", 280, 0, 0, 0, 1),
+            ],
+        )
+        conn.commit()
+        reader = _directory_reader(conn)
+
+        assert _ids(await _read_directory(reader, {"verified_account_id": 42, "unread_only": True})) == [1, 3]
+        summary_rows = cast(list[tuple[int]], conn.execute(_UNREAD_SUMMARY_SQL, {"limit": 50}).fetchall())
+        assert {row[0] for row in summary_rows} == {1, 3}
+    finally:
+        conn.close()
+
+
 async def test_unread_only_pages_in_both_orders_with_other_filters() -> None:
     conn = _directory_db()
     try:
