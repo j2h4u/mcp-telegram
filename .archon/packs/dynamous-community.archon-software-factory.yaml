@@ -1,0 +1,4 @@
+settings:
+  land_policy: .archon/factory/policy/land.md
+  host_policy: .archon/factory/policy/host.md
+  land_gate: policy
