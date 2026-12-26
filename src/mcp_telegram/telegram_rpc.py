@@ -1353,8 +1353,8 @@ class TelegramRpcSafetyLedger:
         recovery = self._record["recovery"]
         if isinstance(recovery, dict) and isinstance(recovery.get("automatic"), dict):
             automatic = recovery["automatic"]
-            for field in ("scheduled_due", "quiet_anchor"):
-                floor = automatic[field]
+            for name in ("scheduled_due", "quiet_anchor"):
+                floor = automatic[name]
                 if isinstance(floor, dict):
                     self._auto_resume_rebased |= floor["boot_id"] != self._boot_id
                     self._rebase_floor(floor)
