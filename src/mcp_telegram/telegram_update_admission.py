@@ -5,13 +5,18 @@ from __future__ import annotations
 import asyncio
 import math
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from typing import cast
 
 from telethon import utils  # type: ignore[import-untyped]
 from telethon._updates import GapError, MessageBox, PrematureEndReason  # type: ignore[import-untyped]
-from telethon._updates.messagebox import ENTRY_ACCOUNT, ENTRY_SECRET, PtsInfo  # type: ignore[import-untyped]
+from telethon._updates.messagebox import (  # type: ignore[import-untyped]
+    ENTRY_ACCOUNT,
+    ENTRY_SECRET,
+    NO_UPDATES_TIMEOUT,
+    PtsInfo,
+)
 from telethon.tl import types  # type: ignore[import-untyped]
 from telethon.tl.functions.updates import GetChannelDifferenceRequest, GetDifferenceRequest  # type: ignore[import-untyped]
 
@@ -22,6 +27,11 @@ from .telegram_rpc_scheduler import TelegramRpcAdmissionDeferred, TelegramRpcMet
 from .telegram_update_ring import TelegramUpdateRing
 
 type Eligibility = TelegramRpcThrottled | TelegramRpcMethodRecoveryPending | None
+
+# Telegram can stop pushing updates for a channel, so a silent one is still polled at least this often.
+_QUIET_CHANNEL_POLL_MAX_SECONDS = 3600
+_DORMANT_CHANNEL_POLL_MAX_SECONDS = 86400
+_DORMANT_AFTER_SECONDS = 30 * 86400
 
 
 class TelegramUpdateEligibilityDeferredError(ValueError):
@@ -239,6 +249,8 @@ class GateMessageBox(MessageBox):
         self.observer: MessageDeliveryObservations | None = None
         self._pts_invocations = 0
         self._pts_accepted = 0
+        self._empty_channel_polls: dict[int, int] = {}
+        self._channel_active_at: dict[int, float] = {}
 
     def load(self, session_state: object, channel_states: object) -> None:
         super().load(session_state, channel_states)
@@ -271,6 +283,10 @@ class GateMessageBox(MessageBox):
             pts = None
             fetching = False
         result = super().apply_pts_info(update, reset_deadlines=reset_deadlines)
+        if result is not None and isinstance(pts, PtsInfo) and isinstance(pts.entry, int):
+            # Telethon means to do this itself, but it tests its still-empty reset set for truth.
+            self._record_channel_activity(pts.entry)
+            self.reset_channel_deadline(pts.entry, None)
         self._pts_invocations += 1
         try:
             stage = self._classify_pts(update, result, pts, fetching)
@@ -412,6 +428,7 @@ class GateMessageBox(MessageBox):
             tuple[list[object], list[object], list[object]] | None,
             super().apply_channel_difference(request, diff, chat_hashes),
         )
+        self._space_channel_polls(request, diff)
         if result is not None:
             channel_id = getattr(getattr(request, "channel", None), "channel_id", None)
             if isinstance(diff, types.updates.ChannelDifference) and isinstance(channel_id, int):
@@ -419,6 +436,32 @@ class GateMessageBox(MessageBox):
             self.observe_recovery_updates(result[0], "channel", "recovery")
             self._associate_update_traces(sequence, result[0])
         return result
+
+    def load_channel_activity(self, active_at: Mapping[int, float]) -> None:
+        """Seed the last known message time of each channel from the local mirror."""
+        self._channel_active_at = dict(active_at)
+
+    def _record_channel_activity(self, channel_id: int) -> None:
+        self._empty_channel_polls.pop(channel_id, None)
+        self._channel_active_at[channel_id] = time.time()
+
+    def _channel_poll_ceiling(self, channel_id: int) -> int:
+        active_at = self._channel_active_at.get(channel_id)
+        # An unknown last message is not evidence of dormancy.
+        if active_at is None or time.time() - active_at < _DORMANT_AFTER_SECONDS:
+            return _QUIET_CHANNEL_POLL_MAX_SECONDS
+        return _DORMANT_CHANNEL_POLL_MAX_SECONDS
+
+    def _space_channel_polls(self, request: object, diff: object) -> None:
+        """Poll a silent channel less often; pushes and server hints still fetch it at once."""
+        channel_id = cast(types.InputChannel, cast(GetChannelDifferenceRequest, request).channel).channel_id
+        if not isinstance(diff, types.updates.ChannelDifferenceEmpty):
+            self._record_channel_activity(channel_id)
+            return
+        empty_polls = self._empty_channel_polls.get(channel_id, 0) + 1
+        self._empty_channel_polls[channel_id] = empty_polls
+        interval = min(cast(int, NO_UPDATES_TIMEOUT) << min(empty_polls, 8), self._channel_poll_ceiling(channel_id))
+        self.reset_channel_deadline(channel_id, interval)
 
     def _capture_difference(self, diff: object, source: str) -> int | None:
         try:
