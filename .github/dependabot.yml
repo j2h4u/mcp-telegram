@@ -47,7 +47,7 @@ updates:
         patterns:
           - "*"
 
-  # Base image + uv build stage pinned in deploy/Dockerfile
+  # Debian and uv images pinned in deploy/Dockerfile; uv decides the Python and SQLite builds.
   - package-ecosystem: "docker"
     directory: "/deploy"
     schedule:
