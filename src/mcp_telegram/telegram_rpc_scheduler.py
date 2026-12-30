@@ -1114,6 +1114,9 @@ class TelegramRpcAdmissionScheduler:
                 if self._closed or not self._has_dispatchable_ticket_locked():
                     return False
             await self._limiter.acquire()
+            # Hold the permit through the write spacing: leaving early would waste it.
+            while (delay := self._next_write_at - self._clock()) > 0:
+                await asyncio.sleep(delay)
             if self._readiness.probe():
                 return True
 
