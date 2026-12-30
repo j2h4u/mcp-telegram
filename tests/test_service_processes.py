@@ -119,7 +119,7 @@ async def _run_scenario(scenario: str) -> None:
 
 @pytest.mark.parametrize("scenario", ["sync", "http", "partial", "stop", "kill"])
 def test_coordinator_lifecycle_in_fresh_process(scenario: str) -> None:
-    # The full suite has a 512 MiB address-space ceiling. A fresh interpreter
+    # The full suite runs under an address-space ceiling. A fresh interpreter
     # leaves room for asyncio's child-watcher threads without raising that limit.
     result = subprocess.run(
         [

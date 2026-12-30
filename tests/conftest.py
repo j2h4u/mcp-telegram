@@ -5,9 +5,9 @@ import resource
 import sqlite3
 import sys
 
-_UNIT_MAX_AS_BYTES = 512 * 1024 * 1024
-# CI peaked at 1272 MiB; the old cap left no room for a 16 MiB thread stack.
-_COVERAGE_MAX_AS_BYTES = 1536 * 1024 * 1024
+# RLIMIT_AS counts reserved addresses, not used memory: malloc arenas and thread stacks take most of it.
+# CI peaked at 1272 MiB with coverage; a lower cap surfaces as MemoryError or "can't start new thread".
+_MAX_AS_BYTES = 1536 * 1024 * 1024
 
 from collections.abc import AsyncIterator, Iterable
 from pathlib import Path
@@ -20,22 +20,12 @@ from tests.peer_access_helpers import close_test_peer_access
 from tests.thread_failure_diagnostics import collect_thread_resources, is_thread_start_failure
 
 
-def _target_address_space_limit(config: pytest.Config, hard_limit: int) -> int:
-    """Choose the bounded test-process address-space budget from pytest options."""
-    cov_source = config.getoption("cov_source", default=None)
-    no_cov = config.getoption("no_cov", default=False)
-    requested_limit = _COVERAGE_MAX_AS_BYTES if cov_source and not no_cov else _UNIT_MAX_AS_BYTES
-    if hard_limit == resource.RLIM_INFINITY:
-        return requested_limit
-    return min(requested_limit, hard_limit)
-
-
-def pytest_configure(config: pytest.Config) -> None:
-    """Keep unit tests bounded and allow a larger bounded budget with coverage."""
+def pytest_configure() -> None:
+    """Bound the test process address space."""
     if sys.platform == "win32":
         return
     _, hard_limit = resource.getrlimit(resource.RLIMIT_AS)
-    soft_limit = _target_address_space_limit(config, hard_limit)
+    soft_limit = _MAX_AS_BYTES if hard_limit == resource.RLIM_INFINITY else min(_MAX_AS_BYTES, hard_limit)
     resource.setrlimit(resource.RLIMIT_AS, (soft_limit, hard_limit))
 
 
