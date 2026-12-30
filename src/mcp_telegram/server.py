@@ -921,7 +921,7 @@ async def _build_server_instructions() -> str:
             data = response["data"]
             name = " ".join(filter(None, [data.get("first_name"), data.get("last_name")]))
             username = data.get("username") or "none"
-            base += f' Connected account: id={data["id"]}, name="{name}", @{username}.'
+            base = f'Connected account: id={data["id"]}, name="{name}", @{username}.\n\n{base}'
     except (AttributeError, DaemonNotRunningError, KeyError, OSError, TimeoutError, TypeError, ValueError) as exc:
         logger.debug("server_instructions: could not fetch account info: %s", exc)
     return base

@@ -2940,7 +2940,7 @@ async def test_server_instructions_successfully_enriches_account_identity(
 
     instructions = await server._build_server_instructions()
 
-    assert 'Connected account: id=777, name="Ilya Petrov", @i_petrov.' in instructions
+    assert instructions.startswith('Connected account: id=777, name="Ilya Petrov", @i_petrov.')
 
 
 def test_posture_covers_all_registered_tools() -> None:
