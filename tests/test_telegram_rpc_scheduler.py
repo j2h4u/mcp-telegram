@@ -179,6 +179,32 @@ def _scheduler(
 
 
 @pytest.mark.asyncio
+async def test_permit_granted_before_the_write_spacing_ends_is_used_not_wasted() -> None:
+    spacing = 0.04
+    permits = 0
+
+    class _EarlyLimiter:
+        async def acquire(self) -> None:
+            nonlocal permits
+            await asyncio.sleep(spacing / 2)
+            permits += 1
+
+    scheduler = TelegramRpcAdmissionScheduler(
+        policy=TelegramRpcSchedulerConfig(), limiter=_EarlyLimiter(), minimum_spacing_seconds=spacing
+    )
+
+    async def write() -> bool:
+        admission = await scheduler.admit(_scope(TelegramRpcSource.FULL_SYNC))
+        recorded = scheduler.record_dispatch(admission)
+        scheduler.complete(admission)
+        return recorded
+
+    assert await asyncio.gather(*(write() for _ in range(5))) == [True] * 5
+    assert permits == 5
+    await scheduler.close()
+
+
+@pytest.mark.asyncio
 async def test_waiting_background_does_not_reserve_next_limiter_token_from_interactive() -> None:
     limiter = _ControlledLimiter()
     scheduler = _scheduler(policy=TelegramRpcSchedulerConfig(), limiter=limiter)
