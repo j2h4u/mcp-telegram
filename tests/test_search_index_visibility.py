@@ -176,7 +176,10 @@ async def test_blocked_message_read_keeps_event_loop_responsive(
         assert not isinstance(decoded, dict)
         read = asyncio.create_task(service.list_messages(*decoded))
     else:
-        decoded_search = service.decode_search_messages({"query": "needle"} | ({"dialog_id": 1} if "_" in tool else {}))
+        arguments: dict[str, object] = {"query": "needle"}
+        if tool == "scoped_search":
+            arguments["dialog_id"] = 1
+        decoded_search = service.decode_search_messages(arguments)
         assert not isinstance(decoded_search, dict)
         read = asyncio.create_task(service.search_messages(*decoded_search))
     await asyncio.sleep(0.05)
