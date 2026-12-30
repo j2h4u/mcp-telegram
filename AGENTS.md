@@ -270,6 +270,9 @@ async def new_tool(args: NewTool) -> ToolResult:
 
 Agents submit feedback via the `submit_feedback` MCP tool; the daemon
 persists rows in `feedback.db` (configured state dir, alongside `sync.db`).
+It holds only what actually hindered an agent, so triage it first. The service
+never writes its own internal errors there; those belong in the service journal
+and `runtime_observations`.
 The queue is an intake inbox. Before closing or clearing an entry, transfer its
 request or finding and evidence to a new or matching WorkGraph TG ticket.
 Operator manages the queue with:
