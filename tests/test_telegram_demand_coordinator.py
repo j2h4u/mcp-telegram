@@ -273,7 +273,7 @@ async def test_inspect_work_distinguishes_exact_revision_and_deadline_reason() -
     adapter.on_run = fail
     await coordinator._execute_slice(kind)
     snapshot = coordinator.inspect_work(adapter.selected)
-    assert snapshot["hold_kind"] == "excluded"
+    assert snapshot["hold_kind"] == "transient_backoff"
     assert snapshot["reason"] == "deadline_exceeded"
 
 
@@ -884,8 +884,38 @@ async def test_single_flight_holds_during_active_slice_and_offer_wakes_waiter() 
     assert sum(len(adapter.run_calls) for adapter in adapters.values()) == 1
 
 
+async def test_unexpected_failure_is_retried_with_backoff_and_logged_without_its_text(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    kind = DemandKind.FULL_SYNC_PAGE
+    clock = _Clock()
+    adapters = _adapters({kind: DemandStatus(0)})
+    adapter = adapters[kind]
+    adapter.run_error = ValueError("private failure text")
+    coordinator = TelegramDemandCoordinator(adapters, clock=clock, monotonic_clock=clock)
+
+    for attempt, delay in enumerate((30, 60, 120), start=1):
+        assert kind in coordinator.scan()
+        await coordinator._execute_slice(kind)
+        coordinator._active_kind = None
+        snapshot = coordinator.inspect_work(adapter.selected)
+        assert (snapshot["reason"], snapshot["retry_after_seconds"]) == ("unclassified_failure", delay)
+        clock.value += delay - 1
+        assert kind not in coordinator.scan()
+        clock.value += 1
+        assert len(adapter.run_calls) == attempt
+
+    assert "error_type=ValueError" in caplog.text and "run_slice" in caplog.text
+    assert "private failure text" not in caplog.text
+
+    adapter.run_error = None
+    coordinator.scan()
+    await coordinator._execute_slice(kind)
+    assert adapter.selected not in coordinator._transient_stages
+
+
 @pytest.mark.asyncio
-async def test_unexpected_failure_is_suppressed_and_other_kind_runs() -> None:
+async def test_unexpected_failure_does_not_block_other_kind() -> None:
     shutdown = asyncio.Event()
     first, second = DURABLE_DEMAND_ORDER[:2]
     adapters = _adapters({first: DemandStatus(0), second: DemandStatus(0)})

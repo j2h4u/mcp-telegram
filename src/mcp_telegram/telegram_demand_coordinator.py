@@ -6,12 +6,14 @@ import asyncio
 import logging
 import math
 import time
+import traceback
 from collections import deque
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import StrEnum
+from pathlib import Path
 from types import MappingProxyType
 
 from mcp_telegram.flood import TelegramRpcThrottled
@@ -134,6 +136,11 @@ def _method_wait_reason(reason: str | None, default: str) -> str:
     return reason if reason in {"read_budget_retry", "method_mixed_retry"} else default
 
 
+def _failure_frames(exc: BaseException) -> str:
+    frames = traceback.extract_tb(exc.__traceback__)[-4:]
+    return " > ".join(f"{Path(frame.filename).name}:{frame.lineno}:{frame.name}" for frame in frames)
+
+
 class TelegramDemandCoordinator:
     """Run one bounded durable slice at a time until shutdown."""
 
@@ -238,7 +245,7 @@ class TelegramDemandCoordinator:
             "selected_for_kind": selected_for_kind,
             "excluded": selected in self._excluded,
             "hold_kind": hold,
-            "reason": "retryable_failure" if hold == "transient_backoff" else self._exclusion_reasons.get(selected),
+            "reason": self._exclusion_reasons.get(selected),
             "retry_after_seconds": max(0.0, deadline - now) if deadline is not None else None,
             "attempts": invocation.budget.attempts if invocation is not None else None,
             "invocation_remaining_seconds": (
@@ -807,7 +814,7 @@ class TelegramDemandCoordinator:
                 receipt_status = "deferred"
                 self._handle_throttle(kind, budget, exc)
             except Exception as exc:  # noqa: BLE001 - adapter failure must not kill sibling demand
-                self._handle_slice_failure(kind, budget, exc, root_attempts=token.attempt_evidence.actual_attempts)
+                self._handle_slice_failure(kind, budget, exc)
             else:
                 self._handle_outcome(kind, status, budget, outcome)
                 receipt_outcome = outcome
@@ -898,13 +905,21 @@ class TelegramDemandCoordinator:
             and outcome.committed_revision_for(selected) is not None
         )
 
-    def _schedule_transient_retry(self, kind: DemandKind, selected: WorkRevision, budget: RpcAttemptBudget) -> None:
+    def _schedule_transient_retry(
+        self,
+        kind: DemandKind,
+        selected: WorkRevision,
+        budget: RpcAttemptBudget,
+        reason: str = "retryable_failure",
+    ) -> int:
         stage = self._transient_stages.get(selected, 0)
+        delay = backoff_seconds(RecoveryCause.TRANSIENT, stage)
         self._transient_stages[selected] = stage + 1
-        self._transient_waits[selected] = self._monotonic_clock() + backoff_seconds(RecoveryCause.TRANSIENT, stage)
+        self._transient_waits[selected] = self._monotonic_clock() + delay
         self._excluded.add(selected)
-        self._exclusion_reasons[selected] = "retryable_failure"
-        self._observe("deferred", kind, actual_attempts=budget.attempts, reason="retryable_failure")
+        self._exclusion_reasons[selected] = reason
+        self._observe("deferred", kind, actual_attempts=budget.attempts, reason=reason)
+        return delay
 
     def _handle_outcome_deferred(self, kind: DemandKind, status: DemandStatus, budget: RpcAttemptBudget) -> bool:
         method = self._method_for_work(budget.selected, budget, status.request_method)
@@ -1037,22 +1052,28 @@ class TelegramDemandCoordinator:
                 self._release_ready_gate_waits()
         self._observe("deferred", kind, actual_attempts=budget.attempts, reason="admission_saturated")
 
-    def _handle_slice_failure(
-        self, kind: DemandKind, budget: RpcAttemptBudget, exc: Exception, *, root_attempts: int
-    ) -> None:
-        if isinstance(exc, TimeoutError) and root_attempts == 0 and budget.selected is not None:
-            self._schedule_transient_retry(kind, budget.selected, budget)
-        elif budget.selected is not None:
-            self._excluded.add(budget.selected)
-            self._exclusion_reasons[budget.selected] = (
-                "deadline_exceeded" if isinstance(exc, TimeoutError) else "unclassified_failure"
+    def _handle_slice_failure(self, kind: DemandKind, budget: RpcAttemptBudget, exc: Exception) -> None:
+        """Retry the work with backoff and log enough to give a new error its own handling."""
+        selected = budget.selected
+        timed_out = isinstance(exc, TimeoutError)
+        retry_after = None
+        if selected is not None:
+            retry_after = self._schedule_transient_retry(
+                kind, selected, budget, "deadline_exceeded" if timed_out else "unclassified_failure"
             )
-        logger.warning(
-            "telegram_demand_slice_failed kind=%s error_type=%s sqlite_errorcode=%s sqlite_errorname=%s",
+        # Exception text can carry private content; frames and types cannot.
+        logger.log(
+            logging.WARNING if timed_out else logging.ERROR,
+            "telegram_demand_slice_failed kind=%s target=%s error_type=%s sqlite_errorcode=%s sqlite_errorname=%s "
+            "failures=%s retry_after_seconds=%s at=%s",
             kind.value,
+            None if selected is None else selected.key.target,
             type(exc).__name__,
             getattr(exc, "sqlite_errorcode", None),
             getattr(exc, "sqlite_errorname", None),
+            None if selected is None else self._transient_stages[selected],
+            retry_after,
+            _failure_frames(exc),
         )
         self._observe("failed", kind, actual_attempts=budget.attempts, reason=type(exc).__name__)
 
