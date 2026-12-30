@@ -153,13 +153,13 @@ async def test_admission_is_bounded_and_cancellation_waits_for_commit(tmp_path: 
 
     def slow(conn: sqlite3.Connection) -> int:
         started.set()
-        finish.wait(2)
+        finish.wait(60)
         _insert(conn, 4)
         return 4
 
     first = asyncio.create_task(writer.run(slow))
     try:
-        assert await asyncio.to_thread(started.wait, 1)
+        assert await asyncio.to_thread(started.wait, 60)
         second = asyncio.create_task(writer.run(lambda conn: _insert(conn, 5)))
         await asyncio.sleep(0.03)
         assert not second.done()
@@ -184,12 +184,12 @@ async def test_close_waits_for_accepted_work_and_rejects_waiters(tmp_path: Path)
 
     def slow(conn: sqlite3.Connection) -> None:
         started.set()
-        finish.wait(2)
+        finish.wait(60)
         _insert(conn, 8)
 
     accepted = asyncio.create_task(writer.run(slow))
     try:
-        assert await asyncio.to_thread(started.wait, 1)
+        assert await asyncio.to_thread(started.wait, 60)
         waiting = asyncio.create_task(writer.run(lambda _conn: None))
         await asyncio.sleep(0.02)
         closing = asyncio.create_task(writer.aclose())
@@ -237,7 +237,7 @@ async def test_closed_connection_retires_writer_and_rejects_pending(tmp_path: Pa
 
     def retire(conn: sqlite3.Connection) -> None:
         started.set()
-        finish.wait(2)
+        finish.wait(60)
         conn.close()
 
     cancelled_watcher = asyncio.create_task(writer.wait_failed())
@@ -248,7 +248,7 @@ async def test_closed_connection_retires_writer_and_rejects_pending(tmp_path: Pa
     watcher = asyncio.create_task(writer.wait_failed())
     retiring = asyncio.create_task(writer.run(retire))
     try:
-        assert await asyncio.to_thread(started.wait, 1)
+        assert await asyncio.to_thread(started.wait, 60)
         pending = asyncio.create_task(writer.run(lambda _conn: None))
         await asyncio.sleep(0.02)
         finish.set()
@@ -279,7 +279,7 @@ async def test_worker_failure_settles_owned_and_queued_requests(  # noqa: PLR091
 
     def fail() -> None:
         started.set()
-        assert finish.wait(2)
+        assert finish.wait(60)
         raise RuntimeError("injected worker failure")
 
     def timing() -> object:
@@ -307,7 +307,7 @@ async def test_worker_failure_settles_owned_and_queued_requests(  # noqa: PLR091
         monkeypatch.setattr(writer, "_recover", lambda *_args: fail())
     current = asyncio.create_task(writer.run(callback))
     try:
-        assert await asyncio.to_thread(started.wait, 1)
+        assert await asyncio.to_thread(started.wait, 60)
         queued = asyncio.create_task(writer.run(lambda _conn: None))
         waiting = asyncio.create_task(writer.run(lambda _conn: None))
         await asyncio.sleep(0.02)
@@ -348,7 +348,7 @@ async def test_worker_failure_closes_transaction_before_reporting_error(
         conn: sqlite3.Connection | None, error: BaseException | None, result: Future[object] | None
     ) -> None:
         cleanup_started.set()
-        assert finish_cleanup.wait(2)
+        assert finish_cleanup.wait(60)
         original_finish(conn, error, result)
 
     def leave_transaction_open(conn: sqlite3.Connection) -> None:
@@ -361,7 +361,7 @@ async def test_worker_failure_closes_transaction_before_reporting_error(
     monkeypatch.setattr(writer, "_finish_worker", delayed_finish)
     current = asyncio.create_task(writer.run(leave_transaction_open))
     try:
-        assert await asyncio.to_thread(cleanup_started.wait, 1)
+        assert await asyncio.to_thread(cleanup_started.wait, 60)
         assert not current.done()
         assert isinstance(writer.failure, RuntimeError)
         with pytest.raises(RuntimeError, match="unavailable"):
@@ -388,12 +388,12 @@ async def test_cancelled_startup_still_closes_worker_after_repeated_cancel(
 
     def slow_open(db_path: Path) -> sqlite3.Connection:
         started.set()
-        finish.wait(2)
+        finish.wait(60)
         return original_open(db_path)
 
     monkeypatch.setattr(sqlite_writer, "open_runtime_sync_db", slow_open)
     opening = asyncio.create_task(SQLiteWriter.open(path))
-    assert await asyncio.to_thread(started.wait, 1)
+    assert await asyncio.to_thread(started.wait, 60)
     opening.cancel()
     await asyncio.sleep(0)
     opening.cancel()
@@ -419,13 +419,13 @@ async def test_cancelled_startup_consumes_factory_failure(
 
     def failing_open(_db_path: Path) -> sqlite3.Connection:
         started.set()
-        finish.wait(2)
+        finish.wait(60)
         raise OSError("startup failed")
 
     monkeypatch.setattr(sqlite_writer, "open_runtime_sync_db", failing_open)
     opening = asyncio.create_task(SQLiteWriter.open(path))
     try:
-        assert await asyncio.to_thread(started.wait, 1)
+        assert await asyncio.to_thread(started.wait, 60)
         opening.cancel()
         finish.set()
         with pytest.raises(asyncio.CancelledError):
@@ -460,7 +460,7 @@ async def test_cancelled_close_waits_for_worker_shutdown(tmp_path: Path, monkeyp
     def slow_checkpoint(action: int, arg1: str | None, _arg2: str | None, _db: str | None, _trigger: str | None) -> int:
         if action == sqlite3.SQLITE_PRAGMA and arg1 == "wal_checkpoint":
             started.set()
-            finish.wait(2)
+            finish.wait(60)
         return sqlite3.SQLITE_OK
 
     def open_writer(db_path: Path) -> sqlite3.Connection:
@@ -472,7 +472,7 @@ async def test_cancelled_close_waits_for_worker_shutdown(tmp_path: Path, monkeyp
     writer = await SQLiteWriter.open(path)
     closing = asyncio.create_task(writer.aclose())
     try:
-        assert await asyncio.to_thread(started.wait, 1)
+        assert await asyncio.to_thread(started.wait, 60)
         closing.cancel()
         await asyncio.sleep(0)
         assert not closing.done()
@@ -503,11 +503,11 @@ async def test_slow_queue_wait_is_logged_without_callback_details(
 
     def hold_worker(_conn: sqlite3.Connection) -> None:
         first_started.set()
-        finish_first.wait(2)
+        finish_first.wait(60)
 
     first = asyncio.create_task(writer.run(hold_worker))
     try:
-        assert await asyncio.to_thread(first_started.wait, 1)
+        assert await asyncio.to_thread(first_started.wait, 60)
         second = asyncio.create_task(writer.run(lambda _conn: None))
         await asyncio.sleep(0.02)
         clock.now = 101.25

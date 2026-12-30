@@ -249,7 +249,8 @@ def test_activity_peer_discovery_searches_recent_own_index(
     finally:
         writer.set_trace_callback(None)
     assert set(ids) == {101, -102, -103}
-    assert any("SEARCH m USING INDEX idx_messages_own_activity_sent (sent_at>?)" in plan for plan in plans)
+    # Newer SQLite reports the same search as USING COVERING INDEX.
+    assert any(plan.startswith("SEARCH m") and "idx_messages_own_activity_sent (sent_at>?)" in plan for plan in plans)
     assert not any("SCAN m" in plan for plan in plans)
 
 

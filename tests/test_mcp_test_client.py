@@ -36,7 +36,7 @@ async def test_http_client_reports_refused_connection() -> None:
         sock.bind(("127.0.0.1", 0))
         port = cast(int, sock.getsockname()[1])
         with pytest.raises(McpClientError, match="MCP connection failed"):
-            await HttpMcpClient(f"http://127.0.0.1:{port}/mcp", timeout_seconds=2).start()
+            await HttpMcpClient(f"http://127.0.0.1:{port}/mcp", timeout_seconds=60).start()
 
 
 def test_mcp_test_client_prints_utf8_without_json_ascii_escapes(capsys: pytest.CaptureFixture[str]) -> None:

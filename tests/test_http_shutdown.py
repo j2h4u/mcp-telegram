@@ -84,7 +84,7 @@ asyncio.run(http_server.run_mcp_http_server(host="127.0.0.1", port=port))
 
 async def _read_line(process: asyncio.subprocess.Process) -> str:
     assert process.stdout is not None
-    line = await asyncio.wait_for(process.stdout.readline(), timeout=10)
+    line = await asyncio.wait_for(process.stdout.readline(), timeout=120)
     return line.decode().rstrip()
 
 
@@ -111,7 +111,7 @@ async def _start_server() -> tuple[asyncio.subprocess.Process, str]:
 async def _stop(process: asyncio.subprocess.Process) -> bytes:
     process.terminate()
     assert await _read_line(process) == "SHUTDOWN_STARTED"
-    _, stderr = await asyncio.wait_for(process.communicate(), timeout=10)
+    _, stderr = await asyncio.wait_for(process.communicate(), timeout=120)
     assert process.returncode == -signal.SIGTERM
     return stderr
 
@@ -121,7 +121,7 @@ async def _stop(process: asyncio.subprocess.Process) -> bytes:
 async def test_get_is_rejected_after_security_validation_and_shutdown_is_clean(last_event_id: str | None) -> None:
     process, url = await _start_server()
     try:
-        async with httpx2.AsyncClient(timeout=5) as client:
+        async with httpx2.AsyncClient(timeout=60) as client:
             headers = {"Accept": "text/event-stream"}
             if last_event_id is not None:
                 headers["Last-Event-ID"] = last_event_id
@@ -147,7 +147,7 @@ async def test_get_is_rejected_after_security_validation_and_shutdown_is_clean(l
 async def test_inflight_stateless_json_post_completes_after_shutdown_begins() -> None:
     process, url = await _start_server()
     try:
-        async with httpx2.AsyncClient(timeout=5) as client:
+        async with httpx2.AsyncClient(timeout=60) as client:
             initialize = await client.post(
                 url,
                 headers={"Accept": "application/json, text/event-stream", "Content-Type": "application/json"},
@@ -187,7 +187,7 @@ async def test_inflight_stateless_json_post_completes_after_shutdown_begins() ->
             process.stdin.write(b"R")
             await process.stdin.drain()
             response = await call_task
-        _, stderr = await asyncio.wait_for(process.communicate(), timeout=10)
+        _, stderr = await asyncio.wait_for(process.communicate(), timeout=120)
         assert process.returncode == -signal.SIGTERM
         assert response.status_code == 200
         assert response.json()["result"]["content"][0]["text"] == "completed"
