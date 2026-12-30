@@ -401,12 +401,12 @@ SELECT
     ids.dialog_id,
     (SELECT COUNT(*) FROM messages m
      WHERE m.dialog_id = ids.dialog_id AND m.is_deleted = 0) AS local_message_count,
-    CASE WHEN sd.status = 'synced' THEN
+    CASE WHEN sd.status IN ('synced', 'syncing') THEN
         (SELECT COUNT(*) FROM messages m
          WHERE m.dialog_id = ids.dialog_id AND m.is_deleted = 0 AND m.is_service = 0
            AND m."out" = 0 AND m.message_id > COALESCE(sd.read_inbox_max_id, -1))
     ELSE 0 END AS unread_in,
-    CASE WHEN sd.status = 'synced' THEN
+    CASE WHEN sd.status IN ('synced', 'syncing') THEN
         (SELECT COUNT(*) FROM messages m
          WHERE m.dialog_id = ids.dialog_id AND m.is_deleted = 0 AND m.is_service = 0
            AND m."out" = 1 AND m.message_id > COALESCE(sd.read_outbox_max_id, -1))
@@ -461,7 +461,7 @@ _SELECT_DIALOG_ACCESS_META_SQL = (
 _COLLECT_UNREAD_DIALOG_CANDIDATES_SQL = (
     "SELECT sd.dialog_id, d.members FROM synced_dialogs sd "
     "LEFT JOIN dialogs d ON d.dialog_id = sd.dialog_id "
-    "WHERE sd.status = 'synced' AND sd.read_inbox_max_id IS NOT NULL"
+    "WHERE sd.status IN ('synced', 'syncing') AND sd.read_inbox_max_id IS NOT NULL"
 )
 
 _COLLECT_UNREAD_DIALOGS_WITH_COUNTS_SQL = (
@@ -478,19 +478,19 @@ _COLLECT_UNREAD_DIALOGS_WITH_COUNTS_SQL = (
     f"       AND {incoming_human_dm_sql('m')}))) AS unread_count "
     "FROM synced_dialogs sd "
     "LEFT JOIN dialogs d ON d.dialog_id = sd.dialog_id "
-    "WHERE sd.status = 'synced' "
+    "WHERE sd.status IN ('synced', 'syncing') "
     "AND sd.read_inbox_max_id IS NOT NULL "
     "AND sd.dialog_id IN (SELECT CAST(value AS INTEGER) FROM json_each(:dialog_ids))"
 )
 
 _GET_READ_POSITION_SQL = "SELECT read_inbox_max_id FROM synced_dialogs WHERE dialog_id = ?"
 _COUNT_READ_POSITION_PENDING_SQL = (
-    "SELECT COUNT(*) FROM synced_dialogs WHERE status = 'synced' AND read_inbox_max_id IS NULL"
+    "SELECT COUNT(*) FROM synced_dialogs WHERE status IN ('synced', 'syncing') AND read_inbox_max_id IS NULL"
 )
 _READ_POSITION_PENDING_IDENTITIES_SQL = (
     "SELECT sd.dialog_id "
     "FROM synced_dialogs sd "
-    "WHERE sd.status = 'synced' AND sd.read_inbox_max_id IS NULL "
+    "WHERE sd.status IN ('synced', 'syncing') AND sd.read_inbox_max_id IS NULL "
     "ORDER BY sd.dialog_id LIMIT 20"
 )
 

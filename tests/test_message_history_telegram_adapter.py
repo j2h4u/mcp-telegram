@@ -397,10 +397,11 @@ def test_full_history_page_rejects_more_than_protocol_limit() -> None:
 
 
 @pytest.mark.asyncio
-async def test_peer_resolution_denial_does_not_claim_history_denial() -> None:
+@pytest.mark.parametrize("error", [ChannelPrivateError(request=None), ValueError("Could not find the input entity")])
+async def test_peer_resolution_failure_is_retryable_history_unavailability(error: Exception) -> None:
     class DeniedPeer(_Client):
         async def get_input_entity(self, peer: object) -> object:
-            raise ChannelPrivateError(request=None)
+            raise error
 
     client = DeniedPeer()
     for call in (

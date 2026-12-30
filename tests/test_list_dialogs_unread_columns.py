@@ -439,7 +439,7 @@ def test_dialog_aggregate_counts_retained_and_unread_messages() -> None:
             list[tuple[int, int, int, int]],
             conn.execute(_LIST_DIALOG_MESSAGE_AGGREGATES_SQL, {"dialog_ids_json": "[1,2,3,4,5]"}).fetchall(),
         )
-        assert rows == [(1, 4, 1, 1), (2, 4, 0, 0), (3, 4, 0, 0), (4, 4, 0, 0), (5, 0, 0, 0)]
+        assert rows == [(1, 4, 1, 1), (2, 4, 0, 0), (3, 4, 1, 1), (4, 4, 0, 0), (5, 0, 0, 0)]
 
 
 async def test_list_dialogs_empty_final_selection_skips_message_aggregate() -> None:

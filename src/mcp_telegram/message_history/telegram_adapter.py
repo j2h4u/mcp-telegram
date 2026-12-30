@@ -97,7 +97,8 @@ class _TelegramHistoryClient(Protocol):
 async def _resolve_history_input(client: _TelegramHistoryClient, dialog_id: int) -> object:
     try:
         return await client.get_input_entity(dialog_id)
-    except (RPCError, TimeoutError, OSError) as exc:
+    # Telethon raises ValueError until an update or directory page caches the peer.
+    except (RPCError, TimeoutError, OSError, ValueError) as exc:
         raise MessageHistoryUnavailableError(f"message history peer unavailable for dialog {dialog_id}") from exc
 
 
