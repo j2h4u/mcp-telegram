@@ -19,7 +19,7 @@ from ._base import (
 
 
 class RequestMessageHistory(ToolArgs):
-    """Acquire a bounded history fragment without enabling ongoing sync.
+    """Acquire a bounded history fragment of any dialog without enabling ongoing sync.
 
     Select exactly one of latest_n, a UTC interval, or anchor_message_id.
     Interval requests return at most 100 messages per call. Read saved messages with

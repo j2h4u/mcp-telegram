@@ -37,6 +37,7 @@ from telethon.client.telegrambaseclient import (  # type: ignore[import-untyped]
 )
 from telethon.crypto import AuthKey  # type: ignore[import-untyped]
 from telethon.errors import (  # type: ignore[import-untyped]
+    AuthKeyNotFound,
     FileMigrateError,
     FloodPremiumWaitError,
     FloodTestPhoneWaitError,
@@ -51,7 +52,6 @@ from telethon.errors import (  # type: ignore[import-untyped]
     TimedOutError,
     UnauthorizedError,
 )
-from telethon.errors.common import AuthKeyNotFound  # type: ignore[import-untyped]
 from telethon.events import Raw  # type: ignore[import-untyped]
 from telethon.events.common import EventBuilder  # type: ignore[import-untyped]
 from telethon.sessions import Session, SQLiteSession  # type: ignore[import-untyped]

@@ -15,7 +15,12 @@ from .history_receipts import HistoryReceipt, load_history_receipt, save_history
 from .image_authorization import ScopeToken
 from .message_contracts import ReceivedMessage
 from .message_history.contracts import MessageHistoryAccessLostError, MessageHistoryUnavailableError
-from .message_history.telegram_adapter import BoundedHistoryQuery, count_message_bodies, fetch_bounded_history
+from .message_history.telegram_adapter import (
+    BoundedHistoryQuery,
+    HistoryPeerUnknownError,
+    count_message_bodies,
+    fetch_bounded_history,
+)
 from .messages.sqlite_bundle import ReceivedMessageScopeChangedError, count_retained_messages, persist_received_messages
 from .messages.telegram_adapter import extract_received_messages
 from .observation_order import allocate_observation_order
@@ -112,31 +117,38 @@ def _result(request: HistoryRequest, receipt: HistoryReceipt, status: str) -> di
     return result
 
 
+# First match wins: subclasses of ValueError precede it.
+_FAILURES: tuple[tuple[type[Exception], str, str], ...] = (
+    (AnchorUnavailableError, "anchor_unavailable", "Anchor is unavailable; choose another message."),
+    (ReceivedMessageScopeChangedError, "account_unverified", "Account changed; retry after reconnecting."),
+    (
+        HistoryPeerUnknownError,
+        "dialog_unknown",
+        "This dialog is not known to the connected account yet; take dialog_id from list_dialogs.",
+    ),
+    (
+        ValueError,
+        "history_unavailable",
+        "Telegram returned history that does not match this dialog; nothing was saved.",
+    ),
+    (MessageHistoryAccessLostError, "access_lost", "Telegram denied access; check dialog access in Telegram."),
+    (Exception, "temporarily_unavailable", "Telegram history is temporarily unavailable; retry later."),
+)
+
+
 async def request_history(client: HistoryClient, writer: SQLiteWriter, req: dict[str, object]) -> dict[str, object]:
     try:
         return await _request_history(client, writer, req)
-    except AnchorUnavailableError:
-        return {"ok": False, "error": "anchor_unavailable", "message": "Anchor is unavailable; choose another message."}
-    except ReceivedMessageScopeChangedError:
-        return {"ok": False, "error": "account_unverified", "message": "Account changed; retry after reconnecting."}
-    except ValueError:
-        return {
-            "ok": False,
-            "error": "history_unavailable",
-            "message": "Dialog history is unavailable; check the dialog.",
-        }
-    except MessageHistoryAccessLostError:
-        return {
-            "ok": False,
-            "error": "access_lost",
-            "message": "Telegram denied access; check dialog access in Telegram.",
-        }
-    except MessageHistoryUnavailableError, TimeoutError, OSError:
-        return {
-            "ok": False,
-            "error": "temporarily_unavailable",
-            "message": "Telegram history is temporarily unavailable; retry later.",
-        }
+    except (
+        ReceivedMessageScopeChangedError,
+        ValueError,
+        MessageHistoryAccessLostError,
+        MessageHistoryUnavailableError,
+        TimeoutError,
+        OSError,
+    ) as exc:
+        error, message = next((code, text) for kind, code, text in _FAILURES if isinstance(exc, kind))
+        return {"ok": False, "error": error, "message": message}
 
 
 async def _request_history(client: HistoryClient, writer: SQLiteWriter, req: dict[str, object]) -> dict[str, object]:

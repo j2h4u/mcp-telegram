@@ -34,7 +34,7 @@ class Client:
     def claim_image_scope(self, token: ScopeToken):
         return self.cell.claim(token)
 
-    async def get_input_entity(self, peer: object):
+    async def get_input_entity(self, peer: object) -> types.TypeInputPeer:
         if self.offline:
             raise TimeoutError
         return types.InputPeerChat(55)
@@ -144,3 +144,68 @@ async def check_queries(client: Client, writer: SQLiteWriter):
     with demand_context(DemandKind.HISTORY_REQUEST):
         unavailable = await request_history(client, writer, {"dialog_id": -55, "latest_n": 10, "refresh": True})
     assert unavailable["error"] == "temporarily_unavailable"
+
+
+class PrivateClient(Client):
+    known = True
+
+    async def get_input_entity(self, peer: object):
+        if not self.known:
+            raise ValueError("Could not find the input entity")
+        return types.InputPeerUser(77, 5)
+
+    async def __call__(self, request: object):
+        self.calls += 1
+        messages: list[types.TypeMessage] = [
+            types.Message(
+                id=message_id,
+                peer_id=types.PeerUser(77),
+                out=out,
+                date=datetime.fromtimestamp(100 + message_id, UTC),
+                message=text,
+            )
+            for message_id, out, text in ((31, True, "sent"), (30, False, "received"))
+        ]
+        users: list[types.TypeUser] = [
+            types.User(id=77, first_name="Bob"),
+            types.User(id=123, first_name="Alice", is_self=True),
+        ]
+        return types.messages.Messages(messages=messages, chats=[], users=users, topics=[])
+
+
+async def test_private_dialog_refresh_keeps_sync_status_and_names_unknown_peer(tmp_path: Path):
+    path = tmp_path / "history.db"
+    ensure_sync_schema(path)
+    writer = await SQLiteWriter.open(path)
+
+    def seed(conn: sqlite3.Connection):
+        with write_transaction(conn):
+            conn.execute("UPDATE dialog_directory_state SET account_id=123 WHERE singleton=1")
+            conn.execute("INSERT INTO dialogs(dialog_id,type) VALUES (77,'user')")
+            conn.execute("INSERT INTO synced_dialogs(dialog_id,status) VALUES (77,'synced')")
+
+    await writer.run(seed)
+    client = PrivateClient()
+    request: dict[str, object] = {"dialog_id": 77, "latest_n": 2, "refresh": True}
+    try:
+        with demand_context(DemandKind.HISTORY_REQUEST):
+            fetched = await request_history(client, writer, request)
+            client.known = False
+            unknown = await request_history(client, writer, request)
+        assert fetched["ok"] is True and fetched["count"] == 2
+        assert unknown["error"] == "dialog_unknown"
+        saved = await writer.run(
+            lambda c: cast(
+                list[tuple[str, int]],
+                c.execute("SELECT text,out FROM messages WHERE dialog_id=77 ORDER BY message_id").fetchall(),
+            )
+        )
+        assert [tuple(row) for row in saved] == [("received", 0), ("sent", 1)]
+        assert (
+            await writer.run(
+                lambda c: cast(str, c.execute("SELECT status FROM synced_dialogs WHERE dialog_id=77").fetchone()[0])
+            )
+            == "synced"
+        )
+    finally:
+        await writer.aclose()
