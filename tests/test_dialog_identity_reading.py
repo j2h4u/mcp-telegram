@@ -172,11 +172,9 @@ def test_global_search_uses_canonical_dialog_label_and_source(
     service._enrich_search_messages = lambda rows: [read_message_from_row(row) for row in rows]
     service._read_state_per_dialog = lambda messages: {}
 
-    result = asyncio.run(
-        service._search_messages_global_result(
-            _SearchMessagesRequest(0, None, "needle", 10, 0, None, "sent"),
-            '"needle"',
-        )
+    result = service._search_messages_global_result(
+        _SearchMessagesRequest(0, None, "needle", 10, 0, None, "sent"),
+        '"needle"',
     )
 
     message = result["data"]["messages"][0]

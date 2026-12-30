@@ -276,7 +276,7 @@ async def test_search_scoped_result_applies_time_bounds_and_keeps_cursor_context
     seed_full_history_enrollment(conn, 123, enabled=False)
     service = _local_service(conn)
 
-    async def fake_build(
+    def fake_build(
         dialog_id: int,
         rows: Sequence[object],
         *,
@@ -317,7 +317,7 @@ async def test_search_scoped_result_applies_time_bounds_and_keeps_cursor_context
         until_utc=200,
     )
     try:
-        result = await service._search_messages_scoped_result(request, "needle")
+        result = service._search_messages_scoped_result(request, "needle")
     finally:
         conn.close()
 
@@ -424,7 +424,7 @@ async def test_build_read_messages_projects_persisted_reaction_events() -> None:
         )
     )
     try:
-        messages, _freshness = await service._build_read_messages_from_rows(
+        messages, _freshness = service._build_read_messages_from_rows(
             7,
             [{"message_id": 42, "sent_at": 1700000001, "dialog_id": 7}],
             log_rendered=False,

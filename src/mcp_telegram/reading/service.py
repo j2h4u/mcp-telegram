@@ -7,7 +7,7 @@ import json
 import sqlite3
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, NotRequired, Protocol, TypedDict, cast
@@ -868,6 +868,23 @@ class ReadingService:
     def _logger(self) -> LoggerLike:
         return self._deps.logger
 
+    async def _read_off_loop[T](self, read: Callable[[ReadingService], T]) -> T:
+        """Run a local read in a worker thread on its own snapshot, so a slow disk cannot stall the event loop.
+
+        In-memory databases have no file to reopen and read on the shared connection.
+        """
+        db_path = self._deps.sync_db_path
+        if db_path is None:
+            return read(self)
+
+        def run() -> T:
+            with closing(open_sync_db_reader(db_path)) as conn:
+                conn.row_factory = sqlite3.Row
+                with read_snapshot(conn):
+                    return read(ReadingService(dataclasses.replace(self._deps, conn=conn)))
+
+        return await asyncio.to_thread(run)
+
     @staticmethod
     def _parse_list_messages_request(req: Mapping[str, object]) -> _ListMessagesRequest:
         sender_id = _read_optional_int_argument(req, "sender_id")
@@ -1107,7 +1124,7 @@ class ReadingService:
             ),
         )
 
-    async def _build_read_messages_from_rows(
+    def _build_read_messages_from_rows(
         self,
         dialog_id: int,
         rows: Sequence[object],
@@ -1146,13 +1163,13 @@ class ReadingService:
                 [dialog_id for dialog_id in dialog_ids if identities[dialog_id].dialog_type is DialogType.USER],
             )
 
-    async def _list_messages_context_result(
+    def _list_messages_context_result(
         self,
         dialog_id: int,
         request: _ListMessagesRequest,
     ) -> dict:
         _set_timing_route("local_context")
-        return await self._list_messages_context_window(
+        return self._list_messages_context_window(
             dialog_id=dialog_id,
             anchor_message_id=request.context_message_id or 0,
             context_size=request.context_size,
@@ -1176,7 +1193,7 @@ class ReadingService:
             ),
         )
 
-    async def _list_messages_history_result(
+    def _list_messages_history_result(
         self,
         dialog_id: int,
         request: _ListMessagesRequest,
@@ -1188,7 +1205,7 @@ class ReadingService:
         anchor_msg_id, direction = nav_result
 
         if request.unread:
-            unread_position = await self._resolve_unread_position(dialog_id, request.unread_after_id)
+            unread_position = self._resolve_unread_position(dialog_id, request.unread_after_id)
             if isinstance(unread_position, _ReadPositionPending):
                 return unread_position.response()
             request = dataclasses.replace(request, unread_after_id=unread_position.value)
@@ -1218,7 +1235,7 @@ class ReadingService:
             until_utc=request.until_utc,
         )
         result = self._bound_history_result(
-            cast(dict[str, object], await self._list_messages_from_db(db_request)), db_request, "sent"
+            cast(dict[str, object], self._list_messages_from_db(db_request)), db_request, "sent"
         )
         with timing_phase("local_projection"):
             access_metadata = _build_access_metadata(self._conn, dialog_id, status)
@@ -1260,7 +1277,7 @@ class ReadingService:
         except sqlite3.Error as exc:
             raise _LocalSearchIndexUnavailableError from exc
 
-    async def _search_messages_global_result(
+    def _search_messages_global_result(
         self,
         request: _SearchMessagesRequest,
         stemmed: str,
@@ -1301,7 +1318,7 @@ class ReadingService:
             },
         }
 
-    async def _search_messages_scoped_result(
+    def _search_messages_scoped_result(
         self,
         request: _SearchMessagesRequest,
         stemmed: str,
@@ -1319,7 +1336,7 @@ class ReadingService:
                     "until_utc": request.until_utc,
                 },
             )
-        messages, freshness = await self._build_read_messages_from_rows(request.dialog_id, rows, log_rendered=False)
+        messages, freshness = self._build_read_messages_from_rows(request.dialog_id, rows, log_rendered=False)
         messages = self._restore_search_plain_text(rows, messages)
         identity = read_dialog_identities(self._conn, [request.dialog_id])[request.dialog_id]
         messages = [
@@ -1806,7 +1823,7 @@ class ReadingService:
             "scheduled_coverage": row.get("scheduled_coverage"),
         }
 
-    async def _resolve_unread_position(
+    def _resolve_unread_position(
         self,
         dialog_id: int,
         unread_after_id: int | None,
@@ -1850,7 +1867,7 @@ class ReadingService:
         assert anchor is not None
         return anchor[0]
 
-    async def _list_messages_context_window(  # noqa: PLR0914
+    def _list_messages_context_window(  # noqa: PLR0914
         self,
         dialog_id: int,
         anchor_message_id: int,
@@ -1907,7 +1924,7 @@ class ReadingService:
             if remaining > 0:
                 selected_before.extend(before_rows[before_count + 1 : before_count + 1 + remaining])
             rows = list(reversed(selected_before)) + list(selected_after)
-        messages, freshness = await self._build_read_messages_from_rows(dialog_id, rows, log_rendered=True)
+        messages, freshness = self._build_read_messages_from_rows(dialog_id, rows, log_rendered=True)
         wire_rows, truncation = self._bound_context_messages(messages, anchor_message_id)
         with timing_phase("local_projection"):
             identity = read_dialog_identities(self._conn, [dialog_id])[dialog_id]
@@ -1937,13 +1954,13 @@ class ReadingService:
                 },
             }
 
-    async def _list_messages_from_db(self, req: _ListMessagesDbRequest) -> _SentPageSuccess:
+    def _list_messages_from_db(self, req: _ListMessagesDbRequest) -> _SentPageSuccess:
         """Read messages from sync.db using the dynamic query builder."""
         with timing_phase("local_projection"):
             sql, params = _build_list_messages_query(req, query_logger=self._logger)
             rows = _fetchall_rows(self._conn.execute(sql, params))
 
-        messages, freshness = await self._build_read_messages_from_rows(req.dialog_id, rows, log_rendered=True)
+        messages, freshness = self._build_read_messages_from_rows(req.dialog_id, rows, log_rendered=True)
         with timing_phase("response_shape"):
             next_nav = self._maybe_encode_next_nav(
                 _NextNavContext(
@@ -2674,7 +2691,7 @@ class ReadingService:
             "unseen": True,
         }
 
-    async def _list_messages_local_state_result(  # noqa: PLR0913, PLR0917
+    def _list_messages_local_state_result(  # noqa: PLR0913, PLR0917
         self,
         dialog_id: int,
         request: _ListMessagesRequest,
@@ -2700,7 +2717,7 @@ class ReadingService:
             db_request,
             all_navigation,
         )
-        return await self._all_local_state_result(all_request)
+        return self._all_local_state_result(all_request)
 
     def _local_state_db_request(
         self,
@@ -2733,14 +2750,14 @@ class ReadingService:
             result["data"]["read_state"] = None
         return result
 
-    async def _all_local_state_result(self, all_request: _AllLocalStateRequest) -> dict:
+    def _all_local_state_result(self, all_request: _AllLocalStateRequest) -> dict:
         navigation = all_request.navigation
         sent_request = dataclasses.replace(
             all_request.db_request,
             anchor_msg_id=navigation.value if navigation is not None else None,
             anchor_sent_at=navigation.sent_at if navigation is not None else None,
         )
-        sent_rows = await self._all_sent_rows(sent_request)
+        sent_rows = self._all_sent_rows(sent_request)
         # Telegram read cursors only describe published incoming history.
         # Scheduled and draft projections are author-only state and cannot be
         # truthfully classified as unread, so do not query or validate either
@@ -2787,8 +2804,8 @@ class ReadingService:
         )
         return self._all_local_response(state)
 
-    async def _all_sent_rows(self, db_request: _ListMessagesDbRequest) -> list[dict[str, object]]:
-        sent_result = await self._list_messages_from_db(db_request)
+    def _all_sent_rows(self, db_request: _ListMessagesDbRequest) -> list[dict[str, object]]:
+        sent_result = self._list_messages_from_db(db_request)
         return [{**row, "message_state": "sent"} for row in sent_result["data"]["messages"]]
 
     def _all_local_metadata(
@@ -2981,7 +2998,7 @@ class ReadingService:
             return sent_at
         return message_sent_at(self._conn, dialog_id, anchor_msg_id)
 
-    async def _list_messages_non_sent(
+    def _list_messages_non_sent(
         self,
         dialog_id: int,
         request: _ListMessagesRequest,
@@ -3019,11 +3036,11 @@ class ReadingService:
             return all_navigation
         anchor_sent_at = None if all_navigation is None else all_navigation.sent_at
         if request.message_state == "all" and request.unread:
-            unread_position = await self._resolve_unread_position(dialog_id, request.unread_after_id)
+            unread_position = self._resolve_unread_position(dialog_id, request.unread_after_id)
             if isinstance(unread_position, _ReadPositionPending):
                 return unread_position.response()
             request = dataclasses.replace(request, unread_after_id=unread_position.value)
-        return await self._list_messages_local_state_result(
+        return self._list_messages_local_state_result(
             dialog_id,
             request,
             direction,
@@ -3045,7 +3062,7 @@ class ReadingService:
                 return {"ok": False, "error": "invalid_navigation", "message": str(exc)}
         return all_navigation
 
-    async def _list_messages_for_state(
+    def _list_messages_for_state(
         self,
         dialog_id: int,
         request: _ListMessagesRequest,
@@ -3067,11 +3084,11 @@ class ReadingService:
                 ),
             }
         if request.message_state != "sent":
-            return await self._list_messages_non_sent(dialog_id, request, direction)
+            return self._list_messages_non_sent(dialog_id, request, direction)
 
         if request.context_message_id is not None:
-            return await self._list_messages_context_result(dialog_id, request)
-        return await self._list_messages_history_result(dialog_id, request, direction)
+            return self._list_messages_context_result(dialog_id, request)
+        return self._list_messages_history_result(dialog_id, request, direction)
 
     @staticmethod
     def decode_list_messages(req: dict[str, object]) -> tuple[_ListMessagesRequest, DialogSelector | None] | dict:
@@ -3120,9 +3137,13 @@ class ReadingService:
                 }
             request = dataclasses.replace(request, sender_id=sender.sender_id, sender_name=None)
         if request.read_scope == "all_dialogs":
-            return self._list_all_dialogs_scheduled(request)
+            return await self._read_off_loop(lambda service: service._list_all_dialogs_scheduled(request))
         assert selector is not None
-        return await self._list_messages_resolved(request, selector)
+        with timing_phase("resolution"):
+            resolved = await self._deps.resolve_dialog_id(selector)
+        if isinstance(resolved, dict):
+            return resolved
+        return await self._read_off_loop(lambda service: service._list_messages_resolved(request, resolved))
 
     def _list_all_dialogs_scheduled(self, request: _ListMessagesRequest) -> dict:
         if request.message_state != "scheduled":
@@ -3161,17 +3182,11 @@ class ReadingService:
             }
         return None
 
-    async def _list_messages_resolved(self, request: _ListMessagesRequest, selector: DialogSelector) -> dict:
+    def _list_messages_resolved(self, request: _ListMessagesRequest, dialog_id: int) -> dict:
         direction = request.direction
         if direction not in ("newest", "oldest"):
             direction = "newest"
 
-        resolver = self._deps.resolve_dialog_id
-        with timing_phase("resolution"):
-            resolved = await resolver(selector)
-        if isinstance(resolved, dict):
-            return resolved
-        dialog_id = resolved
         if not dialog_id:
             return {
                 "ok": False,
@@ -3186,21 +3201,18 @@ class ReadingService:
                 direction=direction,
             )
         else:
-            result = await self._list_messages_for_state(dialog_id, request, direction)
+            result = self._list_messages_for_state(dialog_id, request, direction)
         with timing_phase("response_shape"):
             return self._project_read_result(
-                result, _ReadProjectionContext(getattr(resolved, "coverage", None), dialog_id)
+                result, _ReadProjectionContext(getattr(dialog_id, "coverage", None), dialog_id)
             )
 
-    async def _search_messages_scoped_for_state(
+    def _search_messages_scoped_for_state(
         self,
         request: _SearchMessagesRequest,
         stemmed: str,
-        selector: DialogSelector,
+        resolved: int,
     ) -> dict:
-        resolved = await self._deps.resolve_dialog_id(selector)
-        if isinstance(resolved, dict):
-            return resolved
         directory_coverage = getattr(resolved, "coverage", None)
         request = dataclasses.replace(request, dialog_id=resolved)
         navigation_result = self._bind_search_navigation(request, resolved)
@@ -3213,7 +3225,7 @@ class ReadingService:
                 _ReadProjectionContext(directory_coverage),
             )
         if request.message_state == "all":
-            sent_result = await self._search_messages_scoped_result(
+            sent_result = self._search_messages_scoped_result(
                 dataclasses.replace(request, offset=0, limit=request.offset + request.limit),
                 stemmed,
             )
@@ -3231,7 +3243,7 @@ class ReadingService:
                 _ReadProjectionContext(directory_coverage),
             )
         return self._project_read_result(
-            cast(dict[str, object], await self._search_messages_scoped_result(request, stemmed)),
+            cast(dict[str, object], self._search_messages_scoped_result(request, stemmed)),
             _ReadProjectionContext(directory_coverage),
         )
 
@@ -3253,19 +3265,13 @@ class ReadingService:
                 result["directory_coverage"] = context.coverage.to_wire()
         return result
 
-    async def _search_messages_for_state(
+    def _search_messages_for_state(
         self,
         request: _SearchMessagesRequest,
         stemmed: str,
-        selector: DialogSelector | None,
+        resolved: int | None,
     ) -> dict:
-        if request.message_state not in {"sent", "scheduled", "all"}:
-            return {
-                "ok": False,
-                "error": "invalid_message_state",
-                "message": "message_state must be sent, scheduled, or all",
-            }
-        global_mode = selector is None
+        global_mode = resolved is None
         if global_mode:
             navigation_result = self._bind_search_navigation(request, 0)
             if isinstance(navigation_result, dict):
@@ -3277,7 +3283,7 @@ class ReadingService:
             return cast(
                 dict[str, object],
                 self._merge_search_results(
-                    await self._search_messages_global_result(
+                    self._search_messages_global_result(
                         dataclasses.replace(request, offset=0, limit=request.offset + request.limit),
                         stemmed,
                     ),
@@ -3288,9 +3294,9 @@ class ReadingService:
                 ),
             )
         if not global_mode:
-            assert selector is not None
-            return await self._search_messages_scoped_for_state(request, stemmed, selector)
-        return cast(dict[str, object], await self._search_messages_global_result(request, stemmed))
+            assert resolved is not None
+            return self._search_messages_scoped_for_state(request, stemmed, resolved)
+        return cast(dict[str, object], self._search_messages_global_result(request, stemmed))
 
     @staticmethod
     def _bind_search_navigation(
@@ -3376,8 +3382,20 @@ class ReadingService:
                     "Action: pass a searchable query, or use list_messages."
                 ),
             }
+        if request.message_state not in {"sent", "scheduled", "all"}:
+            return {
+                "ok": False,
+                "error": "invalid_message_state",
+                "message": "message_state must be sent, scheduled, or all",
+            }
+        resolved = None if selector is None else await self._deps.resolve_dialog_id(selector)
+        if isinstance(resolved, dict):
+            return resolved
+        return await self._read_off_loop(lambda service: service._search_resolved_messages(request, stemmed, resolved))
+
+    def _search_resolved_messages(self, request: _SearchMessagesRequest, stemmed: str, resolved: int | None) -> dict:
         try:
-            result = await self._search_messages_for_state(request, stemmed, selector)
+            result = self._search_messages_for_state(request, stemmed, resolved)
         except _LocalSearchIndexUnavailableError:
             return {
                 "ok": False,
@@ -3385,7 +3403,7 @@ class ReadingService:
                 "message": "The local message search index could not be queried.",
                 "required_action": "Use list_messages to read retained local messages.",
             }
-        if selector is None:
+        if resolved is None:
             result = self._project_read_result(
                 result, _ReadProjectionContext(read_dialog_directory_coverage(self._conn))
             )
@@ -3731,13 +3749,15 @@ class ReadingService:
         return await self._get_unread_summary(req)
 
     async def list_messages_context_window(self, *, dialog_id: int, anchor_message_id: int, context_size: int) -> dict:
-        return await self._list_messages_context_window(
-            dialog_id=dialog_id, anchor_message_id=anchor_message_id, context_size=context_size
+        return await self._read_off_loop(
+            lambda service: service._list_messages_context_window(
+                dialog_id=dialog_id, anchor_message_id=anchor_message_id, context_size=context_size
+            )
         )
 
     async def resolve_unread_position(self, dialog_id: int, unread_after_id: int | None) -> int | dict[str, str | bool]:
         """Expose the legacy daemon response shape for read-position lookup."""
-        result = await self._resolve_unread_position(dialog_id, unread_after_id)
+        result = await self._read_off_loop(lambda service: service._resolve_unread_position(dialog_id, unread_after_id))
         if isinstance(result, _ReadPositionPending):
             return result.response()
         return result.value

@@ -1,8 +1,12 @@
 """Retained local search reports real SQL failures independently of scheduled search."""
 
+import asyncio
+import dataclasses
 import sqlite3
+import threading
 from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Literal, cast
 from unittest.mock import AsyncMock, MagicMock
@@ -12,6 +16,7 @@ from jsonschema import validate
 from mcp.types import TextContent
 
 from mcp_telegram.reading import ReadingDeps, ReadingService
+from mcp_telegram.sync_db import open_sync_db_reader
 from mcp_telegram.tools import omit_none_mapping_values, reading
 from mcp_telegram.tools._base import TOOL_REGISTRY
 
@@ -148,3 +153,36 @@ async def test_sent_search_wire_omits_unavailable_scheduled_metadata(
     output_schema = TOOL_REGISTRY["search_messages"].output_schema
     assert output_schema is not None
     validate(payload, output_schema)
+
+
+@pytest.mark.parametrize("tool", ["search", "scoped_search", "list"])
+async def test_blocked_message_read_keeps_event_loop_responsive(
+    local_reading: ReadingService, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, tool: str
+) -> None:
+    db_path = tmp_path / "sync.db"
+    local_reading._conn.commit()
+    with closing(sqlite3.connect(db_path)) as target:
+        local_reading._conn.backup(target)
+    service = ReadingService(dataclasses.replace(local_reading._deps, sync_db_path=db_path))
+    release = threading.Event()
+
+    def slow_open(path: Path) -> sqlite3.Connection:
+        assert release.wait(5), "the event loop was blocked by a local read"
+        return open_sync_db_reader(path)
+
+    monkeypatch.setattr("mcp_telegram.reading.service.open_sync_db_reader", slow_open)
+    if tool == "list":
+        decoded = service.decode_list_messages({"dialog_id": 1})
+        assert not isinstance(decoded, dict)
+        read = asyncio.create_task(service.list_messages(*decoded))
+    else:
+        decoded_search = service.decode_search_messages({"query": "needle"} | ({"dialog_id": 1} if "_" in tool else {}))
+        assert not isinstance(decoded_search, dict)
+        read = asyncio.create_task(service.search_messages(*decoded_search))
+    await asyncio.sleep(0.05)
+    assert not read.done()
+    release.set()
+
+    result = await read
+    assert result["ok"] is True
+    assert [message["message_id"] for message in result["data"]["messages"]] == [7]
