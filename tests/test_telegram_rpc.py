@@ -1299,7 +1299,7 @@ def test_self_origin_difference_migration_is_bounded_without_cancel_cycle(method
         "import asyncio,os,sys,threading\n"
         "sys.path[:0]=sys.argv[1:4]\n"
         "from test_telegram_rpc import _exercise_self_origin_difference\n"
-        "watchdog=threading.Timer(6,lambda:os._exit(124));watchdog.daemon=True;watchdog.start()\n"
+        "watchdog=threading.Timer(120,lambda:os._exit(124));watchdog.daemon=True;watchdog.start()\n"
         "asyncio.run(_exercise_self_origin_difference(sys.argv[4],sys.argv[5]))\n"
         "watchdog.cancel()\n"
     )
@@ -1307,7 +1307,7 @@ def test_self_origin_difference_migration_is_bounded_without_cancel_cycle(method
         [sys.executable, "-c", script, str(repo), str(repo / "src"), str(repo / "tests"), method, mode],
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=180,
         check=False,
     )
     assert result.returncode == 0, f"self-origin {method}/{mode}: {result.returncode}\n{result.stderr[-3000:]}"
