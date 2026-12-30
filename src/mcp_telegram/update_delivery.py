@@ -65,9 +65,8 @@ class UpdateDeliveryRepository:
             rows = cast(
                 list[tuple[int, float]],
                 conn.execute(
-                    "SELECT -1000000000000 - d.dialog_id, MAX(COALESCE(d.last_message_at, 0), COALESCE("
-                    "(SELECT MAX(m.sent_at) FROM messages m WHERE m.dialog_id = d.dialog_id), 0)) AS active_at "
-                    "FROM dialogs d WHERE d.dialog_id < -1000000000000 AND active_at > 0"
+                    "SELECT -1000000000000 - dialog_id, last_message_at FROM dialogs "
+                    "WHERE dialog_id < -1000000000000 AND last_message_at IS NOT NULL"
                 ).fetchall(),
             )
             return dict(rows)

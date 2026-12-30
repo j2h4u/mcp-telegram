@@ -824,15 +824,20 @@ rationale = "Local monotonic deadline computed from operator-configured media.wa
 
 [[entry]]
 category = "policy_assignments"
-key = "src/mcp_telegram/telegram_update_admission.py:<module>:_QUIET_CHANNEL_POLL_MAX_SECONDS"
-rationale = "Ceiling of the vendor's fixed 15-minute channel poll as it backs off; pushes and server hints bypass it."
+key = "src/mcp_telegram/channel_poll_schedule.py:<module>:_BASE_INTERVAL_SECONDS"
+rationale = "Telethon's fixed no-updates timeout; the shortest silence before a channel is polled."
 
 [[entry]]
 category = "policy_assignments"
-key = "src/mcp_telegram/telegram_update_admission.py:<module>:_DORMANT_CHANNEL_POLL_MAX_SECONDS"
-rationale = "Ceiling of the same backoff for a channel without messages for a month; pushes and server hints bypass it."
+key = "src/mcp_telegram/channel_poll_schedule.py:<module>:_QUIET_CEILING_SECONDS"
+rationale = "Ceiling of the silence backoff; pushes and server hints bypass it."
 
 [[entry]]
 category = "policy_assignments"
-key = "src/mcp_telegram/telegram_update_admission.py:<module>:_DORMANT_AFTER_SECONDS"
-rationale = "Fixed boundary selecting the dormant channel poll ceiling; it schedules no acquisition by itself."
+key = "src/mcp_telegram/channel_poll_schedule.py:<module>:_DORMANT_CEILING_SECONDS"
+rationale = "Ceiling of the same backoff for a channel without messages for a month."
+
+[[entry]]
+category = "policy_assignments"
+key = "src/mcp_telegram/channel_poll_schedule.py:<module>:_DORMANT_AFTER_SECONDS"
+rationale = "Fixed boundary selecting the dormant ceiling; it schedules no acquisition by itself."

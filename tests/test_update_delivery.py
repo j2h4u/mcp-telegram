@@ -1177,7 +1177,7 @@ async def test_pinned_peer_user_entity_lookup_always_uses_rpc_response_even_with
         await writer.aclose()
 
 
-async def test_channel_activity_takes_the_latest_known_message_time(tmp_path: Path) -> None:
+async def test_channel_activity_lists_only_channels_with_a_known_message_time(tmp_path: Path) -> None:
     path = _database(tmp_path)
     with closing(sqlite3.connect(path)) as conn, conn:
         conn.executemany(
@@ -1189,9 +1189,8 @@ async def test_channel_activity_takes_the_latest_known_message_time(tmp_path: Pa
                 (55, "user", 900),
             ],
         )
-        conn.execute("INSERT INTO messages(dialog_id,message_id,sent_at) VALUES (-1000000000012,1,700)")
     writer = await SQLiteWriter.open(path)
     try:
-        assert await UpdateDeliveryRepository(writer).channel_activity() == {11: 500, 12: 700}
+        assert await UpdateDeliveryRepository(writer).channel_activity() == {11: 500, 12: 100}
     finally:
         await writer.aclose()

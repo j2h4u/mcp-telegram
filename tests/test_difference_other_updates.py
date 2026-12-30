@@ -225,11 +225,3 @@ async def test_dormant_channel_backs_off_to_a_day_until_it_shows_activity() -> N
     assert _poll(box, content) == 15
     now_empty = types.updates.ChannelDifferenceEmpty(pts=21, final=True)
     assert [_poll(box, now_empty) for _ in range(3)] == [30, 60, 60]
-
-
-@pytest.mark.asyncio
-async def test_recently_active_channel_keeps_the_hourly_ceiling() -> None:
-    box = _box()
-    box.load_channel_activity({CHANNEL_ID: time.time() - 86400})
-    empty = types.updates.ChannelDifferenceEmpty(pts=20, final=True)
-    assert [_poll(box, empty) for _ in range(4)] == [30, 60, 60, 60]
