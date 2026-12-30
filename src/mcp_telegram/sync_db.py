@@ -5,6 +5,7 @@ import math
 import sqlite3
 import time
 from collections.abc import Iterator
+from contextlib import closing
 from pathlib import Path
 from typing import cast
 
@@ -1551,6 +1552,22 @@ def open_sync_db_reader(db_path: Path) -> sqlite3.Connection:
     Caller is responsible for closing the connection.
     """
     return _open_sync_db(db_path, read_only=True)
+
+
+def read_connected_account(db_path: Path) -> tuple[int, str | None, str | None] | None:
+    """Return the synced account's id, name and username, or None when they are not stored or readable."""
+    try:
+        with closing(open_sync_db_reader(db_path)) as conn:
+            return cast(
+                tuple[int, str | None, str | None] | None,
+                conn.execute(
+                    "SELECT e.id, e.name, e.username FROM dialog_directory_publication AS p "
+                    "JOIN entities AS e ON e.id = p.account_id"
+                ).fetchone(),
+            )
+    except sqlite3.Error as exc:
+        logger.warning("could not read the connected account from sync.db: %s", exc)
+        return None
 
 
 def open_runtime_sync_db(db_path: Path) -> sqlite3.Connection:
