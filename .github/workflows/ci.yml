@@ -13,6 +13,8 @@ permissions:
 
 env:
   UV_LINK_MODE: hardlink
+  # Test the same Python and SQLite builds that the image ships.
+  UV_PYTHON_PREFERENCE: only-managed
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -65,10 +67,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.15.3"
-
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
@@ -98,9 +96,6 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run_heavy == 'true'
     runs-on: ubuntu-latest
-    env:
-      UV_PYTHON: "3.15.3"
-      UV_PYTHON_DOWNLOADS: "never"
     # Two file shards use the same Python, not a Python version matrix.
     strategy:
       fail-fast: false
@@ -111,10 +106,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.15.3"
 
       - name: Filesystem diagnostics
         run: python3 scripts/ci_pytest_runner.py diagnose
@@ -131,7 +122,7 @@ jobs:
         run: uv sync --locked
 
       - name: Verify selected interpreter
-        run: uv run python -c 'import os, sys; expected = tuple(map(int, os.environ["UV_PYTHON"].split("."))); actual = sys.version_info[:len(expected)]; print(sys.version); assert actual == expected, f"expected {expected}, got {actual}"'
+        run: uv run python -c 'import sqlite3, sys; print(sys.version, sqlite3.sqlite_version); assert sys.version.split()[0] == open(".python-version").read().strip()'
 
       - name: Test one half with coverage
         run: python3 scripts/ci_pytest_runner.py run -- just coverage-shard "${{ matrix.shard }}" --durations=20
@@ -154,9 +145,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.15.3"
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
@@ -184,9 +172,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.15.3"
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
@@ -212,14 +197,10 @@ jobs:
         with:
           tool: just
 
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.15.3"
-
       - name: Isolated Docker smoke
         run: |
-          python_image=$(awk '$1 == "FROM" && $2 ~ /^python:/ { print $2; exit }' deploy/Dockerfile)
-          just gate-runtime-smoke "$python_image=docker-image://mirror.gcr.io/library/$python_image"
+          debian_image=$(awk '$1 == "FROM" && $2 ~ /^debian:/ { print $2; exit }' deploy/Dockerfile)
+          just gate-runtime-smoke "$debian_image=docker-image://mirror.gcr.io/library/$debian_image"
 
   ci:
     if: always()

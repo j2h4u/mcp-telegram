@@ -4,6 +4,7 @@
 # Package metadata needed by uv/setuptools during image builds.
 !pyproject.toml
 !uv.lock
+!.python-version
 !README.md
 !LICENSE
 
