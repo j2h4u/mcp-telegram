@@ -879,14 +879,19 @@ def bootstrap_server() -> Server:
     return app
 
 
-async def _build_server_instructions() -> str:
-    """Fetch account info from daemon and build server instructions string.
+def _connected_account_line(state_dir: Path | None) -> str:
+    """Name the account from the local mirror; empty until the first sync has stored it."""
+    from .sync_db import read_connected_account
 
-    Falls back to a generic message if the daemon is unavailable.
-    """
-    from .daemon_client import DaemonNotRunningError, daemon_connection
+    account = read_connected_account(state_dir / "sync.db") if state_dir is not None else None
+    if account is None:
+        return ""
+    account_id, name, username = account
+    return f'Connected account: id={account_id}, name="{name or ""}", @{username or "none"}.\n\n'
 
-    base = (
+
+def _build_server_instructions(state_dir: Path | None) -> str:
+    return _connected_account_line(state_dir) + (
         "Local access to a Telegram account's message history, with explicit native draft and scheduled-message management. "
         "manage_scheduled_message can cause automatic publication at a chosen future time; it does not send now. "
         "manage_draft changes native drafts that remain unsent until manually sent. All remaining tools are "
@@ -914,17 +919,6 @@ async def _build_server_instructions() -> str:
         "- FEEDBACK: Use submit_feedback immediately when a tool response is wrong, "
         "surprising, or missing a useful capability -- don't wait until end of session.\n"
     )
-    try:
-        async with asyncio.timeout(_OPTIONAL_DAEMON_TIMEOUT_SECONDS), daemon_connection() as conn:
-            response = await conn.get_me()
-        if response.get("ok"):
-            data = response["data"]
-            name = " ".join(filter(None, [data.get("first_name"), data.get("last_name")]))
-            username = data.get("username") or "none"
-            base = f'Connected account: id={data["id"]}, name="{name}", @{username}.\n\n{base}'
-    except (AttributeError, DaemonNotRunningError, KeyError, OSError, TimeoutError, TypeError, ValueError) as exc:
-        logger.debug("server_instructions: could not fetch account info: %s", exc)
-    return base
 
 
 class _LifespanRunner(t.Protocol):
@@ -1008,7 +1002,7 @@ async def run_mcp_http_server(
     )
 
     mcp_server = bootstrap_server()
-    mcp_server.instructions = await _build_server_instructions()
+    mcp_server.instructions = _build_server_instructions(state_dir)
     security_settings = TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
         allowed_hosts=_http_allowed_hosts(host=host, port=port),

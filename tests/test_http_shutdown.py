@@ -56,7 +56,7 @@ mcp_server = Server("shutdown-probe", on_list_tools=list_tools, on_call_tool=cal
 http_server.bootstrap_server = lambda: mcp_server
 
 
-async def build_instructions():
+def build_instructions(_state_dir):
     return "Local shutdown test"
 
 

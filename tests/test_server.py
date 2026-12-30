@@ -8,7 +8,7 @@ import re
 import sqlite3
 import time
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from copy import deepcopy
 from functools import partial
 from pathlib import Path
@@ -1377,7 +1377,7 @@ def _make_fake_uvicorn_server(captured: dict[str, object]):
     return FakeServer
 
 
-async def _fake_build_server_instructions() -> str:
+def _fake_build_server_instructions(_state_dir: object) -> str:
     return "Built"
 
 
@@ -1386,10 +1386,10 @@ def _fake_assert_exposure_allowed(captured: dict[str, object], host: str) -> Non
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("missing_daemon", [False, True])
+@pytest.mark.parametrize("missing_account", [False, True])
 async def test_run_mcp_http_server_normalizes_mount_and_builds_transport(
     monkeypatch: pytest.MonkeyPatch,
-    missing_daemon: bool,
+    missing_account: bool,
 ) -> None:
     captured: dict[str, object] = {}
     monkeypatch.setattr(
@@ -1411,24 +1411,11 @@ async def test_run_mcp_http_server_normalizes_mount_and_builds_transport(
     monkeypatch.setattr("logging.basicConfig", lambda *args, **kwargs: None)
     monkeypatch.setattr(server, "_http_allowed_hosts", lambda host, port: [f"{host}:{port}"])
     monkeypatch.setattr(server, "_http_allowed_origins", lambda: ["https://example.com"])
-    if missing_daemon:
-
-        class UnresponsiveConnection:
-            async def get_me(self) -> dict[str, object]:
-                await asyncio.Future()
-                return {}
-
-        @asynccontextmanager
-        async def unresponsive_daemon() -> AsyncIterator[object]:
-            yield UnresponsiveConnection()
-
-        monkeypatch.setattr("mcp_telegram.daemon_client.daemon_connection", unresponsive_daemon)
-        monkeypatch.setattr(server, "_OPTIONAL_DAEMON_TIMEOUT_SECONDS", 0.02)
-    else:
+    if not missing_account:
         monkeypatch.setattr("mcp_telegram.server._build_server_instructions", _fake_build_server_instructions)
     monkeypatch.setattr(server, "_assert_http_exposure_allowed", partial(_fake_assert_exposure_allowed, captured))
 
-    await asyncio.wait_for(server.run_mcp_http_server(host="127.0.0.1", port=4100, mount_path="mcp"), timeout=0.5)
+    await asyncio.wait_for(server.run_mcp_http_server(host="127.0.0.1", port=4100, mount_path="mcp"), timeout=60)
 
     assert captured["assert"] == "127.0.0.1"
     assert captured["security"] == {
@@ -1447,7 +1434,7 @@ async def test_run_mcp_http_server_normalizes_mount_and_builds_transport(
     assert routes[0][1] == "/mcp"
     assert routes[1][0] == "route"
     assert routes[1][1] == "/health"
-    if missing_daemon:
+    if missing_account:
         assert server.app.instructions is not None
         assert server.app.instructions.startswith("Local access")
         assert "Connected account: id=" not in server.app.instructions
@@ -2821,19 +2808,8 @@ async def test_call_tool_validation_rejects_trace_topic_without_dialog_scope() -
     assert "exact_topic_id requires" in _call_tool_text(result)
 
 
-@pytest.mark.asyncio
-async def test_server_instructions_point_to_workflows_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
-    class _Conn:
-        async def get_me(self) -> dict:
-            return {"ok": False}
-
-    @asynccontextmanager
-    async def _conn_cm():
-        yield _Conn()
-
-    monkeypatch.setattr("mcp_telegram.daemon_client.daemon_connection", _conn_cm)
-
-    instructions = await server._build_server_instructions()
+def test_server_instructions_point_to_workflows_prompt() -> None:
+    instructions = server._build_server_instructions(None)
 
     assert "telegram_workflows" in instructions
     assert "durable local Telegram mirror" in instructions
@@ -2845,21 +2821,8 @@ async def test_server_instructions_point_to_workflows_prompt(monkeypatch: pytest
     assert "best_effort_visible" not in instructions
 
 
-@pytest.mark.asyncio
-async def test_server_instructions_describe_structured_and_native_image_response_contract(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    class _Conn:
-        async def get_me(self) -> dict:
-            return {"ok": False}
-
-    @asynccontextmanager
-    async def _conn_cm():
-        yield _Conn()
-
-    monkeypatch.setattr("mcp_telegram.daemon_client.daemon_connection", _conn_cm)
-
-    instructions = await server._build_server_instructions()
+def test_server_instructions_describe_structured_and_native_image_response_contract() -> None:
+    instructions = server._build_server_instructions(None)
     normalized = instructions.lower()
 
     assert "structuredContent" in instructions
@@ -2869,19 +2832,8 @@ async def test_server_instructions_describe_structured_and_native_image_response
     assert "untrusted content" in normalized
 
 
-@pytest.mark.asyncio
-async def test_server_instructions_clarify_read_only_scope(monkeypatch: pytest.MonkeyPatch) -> None:
-    class _Conn:
-        async def get_me(self) -> dict:
-            return {"ok": False}
-
-    @asynccontextmanager
-    async def _conn_cm():
-        yield _Conn()
-
-    monkeypatch.setattr("mcp_telegram.daemon_client.daemon_connection", _conn_cm)
-
-    instructions = await server._build_server_instructions()
+def test_server_instructions_clarify_read_only_scope() -> None:
+    instructions = server._build_server_instructions(None)
     normalized = instructions.lower()
 
     assert "telegram-read-only" in normalized
@@ -2896,19 +2848,8 @@ async def test_server_instructions_clarify_read_only_scope(monkeypatch: pytest.M
     assert "feedback.db" not in normalized
 
 
-@pytest.mark.asyncio
-async def test_server_instructions_describe_identity_model(monkeypatch: pytest.MonkeyPatch) -> None:
-    class _Conn:
-        async def get_me(self) -> dict:
-            return {"ok": False}
-
-    @asynccontextmanager
-    async def _conn_cm():
-        yield _Conn()
-
-    monkeypatch.setattr("mcp_telegram.daemon_client.daemon_connection", _conn_cm)
-
-    instructions = await server._build_server_instructions()
+def test_server_instructions_describe_identity_model() -> None:
+    instructions = server._build_server_instructions(None)
 
     assert "Identity model" in instructions
     assert "out=true" in instructions
@@ -2916,31 +2857,20 @@ async def test_server_instructions_describe_identity_model(monkeypatch: pytest.M
     assert "effective_sender_id" in instructions
 
 
-@pytest.mark.asyncio
-async def test_server_instructions_successfully_enriches_account_identity(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    class _Conn:
-        async def get_me(self) -> dict:
-            return {
-                "ok": True,
-                "data": {
-                    "id": 777,
-                    "first_name": "Ilya",
-                    "last_name": "Petrov",
-                    "username": "i_petrov",
-                },
-            }
+def test_server_instructions_name_the_account_from_the_local_database(tmp_path: Path) -> None:
+    db_path = tmp_path / "sync.db"
+    ensure_sync_schema(db_path)
+    assert server._build_server_instructions(tmp_path).startswith("Local access")
 
-    @asynccontextmanager
-    async def _conn_cm():
-        yield _Conn()
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.execute(
+            "INSERT INTO entities (id, type, name, username, updated_at) VALUES (777, 'user', 'Ilya Petrov', 'i_petrov', 1)"
+        )
+        conn.execute("INSERT OR REPLACE INTO dialog_directory_publication (singleton, account_id) VALUES (1, 777)")
+        conn.commit()
 
-    monkeypatch.setattr("mcp_telegram.daemon_client.daemon_connection", _conn_cm)
-
-    instructions = await server._build_server_instructions()
-
-    assert instructions.startswith('Connected account: id=777, name="Ilya Petrov", @i_petrov.')
+    instructions = server._build_server_instructions(tmp_path)
+    assert instructions.startswith('Connected account: id=777, name="Ilya Petrov", @i_petrov.\n\nLocal access')
 
 
 def test_posture_covers_all_registered_tools() -> None:

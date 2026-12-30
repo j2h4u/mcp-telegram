@@ -36,7 +36,7 @@ depends_on = ["mcp_telegram.hydration_progress", "mcp_telegram.sqlite_values", "
 [[modules]]
 path = "mcp_telegram.server"
 layer = "delivery"
-depends_on = ["mcp_telegram.config", "mcp_telegram.correlation", "mcp_telegram.daemon_client", "mcp_telegram.media_download", "mcp_telegram.request_timing", "mcp_telegram.runtime_logging", "mcp_telegram.sync_assessment", "mcp_telegram.tools"]
+depends_on = ["mcp_telegram.config", "mcp_telegram.correlation", "mcp_telegram.daemon_client", "mcp_telegram.media_download", "mcp_telegram.request_timing", "mcp_telegram.runtime_logging", "mcp_telegram.sync_assessment", "mcp_telegram.sync_db", "mcp_telegram.tools"]
 
 [[modules]]
 path = "mcp_telegram.tools"
