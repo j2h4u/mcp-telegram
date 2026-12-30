@@ -37,6 +37,7 @@ from telethon.client.telegrambaseclient import (  # type: ignore[import-untyped]
 )
 from telethon.crypto import AuthKey  # type: ignore[import-untyped]
 from telethon.errors import (  # type: ignore[import-untyped]
+    AuthKeyNotFound,
     FileMigrateError,
     FloodPremiumWaitError,
     FloodTestPhoneWaitError,
@@ -49,6 +50,7 @@ from telethon.errors import (  # type: ignore[import-untyped]
     RpcMcgetFailError,
     ServerError,
     TimedOutError,
+    UnauthorizedError,
 )
 from telethon.events import Raw  # type: ignore[import-untyped]
 from telethon.events.common import EventBuilder  # type: ignore[import-untyped]
@@ -3498,6 +3500,19 @@ class _AuxPhotoLease:
     sender: GuardedMTProtoSender | None = None
     revoked: bool = False
     control_budget: RpcAttemptBudget = field(default_factory=lambda: RpcAttemptBudget(MEDIA_MAX_SLICE_CONTROLS))
+    authorized: bool = False
+    key_rejected: bool = False
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _PhotoDcKey:
+    """Process-local media-DC key; one slice may be too short to rebuild it behind queued writes."""
+
+    scope: TelegramAuthScope
+    key: bytes
+    time_offset: int
+    salt: int
+    authorized: bool
 
 
 class _DraftWirePhase(StrEnum):
@@ -3805,6 +3820,8 @@ class _AuxPhotoAuthority:
     async def observe_result(
         self, owner: object, error: BaseException | None, result: object = None
     ) -> BaseException | None:
+        if isinstance(error, UnauthorizedError):
+            self._lease.key_rejected = True
         return await self._gate.observe_result(owner, error, result)
 
     def observe_error_now(self, owner: object, error: BaseException) -> None:
@@ -3838,6 +3855,9 @@ class _AuxPhotoAuthority:
 
     def transport_terminated(self, error: BaseException | None) -> BaseException | None:
         self._lease.revoked = True
+        if isinstance(error, AuthKeyNotFound):
+            self._lease.key_rejected = True
+            return ConnectionError("media DC no longer knows the auxiliary key")
         return error
 
 
@@ -4128,6 +4148,7 @@ class TelegramRpcGate(TelegramClient):
         self._session_lease: TelegramSessionLease | None = None
         self._session_pin: TelegramSessionLeasePin | None = None
         self._photo_aux_lease: _AuxPhotoLease | None = None
+        self._photo_dc_keys: dict[int, _PhotoDcKey] = {}
         self._photo_session: _GuardedPhotoSession | None = None
         self._photo_locators: dict[int, tuple[PhotoLocator, ScopeToken, int]] = {}
         self._photo_wire_fault_owner: str | None = None
@@ -7563,8 +7584,19 @@ class TelegramRpcGate(TelegramClient):
         if sender is not None:
             await sender.disconnect_for_containment()
             await sender.settle_shutdown()
+            self._retain_photo_dc_key(lease, sender)
             sender.auth_key.key = None
         self._photo_aux_lease = None
+
+    def _retain_photo_dc_key(self, lease: _AuxPhotoLease, sender: GuardedMTProtoSender) -> None:
+        key = sender.auth_key.key
+        if lease.key_rejected:
+            self._photo_dc_keys.pop(lease.dc_id, None)
+        elif key is not None:
+            state = sender._state
+            self._photo_dc_keys[lease.dc_id] = _PhotoDcKey(
+                lease.scope, key, state.time_offset, state.salt, lease.authorized
+            )
 
     async def _open_photo_aux_lease(self, session: _GuardedPhotoSession) -> None:
         if self._photo_aux_lease is not None:
@@ -7592,15 +7624,22 @@ class TelegramRpcGate(TelegramClient):
         try:
             option = await self._photo_dc_option(session, lease)
             await self._connect_aux_photo_sender(lease, option)
-            await self._authorize_aux_photo_sender(session, lease)
-        except BaseException:
+            if not lease.authorized:
+                await self._authorize_aux_photo_sender(session, lease)
+                lease.authorized = True
+        except BaseException as error:
+            if isinstance(error, TransportConnectError):
+                type(self)._config = None  # The retained DC address may have moved.
             cleanup = asyncio.create_task(self._close_photo_aux_lease(), context=Context())
             await self._drain_owned_task(cleanup)
             raise
 
     async def _connect_aux_photo_sender(self, lease: _AuxPhotoLease, option: types.DcOption) -> None:
+        retained = self._photo_dc_keys.get(lease.dc_id)
+        if retained is not None and retained.scope != lease.scope:
+            retained = None
         sender = GuardedMTProtoSender(
-            None,
+            AuthKey(retained.key) if retained is not None else None,
             authority=_AuxPhotoAuthority(lease),
             loggers=self._log,
             retries=0,
@@ -7611,6 +7650,10 @@ class TelegramRpcGate(TelegramClient):
             updates_queue=None,
             auto_reconnect_callback=None,
         )
+        if retained is not None:
+            sender._state.time_offset = retained.time_offset
+            sender._state.salt = retained.salt
+            lease.authorized = retained.authorized
         lease.sender = sender
         connection = GuardedConnectionTcpFull(
             option.ip_address,
@@ -7657,6 +7700,7 @@ class TelegramRpcGate(TelegramClient):
             )
         if type(config) is not types.Config:
             raise RuntimeError("Telegram DC configuration is unavailable")
+        type(self)._config = config
         candidates = [option for option in config.dc_options if option.id == lease.dc_id and not option.cdn]
         if not candidates:
             raise RuntimeError("photo media DC is unavailable")

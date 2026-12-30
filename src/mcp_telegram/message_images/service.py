@@ -23,6 +23,8 @@ from .repository import ArtifactLeaseKey, EnqueueOptions, ImageSource, current_s
 
 _FETCH_POLL_INTERVAL_SECONDS = 0.1
 _MAX_FETCH_WAIT_SECONDS = 15.0
+# Writes share one paced account queue, typically waiting several seconds each; earlier polls see no progress.
+_PENDING_RETRY_SECONDS = 10
 _PERMANENT_UNSUPPORTED_REASONS = frozenset(
     {
         "unsupported_photo",
@@ -73,6 +75,12 @@ class _JobRow:
     object_kind: str | None
     object_id: int | None
     cooldown_until: int | None
+
+
+def _acquisition_phase(job: _JobRow | None, now: int) -> str:
+    if job is not None and job.cooldown_until is not None and job.cooldown_until > now:
+        return "retrying_after_failure"
+    return "in_progress" if job is not None and job.state == "running" else "queued"
 
 
 class MessageImageService:
@@ -299,13 +307,16 @@ class MessageImageService:
 
     def _pending_result(self, captured: ScopeToken | None, dialog_id: int, message_id: int) -> ImageReadResult:
         _, _, job, _ = self._inspect_source_and_job(captured, dialog_id, message_id)
-        retry_after = self._retry_after_seconds(job.cooldown_until if job is not None else None, self._now())
+        now = self._now()
+        cooldown_until = job.cooldown_until if job is not None else None
+        retry_after = max(_PENDING_RETRY_SECONDS, self._retry_after_seconds(cooldown_until, now))
         return ImageReadResult(
             {
                 "status": "pending",
                 "dialog_id": dialog_id,
                 "message_id": message_id,
                 "retry_after_seconds": retry_after,
+                "acquisition": _acquisition_phase(job, now),
             }
         )
 

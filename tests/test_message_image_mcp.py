@@ -289,7 +289,13 @@ async def test_fetch_service_missing_config_conditional_corrupt_and_pending(tmp_
 
         # Missing file with live artifact row -> delete row, force re-enqueue, return pending with gate recovery
         corrupt = await service.fetch(7, 4)
-        assert corrupt.status == {"status": "pending", "dialog_id": 7, "message_id": 4, "retry_after_seconds": 12}
+        assert corrupt.status == {
+            "status": "pending",
+            "dialog_id": 7,
+            "message_id": 4,
+            "retry_after_seconds": 12,
+            "acquisition": "queued",
+        }
         assert conn.execute("SELECT COUNT(*) FROM message_media_artifacts WHERE message_id=4").fetchone() == (0,)
         assert conn.execute("SELECT state FROM message_media_jobs WHERE message_id=4").fetchone() == ("queued",)
         assert len(offered) == 1

@@ -749,6 +749,11 @@ rationale = "Dataclass default mirroring MEDIA_DEFAULT_TTL_SECONDS; production r
 
 [[entry]]
 category = "policy_assignments"
+key = "src/mcp_telegram/message_images/service.py:<module>:_PENDING_RETRY_SECONDS"
+rationale = "Fixed advice floor for callers polling a pending download; it schedules no acquisition."
+
+[[entry]]
+category = "policy_assignments"
 key = "src/mcp_telegram/message_images/worker.py:<module>:_BUDGET_HEADROOM_ATTEMPTS"
 rationale = "Fixed protocol headroom for one-time chunk-based attempt budget sizing on resolved Telegram media transfers."
 

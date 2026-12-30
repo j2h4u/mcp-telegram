@@ -43,7 +43,8 @@ class FetchMessageMedia(MessageImage):
     """Fetch any supported Telegram attachment (photo, PDF, document, video, audio, voice,
     sticker) up to the configured limit (max 50 MiB). Pass dialog_id and msg_id from a message
     result as exact_dialog_id and message_id. Waits briefly for active acquisition; when pending,
-    retry after retry_after_seconds. Returns a temporary download_url (and download_expires_at)
+    retry after retry_after_seconds; acquisition says whether the download is queued, in progress,
+    or waiting to retry after a failed attempt. Returns a temporary download_url (and download_expires_at)
     when public downloads are configured; images <= 4 MiB (JPEG/PNG/WebP) are also returned as
     a native ImageContent block."""
 
@@ -63,6 +64,7 @@ FETCH_MEDIA_OUTPUT_SCHEMA: dict[str, object] = {
         "download_expires_at": {"type": "integer"},
         "inline_image": {"type": "boolean"},
         "retry_after_seconds": {"type": "integer", "minimum": 1},
+        "acquisition": {"enum": ["queued", "in_progress", "retrying_after_failure"]},
         "reason": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"},
     },
     "required": ["status", "dialog_id", "message_id"],
@@ -76,7 +78,7 @@ FETCH_MEDIA_OUTPUT_SCHEMA: dict[str, object] = {
         },
         {
             "if": {"properties": {"status": {"const": "pending"}}, "required": ["status"]},
-            "then": {"required": ["retry_after_seconds"]},
+            "then": {"required": ["retry_after_seconds", "acquisition"]},
         },
         {
             "if": {"properties": {"status": {"const": "unavailable"}}, "required": ["status"]},
@@ -103,6 +105,7 @@ _PUBLIC_FIELDS = (
     "download_expires_at",
     "inline_image",
     "retry_after_seconds",
+    "acquisition",
     "reason",
 )
 

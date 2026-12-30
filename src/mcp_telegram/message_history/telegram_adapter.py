@@ -41,6 +41,10 @@ from .ports import ForwardGapPagePort, FullHistoryPagePort
 type _ForwardMessagesResponse = types.messages.Messages | types.messages.MessagesSlice | types.messages.ChannelMessages
 
 
+class HistoryPeerUnknownError(ValueError):
+    """Telethon has not yet cached an address for the dialog."""
+
+
 @dataclass(frozen=True, slots=True)
 class BoundedHistoryQuery:
     dialog_id: int
@@ -51,13 +55,14 @@ class BoundedHistoryQuery:
 
 
 async def fetch_bounded_history(client: object, query: BoundedHistoryQuery) -> tuple[object, ...]:
-    """Fetch one bounded group page through the caller's classified gateway scope."""
+    """Fetch one bounded page through the caller's classified gateway scope."""
     transport = cast(_TelegramHistoryClient, client)
     with _translate_history_errors(query.dialog_id):
         with acquisition_context(AcquisitionKind.ENTITY_LOOKUP):
-            peer = await transport.get_input_entity(query.dialog_id)
-        if not isinstance(peer, (types.InputPeerChannel, types.InputPeerChat)):
-            raise ValueError("dialog_id must select a group or channel")
+            try:
+                peer = cast(TypeInputPeer, await transport.get_input_entity(query.dialog_id))
+            except ValueError as exc:
+                raise HistoryPeerUnknownError(f"no Telegram address for dialog {query.dialog_id}") from exc
         with acquisition_context(AcquisitionKind.MESSAGE_HISTORY_PAGE):
             response = await transport(
                 GetHistoryRequest(

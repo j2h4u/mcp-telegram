@@ -3296,3 +3296,75 @@ async def test_native_timeout_elapsed_floor_keeps_update_loop_and_gap(
         loop.cancel()
         await asyncio.gather(loop, return_exceptions=True)
         await gate.close_rpc_scheduler()
+
+
+async def _open_retained_photo_sender(
+    gate: TelegramRpcGate, monkeypatch: pytest.MonkeyPatch, opened: list[bytes | None]
+) -> telegram_rpc._AuxPhotoLease:
+    async def fake_connect(sender: GuardedMTProtoSender, _connection: GuardedConnectionTcpFull) -> bool:
+        opened.append(sender.auth_key.key)
+        return True
+
+    monkeypatch.setattr(GuardedMTProtoSender, "connect", fake_connect)
+    lease = _photo_lease(gate, _PhotoBudget(), 2)
+    await gate._connect_aux_photo_sender(lease, types.DcOption(id=3, ip_address="192.0.2.3", port=443))
+    return lease
+
+
+@pytest.mark.parametrize("authorized", [False, True])
+async def test_media_dc_key_and_authorization_survive_lease_close(
+    image_wire: _WireHarness, monkeypatch: pytest.MonkeyPatch, authorized: bool
+) -> None:
+    gate = image_wire[0]
+    lease = _photo_lease(gate, _PhotoBudget(), 2)
+    sender, _connection, _sink = _connected_photo_sender(gate, lease)
+    sender._state.salt, sender._state.time_offset = 77, 5
+    lease.authorized = authorized
+    await gate._close_photo_aux_lease()
+    assert sender.auth_key.key is None
+
+    opened: list[bytes | None] = []
+    reopened = await _open_retained_photo_sender(gate, monkeypatch, opened)
+    assert opened == [bytes(reversed(range(256)))]
+    assert reopened.sender is not None and reopened.authorized is authorized
+    assert (reopened.sender._state.salt, reopened.sender._state.time_offset) == (77, 5)
+    await gate._close_photo_aux_lease()
+
+
+@pytest.mark.parametrize("rejection", ["transport", "rpc"])
+async def test_rejected_media_dc_key_is_discarded_without_holding_the_account(
+    image_wire: _WireHarness, monkeypatch: pytest.MonkeyPatch, rejection: str
+) -> None:
+    from telethon.errors import AuthKeyUnregisteredError
+    from telethon.errors.common import AuthKeyNotFound
+
+    gate = image_wire[0]
+    first = _photo_lease(gate, _PhotoBudget(), 2)
+    _connected_photo_sender(gate, first)
+    first.authorized = True
+    await gate._close_photo_aux_lease()
+
+    lease = _photo_lease(gate, _PhotoBudget(), 2)
+    selected = WorkRevision(WorkKey(DemandKind.MESSAGE_MEDIA_ACQUISITION, 42, "100:7"), "1:1:0")
+    lease.rpc_scope = replace(lease.rpc_scope, attempt_budget=RpcAttemptBudget(2, selected=selected))
+    sender, connection, _sink = _connected_photo_sender(gate, lease)
+    request = functions.upload.GetFileRequest(cast(types.InputPhotoFileLocation, lease.locator.location), 0, 524288)
+    _cap, future, state = await _prepare_photo_request(sender, lease, request, setup=False, auxiliary=True)
+    assert sender.write_packet(connection._send_queue.get_nowait(), connection._send)
+    if rejection == "transport":
+        sender._pending_state[1] = state
+        with pytest.raises(ConnectionError, match="no longer knows"):
+            await sender._disconnect(AuthKeyNotFound())
+        with pytest.raises(ConnectionError, match="no longer knows"):
+            await future
+    else:
+        state.future.set_exception(AuthKeyUnregisteredError(request))
+        with pytest.raises(AuthKeyUnregisteredError):
+            await future
+    await gate._close_photo_aux_lease()
+    assert gate.account_safety_status() is None
+
+    opened: list[bytes | None] = []
+    reopened = await _open_retained_photo_sender(gate, monkeypatch, opened)
+    assert opened == [None] and reopened.authorized is False
+    await gate._close_photo_aux_lease()
