@@ -4551,6 +4551,22 @@ async def test_list_unread_messages_response_reports_read_position_pending() -> 
 
 
 @pytest.mark.asyncio
+async def test_inbox_covers_dialogs_whose_history_is_still_syncing() -> None:
+    conn = _make_db()
+    _seed_unread_state(conn, 1001, read_inbox_max_id=0, status="syncing")
+    _seed_message(conn, 1001, message_id=11)
+    _seed_unread_state(conn, 1002, read_inbox_max_id=None, status="syncing")
+
+    result = await make_server(conn, _TestClient())._dispatch({"method": "get_inbox"})
+
+    assert [(group["dialog_id"], group["unread_count"]) for group in _response_groups(result)] == [(1001, 1)]
+    data = _response_data(result)
+    assert data["read_position_pending_count"] == 1
+    pending = cast(list[dict[str, object]], data["read_position_pending_entities"])
+    assert [row["dialog_id"] for row in pending] == [1002]
+
+
+@pytest.mark.asyncio
 async def test_list_unread_messages_excludes_outgoing_and_service_messages() -> None:
     """Regression: CR-01 — out=1 and is_service=1 messages above read_inbox_max_id
     must NOT count as unread and must NOT appear in the returned message list.
