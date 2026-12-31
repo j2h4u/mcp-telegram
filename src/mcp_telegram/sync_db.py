@@ -42,7 +42,8 @@ _RECENT_HISTORY_MIGRATION = 114
 _MESSAGE_MEDIA_MIGRATION = 115
 _DIALOG_MESSAGE_BOUNDS_MIGRATION = 116
 _MESSAGE_EXPIRY_MIGRATION = 117
-_CURRENT_SCHEMA_VERSION = _MESSAGE_EXPIRY_MIGRATION
+_CONVERSATION_CONTEXT_MIGRATION = 118
+_CURRENT_SCHEMA_VERSION = _CONVERSATION_CONTEXT_MIGRATION
 _TODO_MEDIA_MIGRATION = 103
 _RICH_COMPOSITION_MIGRATION = 102
 _TOPIC_ATTRIBUTION_CORRECTION_MIGRATION = 101
@@ -5189,6 +5190,7 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:  # noqa: PLR0915
     current = _apply_migration_115(conn, current)
     current = _apply_migration_116(conn, current)
     current = _apply_migration_117(conn, current)
+    current = _apply_migration_118(conn, current)
     logger.info("sync_db migrations applied through version %d", _CURRENT_SCHEMA_VERSION)
 
 
@@ -5207,6 +5209,29 @@ def _dialog_message_bounds_recompute_trigger(name: str, event: str, row: str) ->
     return (
         f"CREATE TRIGGER {name} {event} BEGIN "
         f"DELETE FROM dialog_message_bounds WHERE dialog_id={row}.dialog_id; {refresh}; END"
+    )
+
+
+def _apply_migration_118(conn: sqlite3.Connection, current: int) -> int:
+    """Remember which conversation anchors have their context, and when to look again."""
+    if _CURRENT_SCHEMA_VERSION < _CONVERSATION_CONTEXT_MIGRATION:
+        return current
+    return _apply_migration(
+        conn,
+        current,
+        _CONVERSATION_CONTEXT_MIGRATION,
+        [
+            (
+                "CREATE TABLE conversation_context_settled (dialog_id INTEGER NOT NULL, message_id INTEGER NOT NULL, "
+                "settled_at INTEGER NOT NULL, PRIMARY KEY(dialog_id,message_id)) WITHOUT ROWID"
+            ),
+            (
+                "CREATE TABLE conversation_context_state (dialog_id INTEGER PRIMARY KEY, "
+                "next_check_at INTEGER NOT NULL, revision INTEGER NOT NULL, "
+                "pending INTEGER NOT NULL DEFAULT 0, probe_message_id INTEGER, "
+                "probe_pages INTEGER NOT NULL DEFAULT 0, probe_sides INTEGER NOT NULL DEFAULT 0)"
+            ),
+        ],
     )
 
 

@@ -39,7 +39,7 @@ writer_startup_wait_seconds = 1.0
 shutdown_drain_grace_seconds = 2.0
 # Five-minute per-source summaries keep the 30-day window within this cap.
 rpc_summary_interval_seconds = 300
-row_cap = 330000
+row_cap = 340000
 
 [flood_wait]
 # Resume settled protective stops after 1/2/4/8/16/24h, then require manual action.
@@ -96,6 +96,8 @@ days = 7
 # Messages from chats the account is not a member of; its own conversations stay.
 non_member_days = 7
 context_messages = 5
+# Wait before asking again for the conversation context of a chat Telegram denies.
+context_inaccessible_retry_days = 3
 
 [scheduling.automatic_group_history]
 # Automatically full-sync only small groups with recent bounded history.

@@ -1861,6 +1861,8 @@ def test_dialog_message_bounds_backfill_and_triggers(tmp_path: Path) -> None:
         conn.execute("DROP TRIGGER dialog_message_bounds_delete")
         conn.execute("DROP TABLE dialog_message_bounds")
         conn.execute("DROP TABLE message_expiry_marks")
+        conn.execute("DROP TABLE conversation_context_settled")
+        conn.execute("DROP TABLE conversation_context_state")
         conn.execute("DELETE FROM schema_version WHERE version >= 116")
         conn.commit()
 
@@ -1886,6 +1888,23 @@ def test_dialog_message_bounds_backfill_and_triggers(tmp_path: Path) -> None:
         # Physical delete of remaining rows removes the dialog row.
         conn.execute("DELETE FROM messages WHERE dialog_id=1")
         assert conn.execute("SELECT * FROM dialog_message_bounds WHERE dialog_id=1").fetchone() is None
+
+
+def test_migration_118_adds_conversation_context_state_to_an_existing_database(
+    tmp_sync_db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("mcp_telegram.sync_db._CURRENT_SCHEMA_VERSION", 117)
+    ensure_sync_schema(tmp_sync_db_path)
+    with closing(sqlite3.connect(tmp_sync_db_path)) as conn, conn:
+        conn.execute("INSERT INTO messages(dialog_id,message_id,sent_at) VALUES(-5,1,1)")
+    monkeypatch.undo()
+
+    ensure_sync_schema(tmp_sync_db_path)
+
+    with closing(sqlite3.connect(tmp_sync_db_path)) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM conversation_context_settled").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM conversation_context_state").fetchone()[0] == 0
 
 
 def test_migration_117_adds_message_expiry_marks_to_an_existing_database(

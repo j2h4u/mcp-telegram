@@ -7,6 +7,7 @@ import threading
 import time
 from collections.abc import Awaitable, Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
@@ -23,6 +24,7 @@ from mcp_telegram.activity_hot_sweep import HotActivityDemandAdapter
 from mcp_telegram.activity_sync import ArchiveBackfillDemandAdapter, ArchiveIncrementalDemandAdapter
 from mcp_telegram.contacts.demand import ContactCatalogueDemandAdapter
 from mcp_telegram.contacts.refresh import ContactCatalogueRefresher
+from mcp_telegram.conversation_context import ConversationContextDemandAdapter
 from mcp_telegram.daemon import SQLiteSelfProfileCadence
 from mcp_telegram.delta_sync import (
     DeltaAccessProbeDemandAdapter,
@@ -276,6 +278,8 @@ def _dependencies(tmp_path: Path) -> tuple[DemandCompositionDependencies, dict[s
         account_id=1,
         writer=inline_writer(conn),
         db_path=db_path,
+        context_messages=5,
+        context_inaccessible_retry=timedelta(days=3),
         shutdown_event=cast(asyncio.Event, objects["shutdown"]),
         full_sync_worker=cast(object, objects["full"]),  # type: ignore[arg-type]
         delta_sync_worker=cast(object, objects["delta"]),  # type: ignore[arg-type]
@@ -350,7 +354,7 @@ def test_access_loss_observer_reaches_history_access_producers(
     assert observer.sources == ["access_loss"] * len(callbacks)
 
 
-def test_adapter_map_is_exact_against_literal_25_kind_class_map(
+def test_adapter_map_is_exact_against_literal_27_kind_class_map(
     composition_dependencies: tuple[DemandCompositionDependencies, dict[str, object]],
 ) -> None:
     dependencies, objects = composition_dependencies
@@ -373,6 +377,7 @@ def test_adapter_map_is_exact_against_literal_25_kind_class_map(
         DemandKind.ARCHIVE_BACKFILL: ArchiveBackfillDemandAdapter,
         DemandKind.ARCHIVE_INCREMENTAL: ArchiveIncrementalDemandAdapter,
         DemandKind.COLD_PEER_PAGE: ColdPeerPageDemandAdapter,
+        DemandKind.CONVERSATION_CONTEXT_PAGE: ConversationContextDemandAdapter,
         DemandKind.BACKFILL_HYDRATION_BATCH: FactHydrationDemandAdapter,
         DemandKind.FOLDER_SNAPSHOT: FolderProjectionDemandAdapter,
         DemandKind.CONTACT_CATALOGUE: ContactCatalogueDemandAdapter,
@@ -385,7 +390,7 @@ def test_adapter_map_is_exact_against_literal_25_kind_class_map(
         DemandKind.SELF_PROFILE_MAINTENANCE: SelfProfileMaintenanceDemandAdapter,
         DemandKind.LINKED_CHAT_REFRESH: LinkedChatFactDemandAdapter,
     }
-    assert len(expected) == 26
+    assert len(expected) == 27
     assert set(adapters) == set(expected)
     assert {kind: type(adapter) for kind, adapter in adapters.items()} == expected
     assert all(getattr(adapter, "demand_kind", None) is kind for kind, adapter in adapters.items())

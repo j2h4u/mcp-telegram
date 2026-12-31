@@ -2240,6 +2240,8 @@ def _build_demand_runtime(
             draft_owner=draft_owner,
             linked_chat_fact_refresh_port=ctx.handler_manager,
             image_worker=image_worker,
+            context_messages=ctx.scheduling.message_retention.context_messages,
+            context_inaccessible_retry=timedelta(days=ctx.scheduling.message_retention.context_inaccessible_retry_days),
             startup_detail_setter=lambda detail: setattr(ctx.api_server, "startup_detail", detail),
         )
         coordinator = build_durable_coordinator(

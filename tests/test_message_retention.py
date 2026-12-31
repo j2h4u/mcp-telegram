@@ -495,6 +495,8 @@ def test_every_table_with_a_message_id_is_classified(db: sqlite3.Connection) -> 
         "scheduled_publication_evidence",
         "read_date_expiry_state",  # a date witness of a personal chat
         "message_expiry_marks",
+        "conversation_context_settled",  # an anchor, stored or not, is asked for once
+        "conversation_context_state",
     }
     tables = cast(list[tuple[str]], db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall())
     with_message_id = {

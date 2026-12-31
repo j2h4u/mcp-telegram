@@ -3664,6 +3664,7 @@ def _request_peer_values(request: TLRequest) -> list[object]:
     kind = type(request)
     peer_methods = (
         functions.messages.GetHistoryRequest,
+        functions.messages.GetRepliesRequest,
         functions.messages.GetRichMessageRequest,
         functions.messages.GetScheduledHistoryRequest,
         functions.messages.GetScheduledMessagesRequest,

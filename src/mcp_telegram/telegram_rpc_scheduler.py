@@ -106,6 +106,7 @@ LEGACY_DEMAND_KIND_BY_SOURCE: Mapping[TelegramRpcSource, DemandKind] = MappingPr
         TelegramRpcSource.DIALOG_SYNC: DemandKind.DIALOG_BOOTSTRAP,
         TelegramRpcSource.ACTIVITY_ARCHIVE: DemandKind.ARCHIVE_INCREMENTAL,
         TelegramRpcSource.ACTIVITY_COLD_BACKFILL: DemandKind.COLD_PEER_PAGE,
+        TelegramRpcSource.CONVERSATION_CONTEXT: DemandKind.CONVERSATION_CONTEXT_PAGE,
         TelegramRpcSource.FACT_HYDRATION_BACKFILL: DemandKind.BACKFILL_HYDRATION_BATCH,
         TelegramRpcSource.FOLDER_RECONCILIATION: DemandKind.FOLDER_SNAPSHOT,
         TelegramRpcSource.CONTACT_CATALOGUE: DemandKind.CONTACT_CATALOGUE,

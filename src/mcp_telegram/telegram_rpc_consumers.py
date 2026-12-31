@@ -32,6 +32,7 @@ _READ_METHODS = frozenset(
         "telethon.tl.functions.messages.GetChatsRequest:49e9528f",
         "telethon.tl.functions.messages.GetHistoryRequest:4423e6c5",
         "telethon.tl.functions.messages.GetMessagesRequest:63c66506",
+        "telethon.tl.functions.messages.GetRepliesRequest:22ddd30c",
         "telethon.tl.functions.messages.GetRichMessageRequest:501569cf",
         "telethon.tl.functions.messages.GetDialogsRequest:a0f4cb4f",
         "telethon.tl.functions.messages.GetPinnedDialogsRequest:d6b94df2",
@@ -135,6 +136,7 @@ class TelegramRpcSource(StrEnum):
     DIALOG_SYNC = "dialog_sync"
     ACTIVITY_ARCHIVE = "activity_archive"
     ACTIVITY_COLD_BACKFILL = "activity_cold_backfill"
+    CONVERSATION_CONTEXT = "conversation_context"
     FACT_HYDRATION_BACKFILL = "fact_hydration_backfill"
     FOLDER_RECONCILIATION = "folder_reconciliation"
     TOPIC_RECONCILIATION = "topic_reconciliation"
@@ -184,6 +186,7 @@ class DemandKind(StrEnum):
     ARCHIVE_BACKFILL = "archive_backfill"
     ARCHIVE_INCREMENTAL = "archive_incremental"
     COLD_PEER_PAGE = "cold_peer_page"
+    CONVERSATION_CONTEXT_PAGE = "conversation_context_page"
     BACKFILL_HYDRATION_BATCH = "backfill_hydration_batch"
     FOLDER_SNAPSHOT = "folder_snapshot"
     TOPIC_SNAPSHOT = "topic_snapshot"
@@ -227,6 +230,7 @@ DURABLE_DEMAND_ORDER: tuple[DemandKind, ...] = (
     DemandKind.ARCHIVE_BACKFILL,
     DemandKind.ARCHIVE_INCREMENTAL,
     DemandKind.COLD_PEER_PAGE,
+    DemandKind.CONVERSATION_CONTEXT_PAGE,
     DemandKind.BACKFILL_HYDRATION_BATCH,
     DemandKind.FOLDER_SNAPSHOT,
     DemandKind.CONTACT_CATALOGUE,
@@ -238,7 +242,7 @@ DURABLE_DEMAND_ORDER: tuple[DemandKind, ...] = (
     DemandKind.DRAFT_SNAPSHOT,
     DemandKind.LINKED_CHAT_REFRESH,
 )
-_EXPECTED_DURABLE_DEMAND_COUNT = 26
+_EXPECTED_DURABLE_DEMAND_COUNT = 27
 
 
 class ExecutionMode(StrEnum):
@@ -658,6 +662,17 @@ _REGISTRY: dict[TelegramRpcSource, TelegramRpcConsumerSpec] = {
         demand_bound=DemandBound.PRODUCER_BOUNDED,
         repairs=(TelegramRpcSource.ACTIVITY_ARCHIVE,),
     ),
+    TelegramRpcSource.CONVERSATION_CONTEXT: _consumer(
+        "Conversation context",
+        "Download the messages around the account's own conversations",
+        _B,
+        TelegramFactDomain.MESSAGE_HISTORY,
+        AcquisitionRole.BACKFILL,
+        AcquisitionTrigger.DURABLE_BACKLOG,
+        FanoutScope.DIALOG,
+        _PRODUCER,
+        demand_bound=DemandBound.PRODUCER_RESUMABLE,
+    ),
     TelegramRpcSource.FACT_HYDRATION_BACKFILL: _consumer(
         "Fact hydration backfill",
         "Fill low-priority historical message facts",
@@ -1007,6 +1022,12 @@ _DEMAND_CONTRACTS: dict[DemandKind, DemandContract] = {
     DemandKind.COLD_PEER_PAGE: _contract(
         DemandKind.COLD_PEER_PAGE,
         TelegramRpcSource.ACTIVITY_COLD_BACKFILL,
+        _DURABLE,
+        max_rpc_attempts_per_slice=2,
+    ),
+    DemandKind.CONVERSATION_CONTEXT_PAGE: _contract(
+        DemandKind.CONVERSATION_CONTEXT_PAGE,
+        TelegramRpcSource.CONVERSATION_CONTEXT,
         _DURABLE,
         max_rpc_attempts_per_slice=2,
     ),

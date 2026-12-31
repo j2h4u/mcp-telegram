@@ -49,6 +49,7 @@ MESSAGE_SQL_OWNER_PATHS = frozenset(
         "event_recovery.py",
         "media_download.py",
         "message_protection.py",
+        "conversation_context.py",
     }
 )
 
@@ -71,7 +72,7 @@ IDENTITY_SQL_OWNER_PATHS = frozenset({"dialog_identity.py", "sync_db.py"})
 # Exact consumers of canonical kind for routing, policy, diagnostics, or
 # revision fencing. These do not assemble user-facing dialog identity.
 DIALOG_IDENTITY_ROLE_FUNCTIONS: Mapping[str, Mapping[str, frozenset[str]]] = {
-    "message_protection.py": {"_has_topics": frozenset({"type"})},
+    "message_protection.py": {"has_topics": frozenset({"type"})},
     "activity_peer_sweep.py": {
         name: frozenset({"type"})
         for name in (
