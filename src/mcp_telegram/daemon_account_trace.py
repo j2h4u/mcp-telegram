@@ -53,6 +53,7 @@ from .local_entity_username import local_username_candidates
 from .media_fact import decode_media_fact
 from .message_content import MessageSnapshot, project_message_content
 from .message_contracts import ExtractedMessage
+from .message_expiry import release_messages
 from .messages.sqlite_bundle import MessageWriteResult, insert_messages_with_fts
 from .messages.telegram_adapter import extract_message_row
 from .models import DialogType
@@ -775,6 +776,7 @@ class DaemonAccountTraceService:
                     if changed
                     else MessageWriteResult(0, MembershipSignalCounts())
                 )
+                release_messages(conn, dialog_id, [item.message.message_id for item in unique_messages])
                 persisted = write_result.accepted_count
 
                 fetch_status = _trace_candidate_status_after_fetch(

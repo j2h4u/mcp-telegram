@@ -8,6 +8,7 @@ from typing import cast
 
 import pytest
 
+from mcp_telegram.config import SchedulingConfig
 from mcp_telegram.hydration_progress import clearance_estimate, queue_snapshots
 from mcp_telegram.hydration_queue import HydrationJob, HydrationQueueRepository
 from mcp_telegram.operator_summary import build_operator_summary
@@ -114,7 +115,10 @@ async def test_lifetime_records_snapshots_every_five_minutes(tmp_path: Path, mon
     captured: list[dict[str, object]] = []
 
     async def writer_run(operation: Callable[[sqlite3.Connection], object]) -> object:
-        if operation is daemon._prune_draft_retention:
+        if (
+            operation is daemon._prune_draft_retention
+            or getattr(operation, "func", None) is daemon._prune_expired_messages
+        ):
             return None
         if not captured:
             clock[0] += 10
@@ -137,6 +141,7 @@ async def test_lifetime_records_snapshots_every_five_minutes(tmp_path: Path, mon
         writer=SimpleNamespace(run=writer_run),
         handler_manager=None,
         coordinator=None,
+        scheduling=SchedulingConfig(),
         rpc_observation_sink=sink,
     )
     try:

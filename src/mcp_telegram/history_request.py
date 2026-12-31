@@ -14,6 +14,7 @@ from .entity_profile.repository import bound_profile_account
 from .history_receipts import HistoryReceipt, load_history_receipt, save_history_receipt
 from .image_authorization import ScopeToken
 from .message_contracts import ReceivedMessage
+from .message_expiry import release_messages
 from .message_history.contracts import MessageHistoryAccessLostError, MessageHistoryUnavailableError
 from .message_history.telegram_adapter import (
     BoundedHistoryQuery,
@@ -229,6 +230,7 @@ async def _request_history(client: HistoryClient, writer: SQLiteWriter, req: dic
                 requested_history=True,
             )
             ids = tuple(item.bundle.message.message_id for item in received)
+            release_messages(conn, request.dialog_id, ids)
             retained = count_retained_messages(conn, request.dialog_id, ids)
             result = HistoryReceipt(count=retained, next_before_message_id=cursor, depends_on_last_message=depends)
             row = cast(

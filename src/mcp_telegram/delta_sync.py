@@ -39,6 +39,7 @@ from .hydration_queue import HydrationPriority
 from .image_authorization import ScopeToken
 from .message_contracts import ExtractedMessage
 from .message_deletion_evidence import DmScanReceipt
+from .message_expiry import release_messages
 from .message_history.contracts import (
     MESSAGE_HISTORY_PAGE_SIZE,
     HistoryAccessObservation,
@@ -904,6 +905,7 @@ class DeltaSyncWorker:
             reaction_observed_at=outcome.reaction_observed_at or now,
             profile_owner_account_id=profile_owner_account_id,
         )
+        release_messages(conn, dialog_id, unique_message_ids)
         if membership_staged is not None:
             membership_staged.append(result.membership_counts)
         if not self._delta_gap_fill_observation_enabled:

@@ -94,9 +94,9 @@ def _install_disable_hook(
     original = manager._realtime_coverage
     calls = 0
 
-    async def hooked(dialog: int) -> _Coverage:
+    async def hooked(dialog: int, *, outgoing: bool | None = None) -> _Coverage:
         nonlocal calls
-        coverage = await original(dialog)
+        coverage = await original(dialog, outgoing=outgoing)
         calls += 1
         if calls == trigger_call:
             assert coverage is _Coverage.FULL_HISTORY

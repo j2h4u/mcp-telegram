@@ -92,6 +92,11 @@ activity_cold_access_retry_seconds = 3600
 min_messages = 100
 days = 7
 
+[scheduling.message_retention]
+# Messages from chats the account is not a member of; its own conversations stay.
+non_member_days = 7
+context_messages = 5
+
 [scheduling.automatic_group_history]
 # Automatically full-sync only small groups with recent bounded history.
 max_members = 100

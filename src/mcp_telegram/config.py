@@ -371,6 +371,14 @@ class RecentHistoryConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class MessageRetentionConfig:
+    """Retention periods of the policies and the context kept around protected messages."""
+
+    non_member_days: int = 7
+    context_messages: int = 5
+
+
+@dataclass(frozen=True, slots=True)
 class SchedulingConfig:
     """Intervals for local daemon maintenance loops."""
 
@@ -401,6 +409,7 @@ class SchedulingConfig:
     activity_hot_sweep: ActivityHotSweepConfig = field(default_factory=ActivityHotSweepConfig)
     automatic_group_history: AutomaticGroupHistoryConfig = field(default_factory=AutomaticGroupHistoryConfig)
     recent_history: RecentHistoryConfig = field(default_factory=RecentHistoryConfig)
+    message_retention: MessageRetentionConfig = field(default_factory=MessageRetentionConfig)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1537,6 +1546,21 @@ def _parse_recent_history(data: dict[str, object], path: Path, defaults: RecentH
     )
 
 
+def _parse_message_retention(
+    data: dict[str, object], path: Path, defaults: MessageRetentionConfig
+) -> MessageRetentionConfig:
+    section = _nested_table(data, "message_retention", "scheduling.message_retention", path) or {}
+    _reject_unknown_keys(section, {"non_member_days", "context_messages"}, "scheduling.message_retention", path)
+    return MessageRetentionConfig(
+        non_member_days=_positive_int(
+            section, "non_member_days", "scheduling.message_retention", path, defaults.non_member_days
+        ),
+        context_messages=_positive_int(
+            section, "context_messages", "scheduling.message_retention", path, defaults.context_messages
+        ),
+    )
+
+
 def _non_negative_float(data: dict[str, object], key: str, section: str, path: Path, default: float) -> float:
     value = data.get(key, default)
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)) or value < 0:
@@ -1574,6 +1598,7 @@ def _parse_scheduling(data: dict[str, object], path: Path) -> SchedulingConfig:
         "folder_projection",
         "automatic_group_history",
         "recent_history",
+        "message_retention",
     }
     scheduling_data = _optional_section(data, "scheduling", allowed, path)
     fact_hydration = _parse_fact_hydration(scheduling_data, path, defaults)
@@ -1731,6 +1756,7 @@ def _parse_scheduling(data: dict[str, object], path: Path) -> SchedulingConfig:
         activity_hot_sweep=activity_hot_sweep,
         automatic_group_history=automatic_group_history,
         recent_history=_parse_recent_history(scheduling_data, path, defaults.recent_history),
+        message_retention=_parse_message_retention(scheduling_data, path, defaults.message_retention),
     )
 
 

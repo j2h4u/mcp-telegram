@@ -41,7 +41,8 @@ _HISTORY_RECEIPTS_MIGRATION = 113
 _RECENT_HISTORY_MIGRATION = 114
 _MESSAGE_MEDIA_MIGRATION = 115
 _DIALOG_MESSAGE_BOUNDS_MIGRATION = 116
-_CURRENT_SCHEMA_VERSION = _DIALOG_MESSAGE_BOUNDS_MIGRATION
+_MESSAGE_EXPIRY_MIGRATION = 117
+_CURRENT_SCHEMA_VERSION = _MESSAGE_EXPIRY_MIGRATION
 _TODO_MEDIA_MIGRATION = 103
 _RICH_COMPOSITION_MIGRATION = 102
 _TOPIC_ATTRIBUTION_CORRECTION_MIGRATION = 101
@@ -5187,6 +5188,7 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:  # noqa: PLR0915
     current = _apply_migration_114(conn, current)
     current = _apply_migration_115(conn, current)
     current = _apply_migration_116(conn, current)
+    current = _apply_migration_117(conn, current)
     logger.info("sync_db migrations applied through version %d", _CURRENT_SCHEMA_VERSION)
 
 
@@ -5205,6 +5207,24 @@ def _dialog_message_bounds_recompute_trigger(name: str, event: str, row: str) ->
     return (
         f"CREATE TRIGGER {name} {event} BEGIN "
         f"DELETE FROM dialog_message_bounds WHERE dialog_id={row}.dialog_id; {refresh}; END"
+    )
+
+
+def _apply_migration_117(conn: sqlite3.Connection, current: int) -> int:
+    """Mark the only messages that a retention policy may delete."""
+    if _CURRENT_SCHEMA_VERSION < _MESSAGE_EXPIRY_MIGRATION:
+        return current
+    return _apply_migration(
+        conn,
+        current,
+        _MESSAGE_EXPIRY_MIGRATION,
+        [
+            (
+                "CREATE TABLE message_expiry_marks (dialog_id INTEGER NOT NULL, message_id INTEGER NOT NULL, "
+                "policy TEXT NOT NULL, marked_at INTEGER NOT NULL, PRIMARY KEY(dialog_id,message_id)) WITHOUT ROWID"
+            ),
+            "CREATE INDEX idx_message_expiry_marks_oldest ON message_expiry_marks(policy,marked_at)",
+        ],
     )
 
 
