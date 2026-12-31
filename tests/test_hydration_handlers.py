@@ -1153,7 +1153,7 @@ async def test_todo_delivered_during_refresh_fences_late_snapshot_and_indexes_re
             action=types.MessageActionTodoCompletions([1], []),
             reply_to=types.MessageReplyHeader(reply_to_msg_id=1),
         )
-        await manager.on_raw_topic_message(types.UpdateNewMessage(event, 1, 1))
+        await manager.on_raw_service_message(types.UpdateNewMessage(event, 1, 1))
         return [snapshot("stale")]
 
     with patch.object(worker, "_request_batch", side_effect=delayed):

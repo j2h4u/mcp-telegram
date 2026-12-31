@@ -55,7 +55,7 @@ async def test_raw_todo_service_fences_inflight_snapshot_and_preserves_parent(tm
         action=MessageActionTodoCompletions([1], []),
         reply_to=MessageReplyHeader(reply_to_msg_id=10, reply_to_top_id=99),
     )
-    await manager.on_raw_topic_message(UpdateNewMessage(message, 1, 1))
+    await manager.on_raw_service_message(UpdateNewMessage(message, 1, 1))
     row = cast(
         tuple[int, int, str] | None,
         conn.execute(
@@ -169,7 +169,7 @@ async def test_ambiguous_parent_keeps_event_without_enqueuing(tmp_path: Path, re
         action=MessageActionTodoCompletions([1], []),
         reply_to=reply,
     )
-    await manager.on_raw_topic_message(UpdateNewMessage(message, 1, 1))
+    await manager.on_raw_service_message(UpdateNewMessage(message, 1, 1))
     assert conn.execute("SELECT service_action FROM messages WHERE dialog_id=7 AND message_id=11").fetchone()
     assert conn.execute("SELECT 1 FROM hydration_jobs WHERE message_id=10").fetchone() is None
     conn.close()
@@ -234,7 +234,7 @@ async def test_opposite_duplicate_and_historical_actions_do_not_rewrite_snapshot
             action=MessageActionTodoCompletions(completed, incompleted),
             reply_to=MessageReplyHeader(reply_to_msg_id=10),
         )
-        await manager.on_raw_topic_message(UpdateNewMessage(event, 1, 1))
+        await manager.on_raw_service_message(UpdateNewMessage(event, 1, 1))
     assert conn.execute("SELECT media_payload FROM messages WHERE dialog_id=7 AND message_id=10").fetchone() == (
         payload,
     )
@@ -267,7 +267,7 @@ async def test_duplicate_append_preserves_existing_queue_state(tmp_path: Path, o
         action=MessageActionTodoAppendTasks([TodoItem(17, TextWithEntities("item", []))]),
         reply_to=MessageReplyHeader(reply_to_msg_id=10),
     )
-    await manager.on_raw_topic_message(UpdateNewMessage(msg, 1, 1))
+    await manager.on_raw_service_message(UpdateNewMessage(msg, 1, 1))
     row = cast(
         tuple[str, int],
         conn.execute(
@@ -280,7 +280,7 @@ async def test_duplicate_append_preserves_existing_queue_state(tmp_path: Path, o
         (terminal, outcome),
     )
     conn.commit()
-    await manager.on_raw_topic_message(UpdateNewMessage(msg, 1, 1))
+    await manager.on_raw_service_message(UpdateNewMessage(msg, 1, 1))
     assert conn.execute(
         "SELECT attempts,due_at,terminal,last_outcome,last_error_code FROM hydration_jobs WHERE dialog_id=7 AND message_id=10"
     ).fetchone() == (3, 999, terminal, outcome, "FLOOD")
@@ -312,7 +312,7 @@ async def test_new_service_does_not_reset_retry_or_terminal(tmp_path: Path, outc
         action=MessageActionTodoCompletions([1], []),
         reply_to=MessageReplyHeader(reply_to_msg_id=10),
     )
-    await manager.on_raw_topic_message(UpdateNewMessage(msg, 1, 1))
+    await manager.on_raw_service_message(UpdateNewMessage(msg, 1, 1))
     assert conn.execute(
         "SELECT attempts,due_at,terminal,last_outcome,last_error_code FROM hydration_jobs WHERE dialog_id=7 AND message_id=10"
     ).fetchone() == (3, 999, terminal, outcome, "FLOOD")

@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import sqlite3
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -27,6 +28,7 @@ from mcp_telegram.realtime_history_policy import (
 )
 from mcp_telegram.sync_db import _open_sync_db, ensure_sync_schema
 from sqlite_writer_helpers import event_manager
+from tests.history_enrollment_helpers import seed_full_history_enrollment
 
 
 @pytest.mark.parametrize(
@@ -304,6 +306,61 @@ async def test_recent_window_delivered_message_edit_and_delete(sync_db: sqlite3.
     await manager.on_message_deleted(SimpleNamespace(chat_id=42, deleted_ids=[7]))
     assert sync_db.execute("SELECT text,is_deleted FROM messages WHERE message_id=7").fetchone() == ("edited", 1)
     client.get_messages.assert_not_called()
+
+
+def _seed_window(conn: sqlite3.Connection, dialog_id: int, *, head: int) -> None:
+    conn.execute("UPDATE dialog_directory_state SET account_id=42 WHERE singleton=1")
+    conn.execute("INSERT INTO dialogs(dialog_id,type) VALUES (?,'supergroup')", (dialog_id,))
+    conn.execute(
+        "INSERT INTO dialog_listing_observations VALUES (42,?,'returned','completed_directory',1,1)", (dialog_id,)
+    )
+    conn.execute(
+        "INSERT INTO recent_history_windows(account_id,dialog_id,min_messages,days,cutoff,cursor,message_count,oldest_at,"
+        "complete,retry_at,served,revision,head) VALUES (42,?,1,1,1,0,1,1,1,0,1,1,?)",
+        (dialog_id, head),
+    )
+    conn.commit()
+
+
+@pytest.mark.parametrize(("message_id", "stored"), [(8, 1), (6, 0)], ids=["after-head", "older-than-head"])
+async def test_first_edit_of_an_undelivered_recent_message_is_stored(
+    sync_db: sqlite3.Connection, message_id: int, stored: int
+) -> None:
+    manager = event_manager(MagicMock(), sync_db, asyncio.Event())
+    manager.bind_demand_sink(MagicMock())
+    _seed_window(sync_db, 42, head=7)
+    message = build_mock_message(id=message_id, text="first seen as an edit")
+    message.out = False
+    await manager.on_message_edited(SimpleNamespace(chat_id=42, is_private=False, message=message))
+    assert sync_db.execute("SELECT COUNT(*) FROM messages").fetchone() == (stored,)
+
+
+@pytest.mark.parametrize(
+    ("status", "window", "stored"),
+    [("own_only", True, 1), ("synced", False, 1), ("own_only", False, 0), ("fragment", False, 0), (None, False, 0)],
+)
+async def test_delivered_service_message_follows_body_coverage(
+    sync_db: sqlite3.Connection, status: str | None, window: bool, stored: int
+) -> None:
+    dialog_id = -1000000000123
+    manager = event_manager(MagicMock(), sync_db, asyncio.Event())
+    manager.bind_demand_sink(MagicMock())
+    if window:
+        _seed_window(sync_db, dialog_id, head=7)
+    if status is not None:
+        sync_db.execute("INSERT INTO synced_dialogs(dialog_id,status) VALUES (?,?)", (dialog_id, status))
+        seed_full_history_enrollment(sync_db, dialog_id, enabled=status == "synced")
+    sync_db.commit()
+    joined = tl.MessageService(
+        id=8,
+        peer_id=tl.PeerChannel(123),
+        from_id=tl.PeerUser(5),
+        date=datetime(2026, 1, 1, tzinfo=UTC),
+        action=tl.MessageActionChatAddUser([5]),
+    )
+    await manager.on_raw_service_message(tl.UpdateNewChannelMessage(joined, 1, 1))
+    rows = sync_db.execute("SELECT message_id,is_service,sender_id FROM messages").fetchall()
+    assert rows == [(8, 1, 5)] * stored
 
 
 @pytest.mark.asyncio
