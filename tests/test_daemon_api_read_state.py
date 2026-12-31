@@ -74,6 +74,10 @@ class _InsertMessageKwargs(TypedDict, total=False):
 def _make_db() -> Iterator[sqlite3.Connection]:
     conn = sqlite3.connect(":memory:")
     conn.execute(
+        "CREATE TABLE recent_history_windows (account_id INTEGER NOT NULL, dialog_id INTEGER NOT NULL, oldest_at INTEGER, "
+        "complete INTEGER NOT NULL, head INTEGER, PRIMARY KEY(account_id,dialog_id)) WITHOUT ROWID"
+    )
+    conn.execute(
         """
         CREATE TABLE synced_dialogs (
             dialog_id           INTEGER PRIMARY KEY,
@@ -235,7 +239,9 @@ def _make_db() -> Iterator[sqlite3.Connection]:
             identity_observed_at INTEGER,
             identity_complete INTEGER NOT NULL DEFAULT 0,
             unread_mentions_count INTEGER NOT NULL DEFAULT 0,
-            identity_source TEXT
+            identity_source TEXT,
+            top_message_id INTEGER,
+            snapshot_at INTEGER
         )
         """
     )

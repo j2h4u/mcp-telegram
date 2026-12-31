@@ -101,9 +101,16 @@ class LocalHistoryCoverage:
 
     state: Literal["complete_as_of", "partial", "unknown"]
     observation_horizon_at: int | None
+    # Start of a gap-free recent window; None with a horizon means the whole history.
+    verified_from_at: int | None = None
 
-    def interval_coverage(self, until_utc: int | None) -> Literal["covered_as_of_horizon", "beyond_horizon", "unknown"]:
-        if self.observation_horizon_at is None:
+    def _start_covered(self, since_utc: int | None) -> bool:
+        return self.verified_from_at is None or (since_utc is not None and since_utc >= self.verified_from_at)
+
+    def interval_coverage(
+        self, since_utc: int | None, until_utc: int | None
+    ) -> Literal["covered_as_of_horizon", "beyond_horizon", "unknown"]:
+        if self.observation_horizon_at is None or not self._start_covered(since_utc):
             return "unknown"
         if until_utc is None or until_utc > self.observation_horizon_at:
             return "beyond_horizon"
@@ -120,21 +127,8 @@ class LocalHistoryCoverage:
     ) -> Literal["present", "known_empty", "unknown"]:
         if present:
             return "present"
-        if (
-            since_utc is not None
-            and self.observation_horizon_at is not None
-            and since_utc > self.observation_horizon_at
-        ):
-            return "unknown"
-        if (
-            self.observation_horizon_at is not None
-            and attribution_complete
-            and not paginated
-            and until_utc is not None
-            and until_utc <= self.observation_horizon_at
-        ):
-            return "known_empty"
-        return "unknown"
+        covered = self.interval_coverage(since_utc, until_utc) == "covered_as_of_horizon"
+        return "known_empty" if covered and attribution_complete and not paginated else "unknown"
 
 
 def local_history_coverage(

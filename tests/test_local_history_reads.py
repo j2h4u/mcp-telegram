@@ -20,6 +20,7 @@ from tests.test_daemon_api import (
     _insert_message,
     _insert_synced_dialog,
     _make_db,
+    _make_db_with_topics,
     _response_data,
     _response_messages,
     _TestClient,
@@ -493,3 +494,143 @@ async def test_tool_preserves_real_local_context_availability_and_schema(
         assert payload["context_availability"] == "anchor_missing"
         assert payload["required_action"]
         assert any("Action:" in str(getattr(item, "text", "")) for item in result.content)
+
+
+@pytest.fixture
+async def window_reader() -> AsyncIterator[LocalReader]:
+    conn = _make_db_with_topics()
+    server = make_server(conn, _TestClient())
+    try:
+        yield conn, server
+    finally:
+        await server.shutdown()
+        conn.close()
+
+
+_CHANNEL = -1000000000042
+
+
+def _insert_recent_window(conn: sqlite3.Connection, dialog_id: int, *, top: int, listed_at: int = 500) -> None:
+    """A completed window over messages 10..12 sent at 100..120, observed by the directory at ``listed_at``."""
+    conn.execute("UPDATE dialog_directory_state SET account_id=7 WHERE singleton=1")
+    conn.execute(
+        "INSERT INTO dialogs(dialog_id,name,type,top_message_id,snapshot_at) VALUES (?,'Window','channel',?,500)",
+        (dialog_id, top),
+    )
+    conn.execute(
+        "INSERT INTO dialog_listing_observations VALUES(7,?,'returned','completed_directory',?,1)",
+        (dialog_id, listed_at),
+    )
+    conn.execute(
+        "INSERT INTO recent_history_windows(account_id,dialog_id,min_messages,days,cutoff,cursor,message_count,oldest_at,"
+        "complete,retry_at,served,revision,head) VALUES (7,?,3,1,100,0,3,100,1,0,1,1,12)",
+        (dialog_id,),
+    )
+    _insert_synced_dialog(conn, dialog_id, status="fragment")
+    for message_id in (10, 11, 12):
+        _insert_message(conn, dialog_id, message_id, sent_at=message_id * 10)
+
+
+@pytest.mark.parametrize("message_state", ("sent", "all"))
+@pytest.mark.parametrize(
+    ("window", "horizon"),
+    [
+        pytest.param((_CHANNEL, (13, 14), 14, 500), 500, id="reaches-listed-top"),
+        pytest.param((_CHANNEL, (13, 15), 15, 500), 130, id="stops-before-missing-id"),
+        pytest.param((_CHANNEL, (13,), 14, 500), 130, id="listed-top-not-retained"),
+        pytest.param((_CHANNEL, (13,), 13, 600), 130, id="listing-did-not-store-its-top"),
+        pytest.param((-42, (), 12, 500), 500, id="legacy-group-at-top"),
+        pytest.param((-42, (13,), 13, 500), 120, id="legacy-group-ids-prove-nothing"),
+    ],
+)
+async def test_recent_window_reports_its_verified_interval(
+    window_reader: LocalReader,
+    message_state: str,
+    window: tuple[int, tuple[int, ...], int, int],
+    horizon: int,
+) -> None:
+    conn, _ = window_reader
+    dialog_id, later_ids, top, listed_at = window
+    _insert_recent_window(conn, dialog_id, top=top, listed_at=listed_at)
+    for message_id in later_ids:
+        _insert_message(conn, dialog_id, message_id, sent_at=message_id * 10)
+
+    data = _response_data(await _read(window_reader, dialog_id=dialog_id, message_state=message_state))
+
+    assert (data["coverage"], data["verified_from_at"], data["observation_horizon_at"]) == ("partial", 101, horizon)
+
+
+@pytest.mark.parametrize(
+    ("bounds", "complete", "count", "warning"),
+    [
+        pytest.param({}, 1, 3, "no known gaps", id="fresh-partial-latest"),
+        pytest.param(
+            {"since_utc": "1970-01-01T00:01:45Z", "until_utc": "1970-01-01T00:08:20Z"},
+            1,
+            2,
+            None,
+            id="complete-interval-old-archive-partial",
+        ),
+        pytest.param({"until_utc": "1970-01-01T00:01:00Z"}, 1, 0, "no known gaps", id="empty-before-window"),
+        pytest.param({"since_utc": "1970-01-01T00:05:00Z"}, 0, 0, "is unknown", id="empty-unknown-interval"),
+    ],
+)
+async def test_warning_is_scoped_to_the_requested_interval(
+    window_reader: LocalReader, bounds: dict[str, str], complete: int, count: int, warning: str | None
+) -> None:
+    conn, _ = window_reader
+    _insert_recent_window(conn, _CHANNEL, top=12)
+    conn.execute("UPDATE recent_history_windows SET complete=?", (complete,))
+
+    class LocalConnection:
+        async def list_messages(self, **request: object) -> dict[str, object]:
+            return await _read(window_reader, **request)
+
+    @asynccontextmanager
+    async def connection() -> AsyncIterator[LocalConnection]:
+        yield LocalConnection()
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("mcp_telegram.tools.reading.daemon_connection", connection)
+        result = await list_messages(
+            ListMessages.model_validate({"exact_dialog_id": _CHANNEL, "message_state": "sent", **bounds})
+        )
+
+    assert not result.is_error and result.structured_content is not None
+    content = result.structured_content
+    assert content["count"] == count
+    warnings = [w for w in cast(list[dict[str, str]], content["warnings"]) if w["kind"] == "local_history_incomplete"]
+    assert len(warnings) == (0 if warning is None else 1)
+    if warning is not None:
+        assert warning in warnings[0]["message"]
+        assert "request_message_history" in warnings[0]["action"]
+
+
+async def test_unfinished_recent_window_verifies_nothing(window_reader: LocalReader) -> None:
+    conn, _ = window_reader
+    _insert_recent_window(conn, _CHANNEL, top=12)
+    conn.execute("UPDATE recent_history_windows SET complete=0")
+    data = _response_data(await _read(window_reader, dialog_id=_CHANNEL))
+    assert (data["verified_from_at"], data["observation_horizon_at"]) == (None, None)
+
+
+@pytest.mark.parametrize(
+    ("bounds", "interval", "selection"),
+    [
+        (
+            {"since_utc": "1970-01-01T00:05:00Z", "until_utc": "1970-01-01T00:08:20Z"},
+            "covered_as_of_horizon",
+            "known_empty",
+        ),
+        ({"since_utc": "1970-01-01T00:05:00Z"}, "beyond_horizon", "unknown"),
+        ({"since_utc": "1970-01-01T00:01:40Z", "until_utc": "1970-01-01T00:08:20Z"}, "unknown", "present"),
+        ({"until_utc": "1970-01-01T00:01:00Z"}, "unknown", "unknown"),
+    ],
+)
+async def test_recent_window_covers_only_intervals_inside_it(
+    window_reader: LocalReader, bounds: dict[str, str], interval: str, selection: str
+) -> None:
+    conn, _ = window_reader
+    _insert_recent_window(conn, _CHANNEL, top=12)
+    data = _response_data(await _read(window_reader, dialog_id=_CHANNEL, **bounds))
+    assert (data["interval_coverage"], data["selection_state"]) == (interval, selection)

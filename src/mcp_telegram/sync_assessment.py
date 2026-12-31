@@ -128,6 +128,10 @@ def _read_coverage(payload: Mapping[str, object]) -> str:
         return "The selection's coverage is unknown."
     if coverage.get("selection_state") == "known_empty":
         return "The bounded selection is known empty as of the recorded history boundary."
+    return _interval_summary(coverage)
+
+
+def _interval_summary(coverage: Mapping[str, object]) -> str:
     interval = coverage.get("interval_coverage")
     if interval == "covered_as_of_horizon":
         if coverage.get("selection_state") != "present":
@@ -135,6 +139,8 @@ def _read_coverage(payload: Mapping[str, object]) -> str:
         return "The requested interval is covered through the recorded history boundary."
     if interval == "beyond_horizon":
         return "The requested interval extends beyond the recorded history boundary and is unverified there."
+    if coverage.get("verified_from_at") is not None:
+        return "Only the interval from verified_from_at through observation_horizon_at is verified for this selection."
     return "The selection's interval coverage is unknown."
 
 

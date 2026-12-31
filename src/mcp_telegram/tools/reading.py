@@ -220,7 +220,14 @@ LIST_MESSAGES_OUTPUT_SCHEMA = {
                     "enum": ["covered_as_of_horizon", "beyond_horizon", "unknown"],
                     "description": "Sent-history interval coverage as of its observation horizon; independent of page, attribution, drafts and scheduled messages.",
                 },
-                "observation_horizon_at": {"type": ["integer", "null"]},
+                "observation_horizon_at": {
+                    "type": ["integer", "null"],
+                    "description": "Sent history is verified up to this time; later messages may be missing.",
+                },
+                "verified_from_at": {
+                    "type": ["integer", "null"],
+                    "description": "Sent history has no known gaps from this time through observation_horizon_at. Absent with a horizon means the verified history has no lower bound.",
+                },
                 "history_sync_state": {"type": "string"},
                 "topic_attribution": {
                     "type": "object",
@@ -491,6 +498,7 @@ def _list_messages_coverage(data: dict) -> dict[str, object]:
         "sync_coverage_pct": data.get("sync_coverage_pct"),
         "archived_message_count": data.get("archived_message_count"),
         "observation_horizon_at": data.get("observation_horizon_at"),
+        "verified_from_at": data.get("verified_from_at"),
     }
     history_sync_state = data.get("history_sync_state")
     if isinstance(history_sync_state, str):
@@ -519,18 +527,36 @@ def _list_messages_warnings(data: dict) -> list[StructuredWarning]:
                 action="Treat results as local archive content; sync cannot fetch current messages until access is restored.",
             )
         )
-    if data.get("coverage") in {"local_only", "partial", "unknown"}:
-        warnings.append(
-            structured_warning(
-                "local_history_incomplete",
-                "This local read cannot establish complete published history; results contain only records available in this projection.",
-                severity="warning",
-                action=(
-                    "Use request_message_history to acquire a bounded fragment; reads return retained local facts."
-                ),
-            )
-        )
+    interval_verified = data.get("interval_coverage") == "covered_as_of_horizon"
+    if data.get("coverage") in {"local_only", "partial", "unknown"} and not interval_verified:
+        warnings.append(_incomplete_history_warning(data.get("verified_from_at"), data.get("observation_horizon_at")))
     return warnings
+
+
+def _incomplete_history_warning(verified_from: object, horizon: object) -> StructuredWarning:
+    if not isinstance(verified_from, int) or not isinstance(horizon, int):
+        return structured_warning(
+            "local_history_incomplete",
+            "The local read succeeded and returned messages are usable; whether other messages exist in the requested interval is unknown.",
+            severity="warning",
+            action=(
+                "Call request_message_history with latest_n, or with since_utc and until_utc, then repeat this read; "
+                "reads return retained local facts."
+            ),
+        )
+    start, end = (datetime.fromtimestamp(value, tz=UTC).isoformat() for value in (verified_from, horizon))
+    return structured_warning(
+        "local_history_incomplete",
+        (
+            "The local read succeeded and returned messages are usable. Published history has no known gaps from "
+            f"{start} through {end}; outside this interval messages may be missing."
+        ),
+        severity="warning",
+        action=(
+            "For an older interval call request_message_history with since_utc and until_utc; for messages after the "
+            "verified end call it with latest_n and refresh=true. Then repeat this read."
+        ),
+    )
 
 
 def _empty_exact_topic_warning(

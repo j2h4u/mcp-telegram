@@ -5,12 +5,13 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal, NotRequired, Protocol, TypedDict, cast
 
 from ..alert_policy import incoming_human_dm_sql
 from ..models import DialogType, ReadMessage, ReadState
-from ..sync_read_model import compute_sync_coverage, history_sync_state, local_history_coverage
+from ..sync_read_model import LocalHistoryCoverage, compute_sync_coverage, history_sync_state, local_history_coverage
 from ..unread_rule import has_unread_activity_sql
 
 _SELECT_SYNC_STATUS_SQL = "SELECT status FROM synced_dialogs WHERE dialog_id = ?"
@@ -23,6 +24,7 @@ class _AccessMetadata(TypedDict):
     history_sync_state: str
     coverage: str
     observation_horizon_at: int | None
+    verified_from_at: int | None
     last_synced_at: int | None
     history_depth_complete: bool
     last_event_at: int | None
@@ -184,6 +186,53 @@ def read_retained_message_action_page(
     )
 
 
+# A completed recent window is gap-free from its oldest message to its head. Consecutive
+# channel message ids extend it past the head; ids of legacy groups are account-wide and
+# cannot. The listing proves "nothing newer" only while its top message is still the one
+# stored in dialogs, which the equal snapshot time shows.
+# shortcut: scans every retained id after the head, advance the head if that gets slow.
+_RECENT_HISTORY_COVERAGE_SQL = """
+WITH window AS (
+    SELECT w.dialog_id, w.oldest_at, w.head, d.top_message_id,
+           CASE WHEN l.state = 'returned' AND l.observed_at = d.snapshot_at THEN l.observed_at END AS listed_at,
+           CASE WHEN w.dialog_id > -1000000000000 THEN w.head ELSE COALESCE((
+               SELECT MAX(message_id) FROM (
+                   SELECT message_id, ROW_NUMBER() OVER (ORDER BY message_id) AS position
+                   FROM messages WHERE dialog_id = w.dialog_id AND message_id > w.head
+               ) WHERE message_id = w.head + position
+           ), w.head) END AS tip
+    FROM recent_history_windows w
+    JOIN dialog_directory_state s ON s.singleton = 1 AND s.account_id = w.account_id
+    JOIN dialogs d ON d.dialog_id = w.dialog_id
+    LEFT JOIN dialog_listing_observations l ON l.account_id = w.account_id AND l.dialog_id = w.dialog_id
+    WHERE w.dialog_id = ? AND w.complete = 1 AND w.head IS NOT NULL AND w.oldest_at IS NOT NULL
+)
+SELECT window.oldest_at + 1,
+       CASE WHEN window.tip >= window.top_message_id AND window.listed_at > m.sent_at
+            THEN window.listed_at ELSE m.sent_at END
+FROM window JOIN messages m ON m.dialog_id = window.dialog_id AND m.message_id = window.tip
+"""
+
+
+def _dialog_coverage(
+    conn: sqlite3.Connection, dialog_id: int, full_history: LocalHistoryCoverage
+) -> LocalHistoryCoverage:
+    """Fall back to the interval a completed recent window proves to have no gaps."""
+    if full_history.observation_horizon_at is not None:
+        return full_history
+    row = cast(tuple[int, int] | None, conn.execute(_RECENT_HISTORY_COVERAGE_SQL, (dialog_id,)).fetchone())
+    return full_history if row is None else LocalHistoryCoverage("partial", row[1], row[0])
+
+
+def _history_coverage(metadata: Mapping[str, object]) -> LocalHistoryCoverage:
+    """Rebuild the coverage carried by ``_build_access_metadata`` fields."""
+    return LocalHistoryCoverage(
+        cast(Literal["complete_as_of", "partial", "unknown"], metadata["coverage"]),
+        cast(int | None, metadata["observation_horizon_at"]),
+        cast(int | None, metadata["verified_from_at"]),
+    )
+
+
 def _build_access_metadata(
     conn: sqlite3.Connection,
     dialog_id: int,
@@ -203,12 +252,13 @@ def _build_access_metadata(
     last_synced_at, last_event_at, last_delta_checked_at, depth_complete, has_incoming = (
         row if row is not None else (None, None, None, 0, 0)
     )
-    coverage = local_history_coverage(status, last_synced_at, bool(depth_complete))
+    coverage = _dialog_coverage(conn, dialog_id, local_history_coverage(status, last_synced_at, bool(depth_complete)))
     meta: _AccessMetadata = {
         "dialog_access": "archived" if status == "access_lost" else "unknown",
         "history_sync_state": "fragment_only" if has_incoming else history_sync_state(status),
         "coverage": coverage.state,
         "observation_horizon_at": coverage.observation_horizon_at,
+        "verified_from_at": coverage.verified_from_at,
         "last_synced_at": last_synced_at,
         "history_depth_complete": bool(depth_complete),
         "last_event_at": last_event_at,
