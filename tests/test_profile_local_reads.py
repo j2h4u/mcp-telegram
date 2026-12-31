@@ -17,6 +17,7 @@ from telethon.tl.types import EmojiStatus, User  # type: ignore[import-untyped]
 
 import mcp_telegram.daemon as daemon
 from mcp_telegram.auth_scope import AUTH_SCOPE_VERSION, TelegramAuthScope
+from mcp_telegram.config import SchedulingConfig
 from mcp_telegram.daemon_entity_info import DaemonEntityInfoService
 from mcp_telegram.entity_profile.contracts import (
     PROFILE_SECTIONS,
@@ -273,11 +274,13 @@ async def test_lifetime_drains_startup_backlog_then_runs_one_local_heartbeat_pas
         client=None,
         handler_manager=None,
         writer=SimpleNamespace(run=writer_run),
+        scheduling=SchedulingConfig(),
     )
     monkeypatch.setattr(daemon, "_log_heartbeat", AsyncMock())
     await daemon._run_daemon_lifetime(cast(daemon._SyncMainContext, ctx))
     assert seen == [32, 7, 0, 0]
-    writer_run.assert_awaited_once_with(daemon._prune_draft_retention)
+    writer_run.assert_any_await(daemon._prune_draft_retention)
+    assert writer_run.await_count == 2  # draft retention and message expiry
 
 
 @pytest.mark.asyncio

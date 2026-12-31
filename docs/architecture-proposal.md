@@ -171,6 +171,26 @@ Storage/WAL flush latency remains outside this delivery’s guarantees.
 Tests for ordinary reads must forbid network calls and acquisition waits,
 retain aged useful records and expose honest coverage.
 
+### Short retention for non-member chats
+
+Telegram also delivers messages of groups and channels the account is not a
+member of. `non_member_retention.py` stores such a foreign message as it is
+delivered and marks it in `message_expiry_marks`; only marked rows are ever
+deleted, and a path that acquires history and claims its coverage releases the
+marks of the page it stores. `message_expiry.py` knows marks, registered
+policies (name, period, verdict: governs, released or unknown) and protected
+conversations, nothing about chats or Telegram; a new policy needs no schema
+change, and marks of an unregistered policy are never acted on. After
+`scheduling.message_retention.non_member_days` a marked message stays only if it
+belongs to a conversation of the account: an own message, an ancestor or a
+descendant of one, or one of `context_messages` non-service neighbours of those
+(per topic in topic dialogs, else in the whole dialog). Membership or
+full-history enrollment makes every mark of the dialog permanent. Deletion also
+needs a completed directory listing of the current account that started after
+the messages were marked and is at most one day old; without it the marks wait.
+A message with requested media waits until its media rows are
+gone. This storage creates no enrollment or acquisition demand.
+
 ### Acquisition ownership
 
 See the [fact acquisition telemetry reference](telegram-fact-acquisition-telemetry.md)

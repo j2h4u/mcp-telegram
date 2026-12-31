@@ -16,7 +16,13 @@ import pytest
 
 import mcp_telegram.daemon as daemon
 from mcp_telegram.auth_scope import TelegramAuthScope
-from mcp_telegram.config import AutomaticGroupHistoryConfig, RecentHistoryConfig, RuntimeObservationConfig, load_config
+from mcp_telegram.config import (
+    AutomaticGroupHistoryConfig,
+    RecentHistoryConfig,
+    RuntimeObservationConfig,
+    SchedulingConfig,
+    load_config,
+)
 from mcp_telegram.daemon import (
     _acquire_startup_identity_before_updates,
     _connect_telegram,
@@ -102,6 +108,7 @@ def _ctx(**overrides: object) -> SimpleNamespace:
         "conn": MagicMock(),
         "writer": SimpleNamespace(run=AsyncMock(return_value=0), aclose=AsyncMock()),
         "client": _ClientStub(),
+        "scheduling": SchedulingConfig(),
         "user_profile_port": _UserProfilePort(),
         "folder_projection_worker": SimpleNamespace(),
         "fact_hydration_worker": SimpleNamespace(),

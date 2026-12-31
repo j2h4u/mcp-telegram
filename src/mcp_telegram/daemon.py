@@ -124,6 +124,7 @@ from .media_hydration import MediaFactHydrationHandler, RichCompositionHydration
 from .media_tokens import ensure_media_hmac_key
 from .message_contracts import ReceivedMessage
 from .message_delivery_observations import MessageDeliveryObservations
+from .message_expiry import RetentionPolicy, count_unregistered_marks, prune_expired
 from .message_fact_refresh import (
     MessageFactRefreshDeps,
     MessageFactRefreshPolicy,
@@ -144,6 +145,7 @@ from .messages.sqlite_hydration_jobs import (
 from .messages.telegram_adapter import extract_received_messages
 from .models import DialogType
 from .native_write_fence import NativeWriteDomain, NativeWriteDomainOwner
+from .non_member_retention import non_member_policy
 from .observation_order import allocate_observation_order
 from .peer_access import PeerAccess
 from .profile_service_owner import ProfileIdentity, ProfileServiceOwner
@@ -451,6 +453,7 @@ class _RpcSchedulerFailureStatus:
 
 
 HEARTBEAT_INTERVAL_S: float = 60.0
+_EXPIRY_PRUNE_BATCH = 500
 SECONDS_PER_MINUTE = 60
 SECONDS_PER_HOUR = 60 * SECONDS_PER_MINUTE
 
@@ -1068,6 +1071,7 @@ async def _run_daemon_lifetime(ctx: _SyncMainContext) -> None:
         if time.monotonic() >= next_draft_prune:
             await ctx.writer.run(_prune_draft_retention)
             next_draft_prune = time.monotonic() + timedelta(hours=1).total_seconds()
+        await ctx.writer.run(partial(_prune_expired_messages, scheduling=ctx.scheduling))
         if time.monotonic() >= next_hydration_snapshot:
             await _record_hydration_progress(ctx)
             next_hydration_snapshot = time.monotonic() + 300
@@ -1083,6 +1087,22 @@ async def _run_daemon_lifetime(ctx: _SyncMainContext) -> None:
             for task in (shutdown_wait, heartbeat_wait):
                 if not task.done():
                     task.cancel()
+
+
+def _retention_policies(scheduling: SchedulingConfig) -> tuple[RetentionPolicy, ...]:
+    return (non_member_policy(timedelta(days=scheduling.message_retention.non_member_days)),)
+
+
+def _prune_expired_messages(conn: sqlite3.Connection, *, scheduling: SchedulingConfig) -> None:
+    result = prune_expired(
+        conn,
+        _retention_policies(scheduling),
+        now=int(time.time()),
+        context=scheduling.message_retention.context_messages,
+        limit=_EXPIRY_PRUNE_BATCH,
+    )
+    if result.removed or result.kept:
+        logger.info("message_expiry removed=%d kept=%d", result.removed, result.kept)
 
 
 async def _record_hydration_progress(ctx: _SyncMainContext) -> None:
@@ -1420,6 +1440,9 @@ def _bootstrap_sync_database(db_path: Path, state_dir: Path, config: McpTelegram
         with write_transaction(conn):
             record_runtime_observation(conn, kind="runtime.started", outcome="observed")
         prepare_dm_deletion_reconciliation(conn)
+        unregistered = count_unregistered_marks(conn, _retention_policies(resolve_scheduling_config(config.scheduling)))
+        if unregistered:
+            logger.warning("message_expiry_marks_unregistered_policy count=%d", unregistered)
     finally:
         conn.close()
 

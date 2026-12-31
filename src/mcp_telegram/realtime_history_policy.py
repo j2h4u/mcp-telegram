@@ -17,6 +17,7 @@ class RealtimeHistoryCoverage(StrEnum):
     OWN_OUTGOING = "own_outgoing"
     RETAINED = "retained"
     RECENT = "window"
+    TRANSIENT = "transient"
     NO_REALTIME_HISTORY = "no_realtime_history"
 
 
@@ -53,7 +54,17 @@ def allows_new_message(coverage: RealtimeHistoryCoverage, *, outgoing: bool) -> 
 
     if coverage in (RealtimeHistoryCoverage.FULL_HISTORY, RealtimeHistoryCoverage.RECENT):
         return True
+    if coverage is RealtimeHistoryCoverage.TRANSIENT:
+        return not outgoing
     return coverage is RealtimeHistoryCoverage.OWN_OUTGOING and outgoing
+
+
+def lacks_foreign_bodies(coverage: RealtimeHistoryCoverage, *, outgoing: bool | None) -> bool:
+    """Whether the coverage keeps no new body for this event; ``None`` means direction is unknown."""
+
+    if coverage is RealtimeHistoryCoverage.NO_REALTIME_HISTORY:
+        return outgoing is not True
+    return coverage is RealtimeHistoryCoverage.OWN_OUTGOING and outgoing is False
 
 
 def allows_missing_body_insert(
@@ -85,6 +96,7 @@ def allows_existing_body_update(
         RealtimeHistoryCoverage.OWN_OUTGOING,
         RealtimeHistoryCoverage.RETAINED,
         RealtimeHistoryCoverage.RECENT,
+        RealtimeHistoryCoverage.TRANSIENT,
     )
 
 
@@ -94,5 +106,6 @@ __all__ = [
     "allows_existing_body_update",
     "allows_missing_body_insert",
     "allows_new_message",
+    "lacks_foreign_bodies",
     "realtime_history_coverage",
 ]

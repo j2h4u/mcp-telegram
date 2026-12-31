@@ -121,7 +121,10 @@ GET_SYNC_STATUS_OUTPUT_SCHEMA = {
         "message_retention_policy": {
             "type": "string",
             "enum": ["all_authorized", "own_only", "none"],
-            "description": "Which delivered messages may be retained; this does not establish complete delivery.",
+            "description": (
+                "Which delivered messages may be retained; this does not establish complete delivery. "
+                "Chats the account is not a member of also keep other senders' delivered messages for a limited time."
+            ),
         },
         "latest_retained_message": {
             "type": ["object", "null"],

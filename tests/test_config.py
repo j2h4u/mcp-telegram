@@ -22,6 +22,7 @@ from mcp_telegram.config import (
     FreshnessConfig,
     HttpServerConfig,
     InboxConfig,
+    MessageRetentionConfig,
     ReadReceiptsConfig,
     RecentHistoryConfig,
     RuntimeObservationConfig,
@@ -721,4 +722,20 @@ def test_load_config_rejects_invalid_recent_history(tmp_path: Path, key: str, va
 def test_load_config_rejects_unknown_recent_history_setting(tmp_path: Path) -> None:
     path = _write_config(tmp_path, '[state]\ndir = "/state"\n[scheduling.recent_history]\nunknown = 1\n')
     with pytest.raises(ConfigError, match="scheduling.recent_history"):
+        load_config(path)
+
+
+def test_load_config_reads_message_retention(tmp_path: Path) -> None:
+    path = _write_config(
+        tmp_path, '[state]\ndir = "/state"\n[scheduling.message_retention]\nnon_member_days = 3\ncontext_messages = 2\n'
+    )
+    assert load_config(path).scheduling.message_retention == MessageRetentionConfig(
+        non_member_days=3, context_messages=2
+    )
+
+
+@pytest.mark.parametrize("key", ["non_member_days", "context_messages", "unknown"])
+def test_load_config_rejects_invalid_message_retention(tmp_path: Path, key: str) -> None:
+    path = _write_config(tmp_path, f'[state]\ndir = "/state"\n[scheduling.message_retention]\n{key} = 0\n')
+    with pytest.raises(ConfigError, match="scheduling.message_retention"):
         load_config(path)

@@ -137,6 +137,7 @@ from .hydration_queue import HydrationPriority
 from .identity_observation import USERNAME_UNOBSERVED, observe_username
 from .image_authorization import ScopeToken
 from .linked_chat_fact import LinkedChatWork, linked_chat_fact_owner
+from .message_contracts import ExtractedMessage
 from .message_deletion_evidence import (
     DmScanReceipt,
     classify_channel_lookup,
@@ -145,6 +146,8 @@ from .message_deletion_evidence import (
 )
 from .message_delivery_observations import observe_current
 from .messages.sqlite_bundle import (
+    MessageOutLookup,
+    MessageTextLookup,
     ReceivedMessageScopeChangedError,
     all_messages_retained,
     find_unique_nonchannel_message_dialogs,
@@ -168,6 +171,7 @@ from .messages.telegram_adapter import (
     extract_received_messages,
 )
 from .models import DialogType
+from .non_member_retention import accepts_transient_history, store_transient_message
 from .observation_order import allocate_observation_order, delivered_observation_order, hydration_observation_current
 from .peer_access import peer_target
 from .reactions.contracts import ReactionAggregate, ReactionAggregateSource, ReactionObservationBoundary
@@ -180,6 +184,7 @@ from .realtime_history_policy import (
     allows_existing_body_update,
     allows_missing_body_insert,
     allows_new_message,
+    lacks_foreign_bodies,
     realtime_history_coverage,
 )
 from .recent_history import is_after_window_head, is_window_dialog
@@ -634,11 +639,16 @@ class _SQLiteRealtimeHistoryStatusReader:
         return cast(str | None, row[0]), bool(row[1])
 
 
-def _event_history_coverage(conn: sqlite3.Connection, dialog_id: int) -> RealtimeHistoryCoverage:
+def _event_history_coverage(
+    conn: sqlite3.Connection, dialog_id: int, *, outgoing: bool | None = None
+) -> RealtimeHistoryCoverage:
     status, enabled = _SQLiteRealtimeHistoryStatusReader(conn).read_status(dialog_id)
     if is_window_dialog(conn, dialog_id):
         return RealtimeHistoryCoverage.RECENT
-    return realtime_history_coverage(status, enabled)
+    coverage = realtime_history_coverage(status, enabled)
+    if lacks_foreign_bodies(coverage, outgoing=outgoing) and accepts_transient_history(conn, dialog_id):
+        return RealtimeHistoryCoverage.TRANSIENT
+    return coverage
 
 
 def _newer_dialog_identity_fields(conn: sqlite3.Connection, dialog_id: int, order: int) -> frozenset[str]:
@@ -998,9 +1008,9 @@ class EventHandlerManager:
         rows = cast(list[tuple[int]], conn.execute(_SELECT_SYNCED_DIALOGS_SQL).fetchall())
         return {int(dialog_id) for (dialog_id,) in rows}
 
-    async def _realtime_coverage(self, dialog_id: int) -> RealtimeHistoryCoverage:
+    async def _realtime_coverage(self, dialog_id: int, *, outgoing: bool | None = None) -> RealtimeHistoryCoverage:
         """Resolve current DB status before a message-body event."""
-        return await self._writer.run(lambda conn: _event_history_coverage(conn, dialog_id))
+        return await self._writer.run(lambda conn: _event_history_coverage(conn, dialog_id, outgoing=outgoing))
 
     @staticmethod
     def _metadata_realtime_allowed(coverage: RealtimeHistoryCoverage) -> bool:
@@ -1318,7 +1328,7 @@ class EventHandlerManager:
             )
             # Forward enrichment suspends the handler; status may have changed
             # while Telegram was queried, so gate the mutation again.
-            coverage = await self._realtime_coverage(dialog_id)
+            coverage = await self._realtime_coverage(dialog_id, outgoing=bool(getattr(msg, "out", False)))
             if not allows_new_message(coverage, outgoing=bool(getattr(msg, "out", False))):
                 await self._project_denied_new_message_metadata(
                     dialog_id, msg, coverage, observation_order=observation_order
@@ -1328,12 +1338,9 @@ class EventHandlerManager:
 
             def _persist_event_0(conn: sqlite3.Connection) -> tuple[bool, bool, MembershipSignalCounts | None, bool]:
                 with write_transaction(conn):
-                    if not allows_new_message(
-                        _event_history_coverage(conn, dialog_id),
-                        outgoing=bool(getattr(msg, "out", False)),
-                    ):
-                        return False, False, None, False
                     outgoing = bool(getattr(msg, "out", False))
+                    if not self._admit_new_body(conn, msg, extracted, now, reaction_observed_at):
+                        return False, False, None, False
                     existed = outgoing and read_message_out(conn, dialog_id, msg.id).found
                     write_result = insert_messages_with_fts(
                         conn,
@@ -1405,6 +1412,37 @@ class EventHandlerManager:
     def _offer_for_new_message(coverage: RealtimeHistoryCoverage, msg: _MessageLike) -> bool:
         return coverage is not RealtimeHistoryCoverage.RECENT or bool(getattr(msg, "out", False))
 
+    def _admit_new_body(
+        self,
+        conn: sqlite3.Connection,
+        msg: _MessageLike,
+        extracted: ExtractedMessage,
+        now: int,
+        reaction_observed_at: int,
+    ) -> bool:
+        """Whether the caller stores the new body; a short-lived foreign one is stored here."""
+        outgoing = bool(getattr(msg, "out", False))
+        coverage = _event_history_coverage(conn, extracted.message.dialog_id, outgoing=outgoing)
+        if coverage is RealtimeHistoryCoverage.TRANSIENT and not outgoing:
+            self._persist_transient_message(conn, msg, extracted, now, reaction_observed_at=reaction_observed_at)
+            return False
+        return allows_new_message(coverage, outgoing=outgoing)
+
+    def _persist_transient_message(
+        self,
+        conn: sqlite3.Connection,
+        msg: _MessageLike,
+        extracted: ExtractedMessage,
+        now: int,
+        *,
+        reaction_observed_at: int | None = None,
+    ) -> None:
+        """Store a short-lived foreign body; metadata follows the dialog-wide coverage."""
+        dialog_id = extracted.message.dialog_id
+        store_transient_message(conn, extracted, received_at=now, reaction_observed_at=reaction_observed_at)
+        if self._metadata_realtime_allowed(_event_history_coverage(conn, dialog_id)):
+            self._project_new_message_metadata(conn, dialog_id, msg, now, observation_order=extracted.observation_order)
+
     async def _new_message_coverage(
         self,
         dialog_id: int,
@@ -1412,7 +1450,8 @@ class EventHandlerManager:
         *,
         identity_baseline: _IdentityBaseline | None = None,
     ) -> RealtimeHistoryCoverage:
-        coverage = await self._realtime_coverage(dialog_id)
+        outgoing = bool(getattr(event.message, "out", False))
+        coverage = await self._realtime_coverage(dialog_id, outgoing=outgoing)
         if coverage is not RealtimeHistoryCoverage.NO_REALTIME_HISTORY:
             return coverage
 
@@ -1428,7 +1467,7 @@ class EventHandlerManager:
         status, _ = await self._writer.run(lambda conn: _SQLiteRealtimeHistoryStatusReader(conn).read_status(dialog_id))
         if status is None:
             await self._enroll_new_private_message(dialog_id, event, identity_baseline)
-            coverage = await self._realtime_coverage(dialog_id)
+            coverage = await self._realtime_coverage(dialog_id, outgoing=outgoing)
         return coverage
 
     async def _enroll_new_private_message(
@@ -1496,7 +1535,7 @@ class EventHandlerManager:
     async def _event_forward_entity_name_map(
         self, coverage: RealtimeHistoryCoverage, message: object
     ) -> dict[int, str]:
-        if coverage is RealtimeHistoryCoverage.RECENT:
+        if coverage in (RealtimeHistoryCoverage.RECENT, RealtimeHistoryCoverage.TRANSIENT):
             return {}
         return await self._forward_entity_name_map(message)
 
@@ -1555,7 +1594,8 @@ class EventHandlerManager:
             if not isinstance(msg, MessageService) or msg.peer_id is None:
                 return
             dialog_id = int(get_peer_id(msg.peer_id))
-            if await self._realtime_coverage(dialog_id) is RealtimeHistoryCoverage.NO_REALTIME_HISTORY:
+            coverage = await self._realtime_coverage(dialog_id, outgoing=bool(msg.out))
+            if coverage is RealtimeHistoryCoverage.NO_REALTIME_HISTORY:
                 return
             accepted, counts = await self._writer.run(lambda conn: self._persist_service_message(conn, dialog_id, msg))
             self._finish_new_message(dialog_id, cast(_MessageLike, msg), accepted, False, counts)
@@ -1570,9 +1610,13 @@ class EventHandlerManager:
         now = delivered_observed_at()
         with write_transaction(conn):
             observation_order = delivered_observation_order(conn)
-            coverage = _event_history_coverage(conn, dialog_id)
+            coverage = _event_history_coverage(conn, dialog_id, outgoing=bool(msg.out))
             counts = None
             admitted = self._delivery_auth_available() and allows_new_message(coverage, outgoing=bool(msg.out))
+            if admitted and coverage is RealtimeHistoryCoverage.TRANSIENT:
+                extracted = self._extract_service_message(dialog_id, msg, observation_order)
+                self._persist_transient_message(conn, cast(_MessageLike, msg), extracted, now)
+                return None, None
             if admitted:
                 counts = self._insert_service_message(conn, dialog_id, msg, now, observation_order)
                 self._record_body_event(conn, dialog_id, now)
@@ -1583,14 +1627,19 @@ class EventHandlerManager:
         return (coverage if admitted else None), counts
 
     @staticmethod
+    def _extract_service_message(dialog_id: int, msg: MessageService, observation_order: int) -> ExtractedMessage:
+        extracted = replace(extract_message_row(dialog_id, msg), observation_order=observation_order)
+        if msg.from_id is None:
+            return extracted
+        return replace(extracted, message=replace(extracted.message, sender_id=int(get_peer_id(msg.from_id))))
+
+    @staticmethod
     def _insert_service_message(
         conn: sqlite3.Connection, dialog_id: int, msg: MessageService, now: int, observation_order: int
     ) -> MembershipSignalCounts | None:
         require_write_transaction(conn)
         already_retained = read_message_text(conn, dialog_id, int(msg.id)).found
-        extracted = replace(extract_message_row(dialog_id, msg), observation_order=observation_order)
-        if msg.from_id is not None:
-            extracted = replace(extracted, message=replace(extracted.message, sender_id=int(get_peer_id(msg.from_id))))
+        extracted = EventHandlerManager._extract_service_message(dialog_id, msg, observation_order)
         result = insert_messages_with_fts(conn, [extracted], priority=HydrationPriority.FOREGROUND)
         if not already_retained and isinstance(
             msg.action, (MessageActionTodoAppendTasks, MessageActionTodoCompletions)
@@ -1733,12 +1782,18 @@ class EventHandlerManager:
             if coverage is RealtimeHistoryCoverage.NO_REALTIME_HISTORY:
                 return
 
-            existing, existing_out = await self._writer.run(
-                lambda conn: (
+            def read_stored(
+                conn: sqlite3.Connection,
+            ) -> tuple[MessageTextLookup, MessageOutLookup, RealtimeHistoryCoverage]:
+                stored_out = read_message_out(conn, dialog_id, message_id)
+                direction = stored_out.outgoing if stored_out.found else None
+                return (
                     read_message_text(conn, dialog_id, message_id),
-                    read_message_out(conn, dialog_id, message_id),
+                    stored_out,
+                    _event_history_coverage(conn, dialog_id, outgoing=direction),
                 )
-            )
+
+            existing, existing_out, stored_coverage = await self._writer.run(read_stored)
 
             if not existing.found:
                 if coverage is RealtimeHistoryCoverage.RECENT and await self._writer.run(
@@ -1761,7 +1816,7 @@ class EventHandlerManager:
             next_ver = await self._persist_changed_edit(
                 dialog_id,
                 msg,
-                coverage,
+                stored_coverage,
                 existing_out.outgoing,
                 old_text,
                 now,
@@ -1844,14 +1899,17 @@ class EventHandlerManager:
     ) -> int | None:
         edit_date_raw = msg.edit_date
         edit_date_unix = int(edit_date_raw.timestamp()) if edit_date_raw is not None else now
-        entity_name_map = await self._forward_entity_name_map(msg)
+        transient = coverage is RealtimeHistoryCoverage.TRANSIENT
+        entity_name_map = {} if transient else await self._forward_entity_name_map(msg)
         extracted = replace(
             extract_message_row(dialog_id, msg, entity_name_map=entity_name_map), observation_order=observation_order
         )
         extracted = replace(extracted, reactions_observed=msg.reactions is not None)
-        coverage = await self._realtime_coverage(dialog_id)
+        coverage = await self._realtime_coverage(dialog_id, outgoing=outgoing)
         if not allows_existing_body_update(coverage, RealtimeBodyEvent.EDIT, outgoing=outgoing):
             return None
+        if coverage is RealtimeHistoryCoverage.TRANSIENT:
+            profile_owner_account_id = None
         if coverage in (RealtimeHistoryCoverage.OWN_OUTGOING, RealtimeHistoryCoverage.RECENT) and outgoing:
             # The incoming edit object may omit Telethon's ``out`` flag;
             # preserve the canonical outgoing classification of the row.
@@ -1862,7 +1920,7 @@ class EventHandlerManager:
                 outgoing = read_message_out(conn, dialog_id, int(msg.id)).outgoing
                 current_text = read_message_text(conn, dialog_id, int(msg.id)).text
                 if not allows_existing_body_update(
-                    _event_history_coverage(conn, dialog_id),
+                    _event_history_coverage(conn, dialog_id, outgoing=outgoing),
                     RealtimeBodyEvent.EDIT,
                     outgoing=outgoing,
                 ):
@@ -1884,7 +1942,7 @@ class EventHandlerManager:
         self._offer_edit_membership(coverage, membership_counts)
         if next_ver is None:
             return None
-        if coverage is not RealtimeHistoryCoverage.RECENT:
+        if coverage not in (RealtimeHistoryCoverage.RECENT, RealtimeHistoryCoverage.TRANSIENT):
             self._offer_message_ingestion()
         self._log_edit_reactions(dialog_id, msg, old_text, extracted.message.text, len(extracted.reactions))
         return next_ver
