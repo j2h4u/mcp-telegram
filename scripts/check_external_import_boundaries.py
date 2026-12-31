@@ -100,6 +100,7 @@ ALLOWED_IMPORTER_PATHS: Mapping[str, frozenset[str]] = {
             "message_expiry.py",  # Retention marks and the only message deleter.
             "message_protection.py",  # Protected-conversation query.
             "non_member_retention.py",  # Non-member retention policy and marked insert.
+            "conversation_context.py",  # Conversation context backlog and settled anchors.
             "recent_history.py",  # Bounded automatic history progress.
             "hydration_queue.py",
             "observation_order.py",  # SQLite observation fence.

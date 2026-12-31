@@ -191,6 +191,19 @@ the messages were marked and is at most one day old; without it the marks wait.
 A message with requested media waits until its media rows are
 gone. This storage creates no enrollment or acquisition demand.
 
+`conversation_context.py` downloads the parts of these conversations that were
+never stored, in groups, channels and forums with own messages, without enabled
+full history and without lost access. Its work is the anchor set (own messages,
+ancestors including unstored ones, descendants) minus the settled anchors of
+`conversation_context_settled`; anchors younger than one day wait. One slice is
+one background page of at most 100 messages. It keeps only anchors, their
+context and replies to the account's own branch, unmarks them, and claims no history coverage. An
+anchor is settled when a page shows its full context on each side,
+or shows that it is deleted; after at most one more page per side it is settled
+anyway. A dialog with no eligible anchor is checked again after six hours, and
+an inaccessible one after
+`context_inaccessible_retry_days`.
+
 ### Acquisition ownership
 
 See the [fact acquisition telemetry reference](telegram-fact-acquisition-telemetry.md)

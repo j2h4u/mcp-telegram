@@ -48,6 +48,7 @@ EXPECTED_DURABLE_DEMAND_ORDER = (
     DemandKind.ARCHIVE_BACKFILL,
     DemandKind.ARCHIVE_INCREMENTAL,
     DemandKind.COLD_PEER_PAGE,
+    DemandKind.CONVERSATION_CONTEXT_PAGE,
     DemandKind.BACKFILL_HYDRATION_BATCH,
     DemandKind.FOLDER_SNAPSHOT,
     DemandKind.CONTACT_CATALOGUE,
@@ -109,6 +110,7 @@ def test_demand_registry_has_exact_operation_and_source_coverage() -> None:
         },
         TelegramRpcSource.ACTIVITY_ARCHIVE: {DemandKind.ARCHIVE_BACKFILL, DemandKind.ARCHIVE_INCREMENTAL},
         TelegramRpcSource.ACTIVITY_COLD_BACKFILL: {DemandKind.COLD_PEER_PAGE},
+        TelegramRpcSource.CONVERSATION_CONTEXT: {DemandKind.CONVERSATION_CONTEXT_PAGE},
         TelegramRpcSource.FACT_HYDRATION_BACKFILL: {DemandKind.BACKFILL_HYDRATION_BATCH},
         TelegramRpcSource.FOLDER_RECONCILIATION: {DemandKind.FOLDER_SNAPSHOT},
         TelegramRpcSource.TOPIC_RECONCILIATION: {DemandKind.TOPIC_SNAPSHOT},
@@ -268,7 +270,7 @@ def test_scheduled_mutation_is_explicit_interactive_inline_and_single_send() -> 
 
 def test_durable_demand_order_is_a_literal_complete_contract() -> None:
     assert DURABLE_DEMAND_ORDER == EXPECTED_DURABLE_DEMAND_ORDER
-    assert len(DURABLE_DEMAND_ORDER) == 26
+    assert len(DURABLE_DEMAND_ORDER) == 27
     assert {
         kind for kind, contract in TELEGRAM_DEMAND_CONTRACTS.items() if contract.execution_mode is ExecutionMode.DURABLE
     } == set(EXPECTED_DURABLE_DEMAND_ORDER)

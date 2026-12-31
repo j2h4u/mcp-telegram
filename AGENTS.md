@@ -150,7 +150,7 @@ MCP serving code uses daemon APIs and read-only DB access for lightweight querie
 - `sync_worker.py` — `FullSyncWorker`: batch history fetch, FloodWait handling, checkpoint progress
 - `delta_sync.py` — `DeltaSyncWorker`: gap-fill, catch-up, access-loss detection
 - `event_handlers.py` — `EventHandlerManager`: real-time NewMessage / Edited / Deleted via Telethon events
-- `message_expiry.py` — policy-agnostic expiry of marked messages (the only code that deletes `messages` rows); `message_protection.py` — protected conversations; `non_member_retention.py` — the non-member policy
+- `message_expiry.py` — policy-agnostic expiry of marked messages (the only code that deletes `messages` rows); `message_protection.py` — protected conversations; `non_member_retention.py` — the non-member policy; `conversation_context.py` — background download of unstored conversation context
 - `read_state.py` — `apply_read_cursor()`: monotonic inbox/outbox read cursor writes to `synced_dialogs`
 - `fts.py` — FTS5 full-text search with Russian snowball stemming
 - `telegram.py` — TelegramClient factory and auth flows

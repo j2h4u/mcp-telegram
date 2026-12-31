@@ -163,7 +163,7 @@ class RuntimeObservationConfig:
     queue_capacity: int = 1_024
     writer_startup_wait_seconds: float = 1.0
     shutdown_drain_grace_seconds: float = 2.0
-    row_cap: int = 330_000
+    row_cap: int = 340_000
     rpc_summary_interval_seconds: float = 300.0
 
     def __post_init__(self) -> None:
@@ -376,6 +376,7 @@ class MessageRetentionConfig:
 
     non_member_days: int = 7
     context_messages: int = 5
+    context_inaccessible_retry_days: int = 3
 
 
 @dataclass(frozen=True, slots=True)
@@ -1550,13 +1551,25 @@ def _parse_message_retention(
     data: dict[str, object], path: Path, defaults: MessageRetentionConfig
 ) -> MessageRetentionConfig:
     section = _nested_table(data, "message_retention", "scheduling.message_retention", path) or {}
-    _reject_unknown_keys(section, {"non_member_days", "context_messages"}, "scheduling.message_retention", path)
+    _reject_unknown_keys(
+        section,
+        {"non_member_days", "context_messages", "context_inaccessible_retry_days"},
+        "scheduling.message_retention",
+        path,
+    )
     return MessageRetentionConfig(
         non_member_days=_positive_int(
             section, "non_member_days", "scheduling.message_retention", path, defaults.non_member_days
         ),
         context_messages=_positive_int(
             section, "context_messages", "scheduling.message_retention", path, defaults.context_messages
+        ),
+        context_inaccessible_retry_days=_positive_int(
+            section,
+            "context_inaccessible_retry_days",
+            "scheduling.message_retention",
+            path,
+            defaults.context_inaccessible_retry_days,
         ),
     )
 

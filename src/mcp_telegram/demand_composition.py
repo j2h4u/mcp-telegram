@@ -7,6 +7,7 @@ import time
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import closing
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 from types import MappingProxyType
 from typing import Protocol, cast
@@ -17,6 +18,7 @@ from mcp_telegram.activity_substrate import ActivityClient
 from mcp_telegram.activity_sync import ArchiveBackfillDemandAdapter, ArchiveIncrementalDemandAdapter
 from mcp_telegram.contacts.demand import ContactCatalogueDemandAdapter
 from mcp_telegram.contacts.refresh import ContactCatalogueRefresher
+from mcp_telegram.conversation_context import ConversationContextDemandAdapter
 from mcp_telegram.delta_sync import (
     AccessProbe,
     AccessProbePolicy,
@@ -150,6 +152,8 @@ class DemandCompositionDependencies:
     draft_owner: DraftMessageOwner
     linked_chat_fact_refresh_port: LinkedChatFactRefreshPort
     image_worker: DurableDemandAdapter
+    context_messages: int
+    context_inaccessible_retry: timedelta
     startup_detail_setter: Callable[[str], None] | None = None
     folder_verification: FolderVerification | None = None
 
@@ -328,6 +332,15 @@ def build_durable_adapter_map(
             account_id=dependencies.account_id,
             writer=dependencies.writer,
             membership_observer=membership_observer,
+        ),
+        DemandKind.CONVERSATION_CONTEXT_PAGE: ConversationContextDemandAdapter(
+            dependencies.client,
+            dependencies.conn,
+            db_path=dependencies.db_path,
+            writer=dependencies.writer,
+            account_id=dependencies.account_id,
+            context=dependencies.context_messages,
+            inaccessible_retry=dependencies.context_inaccessible_retry,
         ),
         DemandKind.BACKFILL_HYDRATION_BATCH: FactHydrationDemandAdapter(
             dependencies.fact_hydration_worker,

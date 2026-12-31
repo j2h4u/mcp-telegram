@@ -9,9 +9,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol, cast
 
-from telethon.errors import RPCError  # type: ignore[import-untyped]
+from telethon.errors import MsgIdInvalidError, RPCError, TopicDeletedError  # type: ignore[import-untyped]
 from telethon.tl import types  # type: ignore[import-untyped]
-from telethon.tl.functions.messages import GetHistoryRequest  # type: ignore[import-untyped]
+from telethon.tl.functions.messages import GetHistoryRequest, GetRepliesRequest  # type: ignore[import-untyped]
 from telethon.tl.types import TypeInputPeer  # type: ignore[import-untyped]
 from telethon.utils import get_peer_id  # type: ignore[import-untyped]
 
@@ -52,6 +52,7 @@ class BoundedHistoryQuery:
     offset_date: datetime | None
     add_offset: int
     limit: int
+    topic_id: int | None = None  # read one forum topic instead of the whole dialog
 
 
 async def fetch_bounded_history(client: object, query: BoundedHistoryQuery) -> tuple[object, ...]:
@@ -64,20 +65,39 @@ async def fetch_bounded_history(client: object, query: BoundedHistoryQuery) -> t
             except ValueError as exc:
                 raise HistoryPeerUnknownError(f"no Telegram address for dialog {query.dialog_id}") from exc
         with acquisition_context(AcquisitionKind.MESSAGE_HISTORY_PAGE):
-            response = await transport(
-                GetHistoryRequest(
-                    peer=peer,
-                    offset_id=query.offset_id,
-                    offset_date=query.offset_date,
-                    add_offset=query.add_offset,
-                    limit=query.limit,
-                    max_id=0,
-                    min_id=0,
-                    hash=0,
-                )
-            )
+            try:
+                response = await transport(_bounded_request(peer, query))
+            except MsgIdInvalidError, TopicDeletedError:
+                if query.topic_id is None:
+                    raise
+                return ()  # a deleted topic holds no messages
         page, _, _ = _forward_raw_messages(transport, peer, response)
         return tuple(page.messages)
+
+
+def _bounded_request(peer: TypeInputPeer, query: BoundedHistoryQuery) -> GetHistoryRequest | GetRepliesRequest:
+    if query.topic_id is None:
+        return GetHistoryRequest(
+            peer=peer,
+            offset_id=query.offset_id,
+            offset_date=query.offset_date,
+            add_offset=query.add_offset,
+            limit=query.limit,
+            max_id=0,
+            min_id=0,
+            hash=0,
+        )
+    return GetRepliesRequest(
+        peer=peer,
+        msg_id=query.topic_id,
+        offset_id=query.offset_id,
+        offset_date=query.offset_date,
+        add_offset=query.add_offset,
+        limit=query.limit,
+        max_id=0,
+        min_id=0,
+        hash=0,
+    )
 
 
 def count_message_bodies(messages: Sequence[object]) -> int:

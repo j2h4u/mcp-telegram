@@ -700,6 +700,7 @@ def persist_received_messages(  # noqa: PLR0913 - original request fence belongs
     reaction_boundary: ReactionObservationBoundary | None = None,
     revalidated_access: bool = False,
     requested_history: bool = False,
+    hydration_priority: HydrationPriority = HydrationPriority.FOREGROUND,
 ) -> int:
     """Publish eligible received message bodies inside the existing writer transaction."""
     require_write_transaction(conn)
@@ -713,7 +714,9 @@ def persist_received_messages(  # noqa: PLR0913 - original request fence belongs
         ):
             continue
         item = replace(received.bundle, observation_order=observation_order)
-        written = _persist_received_message(conn, replace(item, reactions_observed=False), scope.scope.account_id)
+        written = _persist_received_message(
+            conn, replace(item, reactions_observed=False), scope.scope.account_id, hydration_priority
+        )
         accepted += written
         if written:
             _publish_received_reactions(conn, item, reaction_boundary)
@@ -777,7 +780,10 @@ def _received_own_message_eligible(conn: sqlite3.Connection, received: _message_
 
 
 def _persist_received_message(
-    conn: sqlite3.Connection, item: _message_contracts.ExtractedMessage, account_id: int
+    conn: sqlite3.Connection,
+    item: _message_contracts.ExtractedMessage,
+    account_id: int,
+    priority: HydrationPriority,
 ) -> int:
     message = item.message
     state = cast(
@@ -808,7 +814,7 @@ def _persist_received_message(
             result.version is not None
             or read_message_text(conn, message.dialog_id, message.message_id).text == message.text
         )
-    return insert_messages_with_fts(conn, [item], profile_owner_account_id=account_id).accepted_count
+    return insert_messages_with_fts(conn, [item], priority=priority, profile_owner_account_id=account_id).accepted_count
 
 
 def _received_body_superseded(state: tuple[int, int | None] | None, item: _message_contracts.ExtractedMessage) -> bool:
