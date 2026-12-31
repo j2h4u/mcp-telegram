@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import math
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from typing import cast
 
@@ -15,6 +15,7 @@ from telethon._updates.messagebox import ENTRY_ACCOUNT, ENTRY_SECRET, PtsInfo  #
 from telethon.tl import types  # type: ignore[import-untyped]
 from telethon.tl.functions.updates import GetChannelDifferenceRequest, GetDifferenceRequest  # type: ignore[import-untyped]
 
+from .channel_poll_schedule import ChannelPollSchedule
 from .flood import TelegramRpcThrottled
 from .image_authorization import ScopeToken
 from .message_delivery_observations import DeliveryTrace, MessageDeliveryObservations
@@ -239,6 +240,7 @@ class GateMessageBox(MessageBox):
         self.observer: MessageDeliveryObservations | None = None
         self._pts_invocations = 0
         self._pts_accepted = 0
+        self._channel_polls: dict[int, ChannelPollSchedule] = {}
 
     def load(self, session_state: object, channel_states: object) -> None:
         super().load(session_state, channel_states)
@@ -271,6 +273,9 @@ class GateMessageBox(MessageBox):
             pts = None
             fetching = False
         result = super().apply_pts_info(update, reset_deadlines=reset_deadlines)
+        if result is not None and isinstance(pts, PtsInfo) and isinstance(pts.entry, int):
+            # Telethon means to do this itself, but it tests its still-empty reset set for truth.
+            self._reschedule_channel(pts.entry, active=True)
         self._pts_invocations += 1
         try:
             stage = self._classify_pts(update, result, pts, fetching)
@@ -412,6 +417,10 @@ class GateMessageBox(MessageBox):
             tuple[list[object], list[object], list[object]] | None,
             super().apply_channel_difference(request, diff, chat_hashes),
         )
+        self._reschedule_channel(
+            cast(types.InputChannel, cast(GetChannelDifferenceRequest, request).channel).channel_id,
+            active=not isinstance(diff, types.updates.ChannelDifferenceEmpty),
+        )
         if result is not None:
             channel_id = getattr(getattr(request, "channel", None), "channel_id", None)
             if isinstance(diff, types.updates.ChannelDifference) and isinstance(channel_id, int):
@@ -419,6 +428,18 @@ class GateMessageBox(MessageBox):
             self.observe_recovery_updates(result[0], "channel", "recovery")
             self._associate_update_traces(sequence, result[0])
         return result
+
+    def load_channel_activity(self, active_at: Mapping[int, float]) -> None:
+        """Seed the last known message time of each channel from the local mirror."""
+        self._channel_polls = {channel_id: ChannelPollSchedule(seen) for channel_id, seen in active_at.items()}
+
+    def _reschedule_channel(self, channel_id: int, *, active: bool) -> None:
+        """Delay only the silence poll; pushes and server hints still fetch the channel at once."""
+        now = time.time()
+        previous = self._channel_polls.get(channel_id, ChannelPollSchedule())
+        schedule = previous.after_activity(now) if active else previous.after_empty_poll()
+        self._channel_polls[channel_id] = schedule
+        self.reset_channel_deadline(channel_id, schedule.interval_seconds(now))
 
     def _capture_difference(self, diff: object, source: str) -> int | None:
         try:

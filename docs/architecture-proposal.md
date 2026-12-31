@@ -292,6 +292,14 @@ a disconnected session. A local operator with root or administrator access can
 still bypass repository controls; the gateway guard prevents accidental
 application regressions.
 
+Telegram may stop pushing updates for a joined channel, so silent channels are
+still polled for their difference. The interval starts at the vendor's 15
+minutes and doubles after each empty answer up to one hour, or up to one day
+when the channel's last known message is more than 30 days old. A push, a non-
+empty answer or a server `updateChannelTooLong` hint returns the channel to the
+normal schedule, and an in-order push also postpones the next poll; no update
+is skipped because every poll resumes from the retained pts.
+
 ### Protected acquisition health and method recovery
 
 The daemon health probe checks both local socket serving and the existing account

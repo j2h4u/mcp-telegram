@@ -821,3 +821,23 @@ rationale = "Fixed bounded-wait local DB poll cadence while waiting for fetch_me
 category = "policy_assignments"
 key = "src/mcp_telegram/message_images/service.py:MessageImageService.fetch:deadline"
 rationale = "Local monotonic deadline computed from operator-configured media.wait_seconds (capped at 15 s)."
+
+[[entry]]
+category = "policy_assignments"
+key = "src/mcp_telegram/channel_poll_schedule.py:<module>:_BASE_INTERVAL_SECONDS"
+rationale = "Telethon's fixed no-updates timeout; the shortest silence before a channel is polled."
+
+[[entry]]
+category = "policy_assignments"
+key = "src/mcp_telegram/channel_poll_schedule.py:<module>:_QUIET_CEILING_SECONDS"
+rationale = "Ceiling of the silence backoff; pushes and server hints bypass it."
+
+[[entry]]
+category = "policy_assignments"
+key = "src/mcp_telegram/channel_poll_schedule.py:<module>:_DORMANT_CEILING_SECONDS"
+rationale = "Ceiling of the same backoff for a channel without messages for a month."
+
+[[entry]]
+category = "policy_assignments"
+key = "src/mcp_telegram/channel_poll_schedule.py:<module>:_DORMANT_AFTER_SECONDS"
+rationale = "Fixed boundary selecting the dormant ceiling; it schedules no acquisition by itself."

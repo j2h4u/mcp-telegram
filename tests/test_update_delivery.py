@@ -1175,3 +1175,22 @@ async def test_pinned_peer_user_entity_lookup_always_uses_rpc_response_even_with
     finally:
         cast(SQLiteSession, client.session).close()
         await writer.aclose()
+
+
+async def test_channel_activity_lists_only_channels_with_a_known_message_time(tmp_path: Path) -> None:
+    path = _database(tmp_path)
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.executemany(
+            "INSERT INTO dialogs(dialog_id,type,last_message_at) VALUES (?,?,?)",
+            [
+                (-1000000000011, "channel", 500),
+                (-1000000000012, "supergroup", 100),
+                (-1000000000013, "channel", None),
+                (55, "user", 900),
+            ],
+        )
+    writer = await SQLiteWriter.open(path)
+    try:
+        assert await UpdateDeliveryRepository(writer).channel_activity() == {11: 500, 12: 100}
+    finally:
+        await writer.aclose()

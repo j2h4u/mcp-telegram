@@ -4326,6 +4326,7 @@ class TelegramRpcGate(TelegramClient):
         self._require_delivery_open()
         assert self._delivery_safe is not None
         self._restore_delivery_message_box(account_id)
+        cast(GateMessageBox, self._message_box).load_channel_activity(await repository.channel_activity())
         await self._save_states_and_entities()
         assert self.session is not None
         self.session.save()

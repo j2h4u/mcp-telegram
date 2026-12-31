@@ -58,6 +58,21 @@ class UpdateDeliveryRepository:
 
         return await self._writer.run(bind)
 
+    async def channel_activity(self) -> dict[int, float]:
+        """Return the last known message time by bare channel ID."""
+
+        def read(conn: sqlite3.Connection) -> dict[int, float]:
+            rows = cast(
+                list[tuple[int, float]],
+                conn.execute(
+                    "SELECT -1000000000000 - dialog_id, last_message_at FROM dialogs "
+                    "WHERE dialog_id < -1000000000000 AND last_message_at IS NOT NULL"
+                ).fetchall(),
+            )
+            return dict(rows)
+
+        return await self._writer.run(read)
+
     async def admit(self, payload: bytes, count: int) -> tuple[tuple[int, int], ...]:
         def admit(conn: sqlite3.Connection) -> tuple[tuple[int, int], ...]:
             with write_transaction(conn):

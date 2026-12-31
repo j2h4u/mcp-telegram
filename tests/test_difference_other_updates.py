@@ -1,5 +1,7 @@
 """PTS-bearing ``other_updates`` suppressed by the vendor box are recovered in server order."""
 
+import asyncio
+import time
 from datetime import UTC, datetime, timedelta
 from typing import Protocol, cast
 
@@ -7,6 +9,7 @@ import pytest
 from telethon import types
 from telethon._updates import ChannelState, MessageBox, SessionState
 from telethon._updates.messagebox import ENTRY_ACCOUNT
+from telethon.tl.functions.updates import GetChannelDifferenceRequest
 
 from mcp_telegram.telegram_update_admission import GateMessageBox
 
@@ -148,3 +151,77 @@ def _channel_cache() -> object:
     cache = EntityCache()
     cache.extend([], [types.ChannelForbidden(CHANNEL_ID, 456, "fixture")])
     return cache
+
+
+def _poll_interval_minutes(box: GateMessageBox) -> int:
+    return round((box.map[CHANNEL_ID].deadline - asyncio.get_running_loop().time()) / 60)
+
+
+def _poll(box: GateMessageBox, diff: object) -> int:
+    box.try_begin_get_diff(CHANNEL_ID, "offline fixture")
+    box.apply_channel_difference(
+        GetChannelDifferenceRequest(types.InputChannel(CHANNEL_ID, 1), types.ChannelMessagesFilterEmpty(), 20, 100),
+        diff,
+        _cache(),
+    )
+    return _poll_interval_minutes(box)
+
+
+def _channel_message(pts: int) -> types.UpdateNewChannelMessage:
+    message = types.Message(id=pts, peer_id=types.PeerChannel(CHANNEL_ID), date=DATE, message="fixture")
+    return types.UpdateNewChannelMessage(message, pts, 1)
+
+
+@pytest.mark.asyncio
+async def test_silent_channel_is_polled_less_often_until_it_shows_activity() -> None:
+    box = _box()
+    empty = types.updates.ChannelDifferenceEmpty(pts=20, final=True)
+
+    assert [_poll(box, empty) for _ in range(4)] == [30, 60, 60, 60]
+
+    content = types.updates.ChannelDifference(
+        pts=21, new_messages=[_channel_message(21).message], other_updates=[], chats=[], users=[], final=True
+    )
+    assert _poll(box, content) == 15
+    assert _poll(box, types.updates.ChannelDifferenceEmpty(pts=21, final=True)) == 30
+
+
+@pytest.mark.asyncio
+async def test_push_returns_a_silent_channel_to_the_normal_poll_interval() -> None:
+    box = _box()
+    empty = types.updates.ChannelDifferenceEmpty(pts=20, final=True)
+    assert [_poll(box, empty) for _ in range(2)] == [30, 60]
+
+    pushed = types.Updates(updates=[_channel_message(21)], users=[], chats=[], date=DATE, seq=0)
+    delivered: list[object] = []
+    box.process_updates(pushed, _cache(), delivered)
+
+    assert _poll_interval_minutes(box) == 15
+    assert _poll(box, types.updates.ChannelDifferenceEmpty(pts=21, final=True)) == 30
+
+
+@pytest.mark.asyncio
+async def test_server_hint_fetches_a_silent_channel_without_waiting() -> None:
+    box = _box()
+    empty = types.updates.ChannelDifferenceEmpty(pts=20, final=True)
+    assert [_poll(box, empty) for _ in range(2)] == [30, 60]
+
+    hint = types.Updates(updates=[types.UpdateChannelTooLong(CHANNEL_ID, pts=25)], users=[], chats=[], date=DATE, seq=0)
+    box.process_updates(hint, _cache(), [])
+
+    assert CHANNEL_ID in box.getting_diff_for
+
+
+@pytest.mark.asyncio
+async def test_dormant_channel_backs_off_to_a_day_until_it_shows_activity() -> None:
+    box = _box()
+    box.load_channel_activity({CHANNEL_ID: time.time() - 60 * 86400})
+    empty = types.updates.ChannelDifferenceEmpty(pts=20, final=True)
+    assert [_poll(box, empty) for _ in range(8)] == [30, 60, 120, 240, 480, 960, 1440, 1440]
+
+    content = types.updates.ChannelDifference(
+        pts=21, new_messages=[_channel_message(21).message], other_updates=[], chats=[], users=[], final=True
+    )
+    assert _poll(box, content) == 15
+    now_empty = types.updates.ChannelDifferenceEmpty(pts=21, final=True)
+    assert [_poll(box, now_empty) for _ in range(3)] == [30, 60, 60]
