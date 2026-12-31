@@ -75,6 +75,17 @@ def anchor_message_ids(conn: sqlite3.Connection, dialog_id: int) -> frozenset[in
     return frozenset(message_id for (message_id,) in rows)
 
 
+def followed_message_ids(conn: sqlite3.Connection, dialog_id: int) -> frozenset[int]:
+    """Own messages and their descendants: the anchors whose replies are anchors too."""
+    rows = cast(
+        list[tuple[int]],
+        conn.execute(
+            _ANCHORS_CTE + "SELECT id FROM down", {"dialog": dialog_id, "peer": peer_id_of(dialog_id)}
+        ).fetchall(),
+    )
+    return frozenset(message_id for (message_id,) in rows)
+
+
 def protected_message_ids(conn: sqlite3.Connection, dialog_id: int, *, context: int) -> frozenset[int]:
     """Messages of the account's conversations: anchors and ``context`` neighbours, per topic where topics exist."""
     rows = cast(

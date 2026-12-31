@@ -427,3 +427,16 @@ async def test_empty_page_does_not_settle_the_other_missing_parents(make: _Make)
     await harness.drain()
 
     assert {10, 20, 40, 50} <= harness.ids()
+
+
+async def test_replies_of_others_to_an_ancestor_are_not_stored(make: _Make) -> None:
+    remote = _plain(*range(1, 61))
+    remote[29] = _message(30, reply=10)  # another comment under the same post
+    remote[49] = _message(50, reply=20)  # a late reply to the account
+    harness = make(*remote)
+    harness.chat()
+    harness.stored(20, reply=10)
+
+    await harness.drain()
+
+    assert harness.ids() == {8, 9, 10, 11, 12, 18, 19, 20, 21, 22, 48, 49, 50, 51, 52}

@@ -34,7 +34,7 @@ from .message_history.telegram_adapter import (
     HistoryPeerUnknownError,
     fetch_bounded_history,
 )
-from .message_protection import anchor_message_ids, has_topics, peer_id_of
+from .message_protection import anchor_message_ids, followed_message_ids, has_topics, peer_id_of
 from .messages.sqlite_bundle import ReceivedMessageScopeChangedError, persist_received_messages
 from .messages.telegram_adapter import extract_received_messages
 from .observation_order import allocate_observation_order
@@ -102,6 +102,7 @@ class _Plan:
 
     dialog_id: int
     anchors: frozenset[int]
+    followed: frozenset[int]  # anchors whose replies belong to the conversation
     pending: tuple[tuple[int, int | None], ...]  # anchor and its topic
     by_topic: bool
     probe: _Probe | None  # None: nothing is old enough to ask for
@@ -175,7 +176,7 @@ def _read_plan(conn: sqlite3.Connection, dialog_id: int, now: int) -> _Plan:
         probe = _Probe(cast(int, state[0]), state[1], Sides(state[2]))
     elif ready:
         probe = _Probe(ready[0])
-    return _Plan(dialog_id, anchors, tuple(pending), by_topic, probe)
+    return _Plan(dialog_id, anchors, followed_message_ids(conn, dialog_id), tuple(pending), by_topic, probe)
 
 
 def _page_query(plan: _Plan, probe: _Probe, context: int) -> BoundedHistoryQuery:
@@ -249,7 +250,8 @@ class _PageEvidence:
 
 
 def _is_direct_reply(row: StoredMessage, plan: _Plan) -> bool:
-    if row.reply_to_msg_id not in plan.anchors:
+    """Replies to an ancestor are other people's branches: under a channel post, every comment."""
+    if row.reply_to_msg_id not in plan.followed:
         return False
     if row.reply_to_peer_id not in (None, plan.dialog_id, peer_id_of(plan.dialog_id)):
         return False
@@ -258,7 +260,7 @@ def _is_direct_reply(row: StoredMessage, plan: _Plan) -> bool:
 
 
 def _kept(plan: _Plan, evidence: _PageEvidence, findings: Iterable[_Finding]) -> frozenset[int]:
-    """Anchors, their context and their direct replies; the rest of the page is dropped."""
+    """Anchors, their context and the replies that continue the conversation; the rest is dropped."""
     keep = {message_id for message_id, row in evidence.rows.items() if _is_direct_reply(row, plan)}
     keep.update(plan.anchors & evidence.rows.keys())
     for finding in findings:
