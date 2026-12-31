@@ -19,6 +19,7 @@ from ._base import (
     mcp_tool,
     structured_result,
 )
+from .message_view import FORWARD_OUTPUT_SCHEMA
 from .structured import MEDIA_OUTPUT_SCHEMA, SerializedMessageContent, serialize_message_content
 
 GET_MY_RECENT_ACTIVITY_OUTPUT_SCHEMA = {
@@ -48,6 +49,7 @@ GET_MY_RECENT_ACTIVITY_OUTPUT_SCHEMA = {
                     "text": {"type": "string"},
                     "content": {"type": ["object", "null"]},
                     "media": MEDIA_OUTPUT_SCHEMA,
+                    "forward": FORWARD_OUTPUT_SCHEMA,
                     "history_sync_state": {"type": "string"},
                     "reply_count": {"type": "integer"},
                     "reactions": {"type": "array", "items": {"type": "object"}},
@@ -275,6 +277,8 @@ def _structured_comment(comment: Mapping[str, object]) -> dict[str, object]:
         },
     }
     _add_media_if_present(result, serialized["media"])
+    if "forward" in comment:
+        result["forward"] = comment["forward"]
     if "context" in comment:
         result["context"] = [
             {**item, "is_telegram_content": True} for item in cast(list[dict[str, object]], comment["context"])

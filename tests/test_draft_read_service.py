@@ -46,6 +46,16 @@ def test_unknown_is_not_absent_and_read_does_not_schedule_acquisition(
     assert conn.total_changes == before
 
 
+@pytest.mark.parametrize(("status", "refreshing"), [("recovery_needed", True), ("recovering", True), ("ready", False)])
+def test_next_action_names_a_pending_refresh(
+    database: tuple[sqlite3.Connection, SQLiteDraftProjection], status: str, refreshing: bool
+) -> None:
+    conn, _projection = database
+    conn.execute("UPDATE draft_sync_state SET status=? WHERE account_id=42", (status,))
+    result = read_draft_request(conn, {"dialog_id": 100}, account_id=42)
+    assert ("being refreshed" in cast(str, result["next_action"])) is refreshing
+
+
 def test_retained_draft_read_returns_no_private_snapshot(
     database: tuple[sqlite3.Connection, SQLiteDraftProjection],
 ) -> None:

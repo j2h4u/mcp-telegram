@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Literal, NotRequired, Protocol, TypedDict, cast
 
 from ..alert_policy import incoming_human_dm_sql
+from ..message_contracts import FORWARD_SOURCE_NAME_SQL
 from ..models import DialogType, ReadMessage, ReadState
 from ..sync_read_model import LocalHistoryCoverage, compute_sync_coverage, history_sync_state, local_history_coverage
 from ..unread_rule import has_unread_activity_sql
@@ -511,7 +512,11 @@ _SELECT_DIALOG_ACCESS_META_SQL = (
 _COLLECT_UNREAD_DIALOG_CANDIDATES_SQL = (
     "SELECT sd.dialog_id, d.members FROM synced_dialogs sd "
     "LEFT JOIN dialogs d ON d.dialog_id = sd.dialog_id "
-    "WHERE sd.status IN ('synced', 'syncing') AND sd.read_inbox_max_id IS NOT NULL"
+    "WHERE sd.status IN ('synced', 'syncing') AND sd.read_inbox_max_id IS NOT NULL "
+    # A group the account left has no unread state; a personal chat may still hold unread deleted messages.
+    "AND (sd.dialog_id > 0 OR NOT EXISTS (SELECT 1 FROM dialog_listing_observations lo "
+    "JOIN dialog_directory_publication p ON p.singleton=1 AND p.account_id=lo.account_id "
+    "WHERE lo.dialog_id=sd.dialog_id AND lo.state='not_returned'))"
 )
 
 _COLLECT_UNREAD_DIALOGS_WITH_COUNTS_SQL = (
@@ -585,32 +590,36 @@ _SELECT_MESSAGES_SQL = (
     f"ORDER BY m.sent_at DESC LIMIT :limit"
 )
 
+# Identities come from message_fts_keys: reading them from messages_fts loads the stored text of every match.
+_FTS_MESSAGE_JOIN_SQL = (
+    "FROM messages_fts f JOIN message_fts_keys k ON k.id = f.rowid "
+    "JOIN messages m ON m.dialog_id = k.dialog_id AND m.message_id = k.message_id "
+)
+
 _FTS_SCOPED_QUERY_BODY_SQL = (
-    f"f.message_id, m.text, "
+    f"k.message_id, m.text, "
     f"{_SENDER_FIRST_NAME_SQL}, "
     f"m.sent_at, m.media_kind, m.media_payload, NULL AS content_kind, m.reply_to_msg_id, m.sender_id, m.forum_topic_id, "
     f"COALESCE(tm.title, CASE WHEN m.forum_topic_id = 1 THEN 'General' END) AS topic_title, "
     f"{EFFECTIVE_SENDER_ID_SQL}, m.is_service, m.out, m.dialog_id, m.service_action, m.formatting_entities, m.formatting_text, m.rich_message "
-    f"FROM messages_fts f "
-    f"JOIN messages m ON m.dialog_id = f.dialog_id AND m.message_id = f.message_id "
+    f"{_FTS_MESSAGE_JOIN_SQL}"
     f"LEFT JOIN topic_metadata tm "
     f"  ON tm.dialog_id = m.dialog_id AND tm.topic_id = m.forum_topic_id "
     f"{_SENDER_ENTITY_JOINS_SQL}"
-    f"WHERE messages_fts MATCH :query AND f.dialog_id = :dialog_id "
+    f"WHERE messages_fts MATCH :query AND k.dialog_id = :dialog_id "
     f"AND (:since_utc IS NULL OR m.sent_at >= :since_utc) "
     f"AND (:until_utc IS NULL OR m.sent_at < :until_utc) "
 )
 
 # _SELECT_FTS_ALL_SQL keeps entity joins only for sender identity.
 _FTS_GLOBAL_QUERY_BODY_SQL = (
-    f"f.message_id, m.text, "
+    f"k.message_id, m.text, "
     f"{_SENDER_FIRST_NAME_SQL}, "
     f"m.sent_at, m.media_kind, m.media_payload, NULL AS content_kind, m.reply_to_msg_id, m.sender_id, m.forum_topic_id, "
     f"COALESCE(tm.title, CASE WHEN m.forum_topic_id = 1 THEN 'General' END) AS topic_title, "
-    f"f.dialog_id, "
+    f"k.dialog_id, "
     f"{EFFECTIVE_SENDER_ID_SQL}, m.is_service, m.out, m.service_action, m.formatting_entities, m.formatting_text, m.rich_message "
-    f"FROM messages_fts f "
-    f"JOIN messages m ON m.dialog_id = f.dialog_id AND m.message_id = f.message_id "
+    f"{_FTS_MESSAGE_JOIN_SQL}"
     f"LEFT JOIN topic_metadata tm "
     f"  ON tm.dialog_id = m.dialog_id AND tm.topic_id = m.forum_topic_id "
     f"{_SENDER_ENTITY_JOINS_SQL}"
@@ -665,7 +674,7 @@ _LIST_MESSAGES_BASE_SQL = (
     f"{_EDIT_DATE_SQL}, "
     f"COALESCE(tm.title, CASE WHEN m.forum_topic_id = 1 THEN 'General' END) AS topic_title, "
     f"{EFFECTIVE_SENDER_ID_SQL}, m.is_service, m.out, m.dialog_id, "
-    f"mf.fwd_from_name, m.post_author, m.service_action, m.formatting_entities, m.formatting_text, m.rich_message "
+    f"{FORWARD_SOURCE_NAME_SQL} AS fwd_from_name, m.post_author, m.service_action, m.formatting_entities, m.formatting_text, m.rich_message "
     f"FROM messages m "
     f"LEFT JOIN topic_metadata tm "
     f"  ON tm.dialog_id = m.dialog_id AND tm.topic_id = m.forum_topic_id "
@@ -699,8 +708,9 @@ def _assert_select_columns_match_read_message() -> None:
             "rich_text_status",
         }
     )
-    aliases = frozenset(re.findall(r"\bAS\s+(\w+)", _LIST_MESSAGES_BASE_SQL))
-    bare = frozenset(re.findall(r"\b(?:m|mf)\.(\w+)\b", _LIST_MESSAGES_BASE_SQL))
+    sql = _LIST_MESSAGES_BASE_SQL.replace(FORWARD_SOURCE_NAME_SQL, "")  # its internals are not output columns
+    aliases = frozenset(re.findall(r"\bAS\s+(\w+)", sql))
+    bare = frozenset(re.findall(r"\b(?:m|mf)\.(\w+)\b", sql))
     found = aliases | bare
     missing = expected - found
     extra = (found - expected) - {"media_payload"}

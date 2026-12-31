@@ -134,7 +134,14 @@ GET_INBOX_OUTPUT_SCHEMA = {
                     **_ENTITY_IDENTITY_PROPERTIES,
                     "category": {"type": ["string", "null"]},
                     "dialog_type": {"type": ["string", "null"]},
-                    "unread_count": {"type": "integer"},
+                    "unread_count": {
+                        "type": "integer",
+                        "description": (
+                            "Unread incoming messages held locally, within the time filter and without service messages "
+                            "(joins, pins). Telegram's counter in list_dialogs and get_unread_summary includes those, "
+                            "so it can be higher."
+                        ),
+                    },
                     "unread_mentions_count": {
                         "type": "integer",
                         "description": (
@@ -246,7 +253,10 @@ GET_UNREAD_SUMMARY_OUTPUT_SCHEMA = {
                 "properties": {
                     **_ENTITY_IDENTITY_PROPERTIES,
                     "dialog_type": {"type": ["string", "null"]},
-                    "unread_count": {"type": ["integer", "null"]},
+                    "unread_count": {
+                        "type": ["integer", "null"],
+                        "description": "Telegram's own unread counter. It includes service messages (joins, pins), which get_inbox does not count.",
+                    },
                     "unread_mark": {"type": ["boolean", "null"]},
                     "unread_mentions_count": {"type": "integer"},
                     "unread_reactions_count": {"type": "integer"},

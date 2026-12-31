@@ -151,7 +151,10 @@ GET_DRAFT_OUTPUT_SCHEMA = {
     "properties": {
         "ok": {"type": "boolean"},
         "current": DRAFT_CURRENT_SCHEMA,
-        "acquisition_status": {"enum": ["unknown", "recovery_needed", "recovering", "ready", "failed"]},
+        "acquisition_status": {
+            "enum": ["unknown", "recovery_needed", "recovering", "ready", "failed"],
+            "description": "Refresh state of the local draft copy. With recovery_needed or recovering, current may predate a recent change.",
+        },
         "coverage_status": {"enum": ["unknown", "incomplete", "complete"]},
         "history": {"type": "array", "items": _HISTORY_ENTRY_SCHEMA, "maxItems": 10},
         "selected_history": _HISTORY_ENTRY_SCHEMA,

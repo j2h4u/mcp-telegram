@@ -8,6 +8,10 @@ import time
 from collections.abc import Sequence
 from typing import Protocol, cast, overload
 
+from ..unread_rule import has_unread_activity
+
+_UnreadFacts = tuple[int | None, int | None, int | None, int | None]
+
 
 class FolderReadCursor(Protocol):
     def fetchall(self) -> object: ...
@@ -121,12 +125,12 @@ def folder_summaries(conn: FolderReadConnection, *, account_id: int | None) -> l
         return []
     try:
         rows = cast(
-            list[tuple[int, str, int, int, int, int | None, int]],
+            list[tuple[int, str, int, str | None, int, int | None, int]],
             conn.execute(
                 """SELECT f.folder_id,
                           f.title,
                           COUNT(fm.dialog_id),
-                          CASE WHEN COUNT(fm.dialog_id) <> COUNT(d.unread_count) THEN NULL ELSE COALESCE(SUM(CASE WHEN d.unread_count > 0 THEN 1 ELSE 0 END), 0) END,
+                          CASE WHEN COUNT(fm.dialog_id) <> COUNT(d.unread_count) THEN NULL ELSE json_group_array(json_array(d.unread_count, d.unread_mark, d.unread_mentions_count, d.unread_reactions_count)) END,
                           CASE WHEN COUNT(fm.dialog_id) <> COUNT(d.unread_count) THEN NULL ELSE COALESCE(SUM(d.unread_count), 0) END,
                           MAX(d.last_message_at),
                           (SELECT COUNT(*) FROM telegram_folder_local_members unknown
@@ -153,12 +157,14 @@ def folder_summaries(conn: FolderReadConnection, *, account_id: int | None) -> l
             "id": int(folder_id),
             "title": str(title),
             "dialog_count": int(dialog_count),
-            "unread_dialog_count": None if unread_dialog_count is None else int(unread_dialog_count),
+            "unread_dialog_count": None
+            if member_facts is None
+            else sum(has_unread_activity(*facts) for facts in cast(list[_UnreadFacts], json.loads(member_facts))),
             "unread_count": None if unread_count is None else int(unread_count),
             "last_message_at": None if last_message_at is None else int(last_message_at),
             "unknown_membership_count": int(unknown_membership_count),
         }
-        for folder_id, title, dialog_count, unread_dialog_count, unread_count, last_message_at, unknown_membership_count in rows
+        for folder_id, title, dialog_count, member_facts, unread_count, last_message_at, unknown_membership_count in rows
     ]
 
 

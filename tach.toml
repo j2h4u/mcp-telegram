@@ -189,6 +189,7 @@ depends_on = ["mcp_telegram.dialog_availability", "mcp_telegram.dialog_directory
 path = "mcp_telegram.daemon_message"
 layer = "application"
 depends_on = [
+    "mcp_telegram.message_contracts",
     "mcp_telegram.formatter", "mcp_telegram.message_content", "mcp_telegram.models", "mcp_telegram.reactions.contracts", "mcp_telegram.todo_content",
     "mcp_telegram.telegram_fact_queries", "mcp_telegram.telegram_message_projection",
 ]
@@ -220,7 +221,7 @@ cannot_depend_on = [
 [[modules]]
 path = "mcp_telegram.reading.sqlite_projection"
 layer = "persistence"
-depends_on = ["mcp_telegram.alert_policy", "mcp_telegram.models", "mcp_telegram.sync_read_model", "mcp_telegram.unread_rule"]
+depends_on = ["mcp_telegram.message_contracts", "mcp_telegram.alert_policy", "mcp_telegram.models", "mcp_telegram.sync_read_model", "mcp_telegram.unread_rule"]
 
 [[modules]]
 path = "mcp_telegram.sync_assessment"
@@ -454,7 +455,7 @@ depends_on = ["mcp_telegram.folders.read_repository"]
 [[modules]]
 path = "mcp_telegram.folders.read_repository"
 layer = "persistence"
-depends_on = []
+depends_on = ["mcp_telegram.unread_rule"]
 
 [[modules]]
 path = "mcp_telegram.folders.worker"

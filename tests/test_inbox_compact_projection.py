@@ -155,6 +155,18 @@ def test_lower_tier_previews_are_removed_before_human_messages() -> None:
     assert human["messages"] == [2, 3]
 
 
+def test_long_bot_digest_does_not_push_out_every_group_preview() -> None:
+    def chat(dialog_id: int, category: str, count: int, size: int) -> dict[str, object]:
+        rows = [_message(dialog_id=dialog_id, message_id=i, text="x" * size) for i in range(1, count + 1)]
+        return _group(dialog_id, unread_count=count, category=category, dialog_type=category, messages=rows)
+
+    groups = [chat(1, "user", 5, 300), chat(2, "bot", 5, 4000), *(chat(-i, "supergroup", 5, 400) for i in range(3, 9))]
+    payload = _dict(_project(_response(groups), response_chars=16000, preview_chars=4000).structured_content)
+    shown = [len(_list(_dict(dialog)["messages"])) for dialog in _list(payload["dialogs"])]
+    assert shown[0] == 5
+    assert min(shown) >= 1
+
+
 def test_final_ascii_size_and_all_receipts_include_warnings_and_timezone() -> None:
     groups = [
         _group(

@@ -63,6 +63,20 @@ RICH_MEDIA_REFERENCE_GAPS_SCHEMA: dict[str, object] = {
     "additionalProperties": False,
 }
 
+FORWARD_OUTPUT_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "description": "Present on a forwarded message; its text is not necessarily the sender's own.",
+    "properties": {
+        "from_name": {
+            "type": "string",
+            "description": "Original author or chat. A bare number is a Telegram ID whose name is not known locally.",
+        }
+    },
+    "required": ["from_name"],
+    "additionalProperties": False,
+}
+
+
 MESSAGE_VIEW_SCHEMA: dict[str, object] = {
     "type": "object",
     "properties": {
@@ -108,12 +122,7 @@ MESSAGE_VIEW_SCHEMA: dict[str, object] = {
             "required": ["msg_id", "in_page", "context_included"],
             "additionalProperties": False,
         },
-        "forward": {
-            "type": "object",
-            "properties": {"from_name": {"type": "string"}},
-            "required": ["from_name"],
-            "additionalProperties": False,
-        },
+        "forward": FORWARD_OUTPUT_SCHEMA,
         "post_author": {"type": "string"},
         "edit_date": {"type": "integer"},
         "reactions": {
