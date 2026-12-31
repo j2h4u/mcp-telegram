@@ -259,6 +259,7 @@ async def test_search_scoped_result_applies_time_bounds_and_keeps_cursor_context
             PRIMARY KEY (dialog_id, topic_id)
         );
         CREATE VIRTUAL TABLE messages_fts USING fts5(dialog_id UNINDEXED, message_id UNINDEXED, text);
+        CREATE TABLE message_fts_keys (id INTEGER PRIMARY KEY, dialog_id INTEGER, message_id INTEGER);
         CREATE TABLE synced_dialogs (dialog_id INTEGER PRIMARY KEY, status TEXT NOT NULL);
         CREATE TABLE full_history_enrollment (
             dialog_id INTEGER PRIMARY KEY,
@@ -270,7 +271,9 @@ async def test_search_scoped_result_applies_time_bounds_and_keeps_cursor_context
         INSERT INTO messages (dialog_id, message_id, text, sent_at, is_service, out)
             VALUES (123, 10, 'needle in range', 150, 0, 0),
                    (123, 11, 'needle after range', 250, 0, 0);
-        INSERT INTO messages_fts VALUES (123, 10, 'needle in range'), (123, 11, 'needle after range');
+        INSERT INTO message_fts_keys VALUES (1, 123, 10), (2, 123, 11);
+        INSERT INTO messages_fts (rowid, dialog_id, message_id, text)
+            VALUES (1, 123, 10, 'needle in range'), (2, 123, 11, 'needle after range');
         """
     )
     seed_full_history_enrollment(conn, 123, enabled=False)

@@ -261,6 +261,12 @@ def _make_db() -> Iterator[sqlite3.Connection]:
     from mcp_telegram.fts import MESSAGES_FTS_DDL
 
     conn.execute(MESSAGES_FTS_DDL)
+    conn.execute(
+        "CREATE TABLE message_fts_keys(id INTEGER PRIMARY KEY,dialog_id INTEGER,message_id INTEGER,UNIQUE(dialog_id,message_id))"
+    )
+    conn.execute(
+        "CREATE TRIGGER message_fts_key_insert AFTER INSERT ON messages BEGIN INSERT INTO message_fts_keys(dialog_id,message_id) VALUES(NEW.dialog_id,NEW.message_id) ON CONFLICT(dialog_id,message_id) DO NOTHING; END"
+    )
     install_dialog_directory_coverage_schema(conn)
     conn.commit()
     try:
@@ -585,17 +591,14 @@ async def test_search_messages_response_includes_read_state_per_dialog() -> None
         _insert_entity(conn, 3, "Channel")
 
         # Insert messages and index into FTS
-        from mcp_telegram.fts import stem_text
+        from mcp_telegram.fts import INSERT_FTS_SQL, stem_text
 
         def _add(dialog_id: int, mid: int, text: str) -> None:
             conn.execute(
                 "INSERT INTO messages (dialog_id, message_id, sent_at, text, out) VALUES (?, ?, ?, ?, 0)",
                 (dialog_id, mid, 1_700_000_000, text),
             )
-            conn.execute(
-                "INSERT INTO messages_fts (dialog_id, message_id, stemmed_text) VALUES (?, ?, ?)",
-                (dialog_id, mid, stem_text(text)),
-            )
+            conn.execute(INSERT_FTS_SQL, (dialog_id, mid, stem_text(text)))
 
         _add(1, 10, "searchable needle alpha")
         _add(2, 20, "searchable needle beta")

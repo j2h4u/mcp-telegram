@@ -21,9 +21,8 @@ aliased ``d`` in a listing, or ``""`` for the unqualified columns of a
 ``… FROM dialogs WHERE dialog_id=?`` subquery.
 
 What a writer keeps in ``dialog_directory_facts.unread`` is the writer's policy, not
-part of the rule: the directory publication keeps the prior value on ``NULL``, the
-targeted publication overwrites it with ``NULL``, and realtime updates write ``1``
-only when rule 1 is ``True``.
+part of the rule: the directory and targeted publications keep the prior value on
+``NULL``, and realtime updates write ``1`` only when rule 1 is ``True``.
 """
 
 from __future__ import annotations

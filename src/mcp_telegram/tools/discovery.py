@@ -97,7 +97,10 @@ LIST_DIALOGS_OUTPUT_SCHEMA = {
                         "type": ["integer", "string"],
                         "description": "ISO-8601 time in the response timezone (see time_context) when Telegram first showed the content still retained for the newest draft of this dialog. Later updates that confirm unchanged content leave it in place. Present only with has_draft=true.",
                     },
-                    "unread_count": {"type": ["integer", "null"]},
+                    "unread_count": {
+                        "type": ["integer", "null"],
+                        "description": "Telegram's own unread counter. It includes service messages (joins, pins), which get_inbox does not count.",
+                    },
                     "sync_coverage_pct": {"type": ["integer", "null"]},
                     "saved_message_count": {"type": "integer"},
                     "history_scope": {"type": "string", "enum": [item.value for item in HistoryScope]},
@@ -207,7 +210,10 @@ LIST_DIALOGS_OUTPUT_SCHEMA = {
                     "id": {"type": "integer"},
                     "title": TELEGRAM_CONTENT_OUTPUT_SCHEMA,
                     "dialog_count": {"type": "integer"},
-                    "unread_dialog_count": {"type": ["integer", "null"]},
+                    "unread_dialog_count": {
+                        "type": ["integer", "null"],
+                        "description": "Dialogs that list_dialogs returns for this folder with unread_only=true: unread messages, mentions, reactions or an unread mark.",
+                    },
                     "unread_count": {"type": ["integer", "null"]},
                     "last_message_at": {"type": ["integer", "string", "null"]},
                     "unknown_membership_count": {"type": "integer"},

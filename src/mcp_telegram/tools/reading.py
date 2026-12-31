@@ -533,6 +533,28 @@ def _list_messages_warnings(data: dict) -> list[StructuredWarning]:
     return warnings
 
 
+def _beyond_horizon_warning(until_utc: str | None, data: dict) -> StructuredWarning | None:
+    """Name the unverified tail of an interval whose earlier part is complete."""
+    horizon = data.get("observation_horizon_at")
+    if (
+        until_utc is None
+        or data.get("coverage") != "complete_as_of"
+        or data.get("interval_coverage") != "beyond_horizon"
+        or not isinstance(horizon, int)
+    ):
+        return None
+    verified_until = datetime.fromtimestamp(horizon, tz=UTC).isoformat()
+    return structured_warning(
+        "interval_beyond_verified_history",
+        (
+            f"Local history is complete only up to {verified_until}. From then until {until_utc} "
+            "messages may exist that are not returned here."
+        ),
+        severity="warning",
+        action="Do not treat missing messages after that time as absent; repeat this read later or omit until_utc.",
+    )
+
+
 def _incomplete_history_warning(verified_from: object, horizon: object) -> StructuredWarning:
     if not isinstance(verified_from, int) or not isinstance(horizon, int):
         return structured_warning(
@@ -808,6 +830,8 @@ def _list_messages_structured_content(ctx: _ListMessagesStructuredContentContext
     read_state = data.get("read_state")
     ordered_rows = _chronological_message_rows(rows)
     warnings = _list_messages_warnings(data)
+    if horizon_warning := _beyond_horizon_warning(args.until_utc, data):
+        warnings.append(horizon_warning)
     if topic_warning := _list_messages_topic_warning(ctx):
         warnings.append(topic_warning)
     return {

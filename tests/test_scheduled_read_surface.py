@@ -35,7 +35,7 @@ from tests.test_daemon_api import (
 )
 from tests.test_mcp_account_protection import _local_daemon
 
-FUTURE_BASE = int(time.time()) + 86_400
+FUTURE_BASE = 4_000_000_000  # constant: it reaches parametrized test IDs, which xdist workers must agree on
 LIFECYCLE_FIELDS = {
     "message_state",
     "visibility",

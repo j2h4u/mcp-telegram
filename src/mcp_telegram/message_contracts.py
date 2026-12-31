@@ -70,6 +70,13 @@ class EntityRecord:
     value: str | None
 
 
+# Telegram names a forward's source only when its account is hidden; otherwise it sends an id.
+FORWARD_SOURCE_NAME_SQL = (
+    "COALESCE(mf.fwd_from_name, (SELECT e.name FROM entities e WHERE e.id = mf.fwd_from_peer_id), "
+    "CAST(mf.fwd_from_peer_id AS TEXT))"
+)
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ForwardRecord:
     """One row in message_forwards."""

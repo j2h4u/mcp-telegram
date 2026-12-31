@@ -8,6 +8,7 @@ from typing import cast
 
 from .formatter import format_reaction_counts
 from .message_content import project_message_text
+from .message_contracts import FORWARD_SOURCE_NAME_SQL
 from .models import ContentKind, ReadMessage
 from .reactions.contracts import ReactionFreshness
 from .telegram_fact_queries import enrich_reaction_events, reaction_event_projection_by_message, read_at_map
@@ -56,6 +57,22 @@ def fetch_text_links_by_message(
         key: [(int(cast(int | str, row[0])), int(cast(int | str, row[1])), str(row[2])) for row in rows]
         for key, rows in facts.items()
     }
+
+
+def fetch_forward_sources_by_message(
+    conn: sqlite3.Connection, keys: Sequence[tuple[int, int]]
+) -> dict[tuple[int, int], str]:
+    """Return the displayed source of every forwarded message in a page of identities."""
+    rows = cast(
+        list[tuple[int, int, str | None]],
+        conn.execute(
+            f"SELECT mf.dialog_id, mf.message_id, {FORWARD_SOURCE_NAME_SQL} FROM json_each(?) j "
+            "JOIN message_forwards mf ON mf.dialog_id = json_extract(j.value, '$[0]') "
+            "AND mf.message_id = json_extract(j.value, '$[1]')",
+            (json.dumps(keys),),
+        ).fetchall(),
+    )
+    return {(dialog_id, message_id): name for dialog_id, message_id, name in rows if name}
 
 
 def fetch_reaction_counts_by_message(

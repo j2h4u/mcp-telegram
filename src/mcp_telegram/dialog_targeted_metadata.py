@@ -128,7 +128,7 @@ def publish_targeted_dialog(  # noqa: PLR0913 - independent observation fences
         observation_order=order,
     )
     conn.execute(
-        f"UPDATE dialog_directory_facts SET unread=(SELECT {folder_unread_sql('')} FROM dialogs WHERE dialog_id=?) "
+        f"UPDATE dialog_directory_facts SET unread=COALESCE((SELECT {folder_unread_sql('')} FROM dialogs WHERE dialog_id=?),unread) "
         "WHERE dialog_id=? AND EXISTS (SELECT 1 FROM dialogs WHERE dialog_id=?)",
         (dialog_id, dialog_id, dialog_id),
     )

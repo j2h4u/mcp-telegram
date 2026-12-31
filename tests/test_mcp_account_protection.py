@@ -293,6 +293,8 @@ async def test_registered_assessments_follow_local_results_and_protection(  # no
         if key == "messages":
             assert coverage["interval_coverage"] == interval
             assert ("extends beyond" in read_summary) is (interval == "beyond_horizon")
+            warned = {cast(dict[str, object], item)["kind"] for item in cast(list[object], payload["warnings"])}
+            assert ("interval_beyond_verified_history" in warned) is (interval == "beyond_horizon")
         else:
             assert "interval_coverage" not in coverage
             assert "interval coverage is unknown" in read_summary

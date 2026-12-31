@@ -12,7 +12,11 @@ from pathlib import Path
 from typing import Protocol, cast
 
 from .activity_dialog_kinds import normalize_activity_dialog_kinds
-from .daemon_message import fetch_reaction_counts_by_message, fetch_text_links_by_message
+from .daemon_message import (
+    fetch_forward_sources_by_message,
+    fetch_reaction_counts_by_message,
+    fetch_text_links_by_message,
+)
 from .dialog_directory_coverage import DialogDirectoryCoverage
 from .dialog_identity import read_dialog_identities
 from .dialog_identity_contracts import DialogIdentity
@@ -778,6 +782,14 @@ def _project_activity_comments(
     return comments
 
 
+def _add_activity_forwards(conn: sqlite3.Connection, comments: list[dict[str, object]]) -> None:
+    keys = [(cast(int, comment["dialog_id"]), cast(int, comment["message_id"])) for comment in comments]
+    sources = fetch_forward_sources_by_message(conn, keys)
+    for key, comment in zip(keys, comments, strict=True):
+        if key in sources:
+            comment["forward"] = {"from_name": sources[key]}
+
+
 class DaemonActivityStatsService:
     """Activity and stats orchestration for daemon-side query handling."""
 
@@ -899,6 +911,7 @@ class DaemonActivityStatsService:
         reactions_by_msg = _activity_reactions_by_message(conn, rows)
 
         comments = _project_activity_comments(rows, links_by_msg, reactions_by_msg)
+        _add_activity_forwards(conn, comments)
         if parsed.context is not None or parsed.include_replies_outside_window:
             _add_activity_context(conn, comments, parsed)
 

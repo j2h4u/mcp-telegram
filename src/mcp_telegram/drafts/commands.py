@@ -56,7 +56,10 @@ logger = logging.getLogger(__name__)
 _ACTIONS = frozenset({"create", "update", "clear", "restore"})
 _OPERATION_KEY_LIMIT = 128
 _VERSION_LIMIT = 256
-_UNVERIFIED_ACTION = "The retained state may predate this write. Do not repeat it; await reconciliation."
+_UNVERIFIED_ACTION = (
+    "The retained state may predate this write. Do not repeat it; call get_draft in about 30 seconds, "
+    "until acquisition_status is ready."
+)
 _SNAPSHOT_FAILURE_MESSAGES = {
     "draft_formatting_conflict": "Changing this text invalidates its formatting; set drop_formatting=true to replace it with plain text.",
     "rich_text_update_unsupported": "This draft contains rich text blocks; edit that composition in Telegram.",

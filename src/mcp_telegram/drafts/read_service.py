@@ -17,6 +17,11 @@ from mcp_telegram.drafts.history import (
 )
 from mcp_telegram.rich_content import decode_rich_message, rich_media_reference_gaps
 
+_REFRESH_PENDING_ACTION = (
+    "The local draft copy is being refreshed from Telegram, so current may predate a recent change, including one just "
+    "saved by manage_draft. Repeat get_draft in about 30 seconds, until acquisition_status is ready. "
+)
+
 
 def current_draft_output(state: DraftState) -> dict[str, object]:
     rich, rich_status, text_status = decode_rich_message(state.rich_message_json)
@@ -126,12 +131,15 @@ def _draft_response(
 ) -> dict[str, object]:
     current = current_draft_output(state)
     full_history = [_history_output(entry) for entry in history]
+    evidence = _sync_evidence(conn, account_id)
+    refreshing = evidence["acquisition_status"] in {"recovery_needed", "recovering"}
     result: dict[str, object] = {
         "ok": True,
         "current": current,
-        **_sync_evidence(conn, account_id),
+        **evidence,
         "history": [_omit_content(entry, "response_budget") for entry in full_history],
-        "next_action": "Use get_draft with history_id to read omitted history content. "
+        "next_action": (_REFRESH_PENDING_ACTION if refreshing else "")
+        + "Use get_draft with history_id to read omitted history content. "
         "Use manage_draft explicitly to change a draft; send manually in Telegram.",
     }
     if selected is not None:

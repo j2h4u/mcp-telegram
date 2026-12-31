@@ -2143,7 +2143,7 @@ async def test_directory_publication_keeps_prior_unread_when_rule_is_null(
         conn.close()
 
 
-def test_publish_targeted_dialog_writes_rule_result_and_null_overwrites(tmp_path: Path) -> None:
+def test_publish_targeted_dialog_keeps_prior_result_when_facts_are_unknown(tmp_path: Path) -> None:
     db_path = tmp_path / "sync.db"
     ensure_sync_schema(db_path)
     conn = _open_sync_db(db_path)
@@ -2182,7 +2182,7 @@ def test_publish_targeted_dialog_writes_rule_result_and_null_overwrites(tmp_path
 
         # (count, mark, mentions) -> rule 1; the stored row is read back after every publication.
         publish(count=0, mark=None, order=1)
-        assert conn.execute("SELECT unread FROM dialog_directory_facts WHERE dialog_id=11").fetchone() == (None,)
+        assert conn.execute("SELECT unread FROM dialog_directory_facts WHERE dialog_id=11").fetchone() == (1,)
         publish(count=3, mark=None, order=2)
         assert conn.execute("SELECT unread FROM dialog_directory_facts WHERE dialog_id=11").fetchone() == (1,)
         publish(count=0, mark=False, order=3)

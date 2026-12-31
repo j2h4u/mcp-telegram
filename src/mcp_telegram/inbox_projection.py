@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import cast
 
-from .budget import unread_chat_tier
+from .budget import UNREAD_TIER_HUMAN_DM, unread_chat_tier
 from .entity_identity import project_entity_identity
 from .formatter import _render_read_state_header
 from .message_view import project_message_view, project_read_markers
@@ -58,6 +58,8 @@ INBOX_MESSAGE_FIELDS = frozenset(
 
 _MAX_INBOX_USERNAME_CHARS = 64
 _MAX_INBOX_TOPIC_CHARS = 256
+_CLIPPED_FIELDS = (("content", "text"), ("media", "description"))
+_MIN_CLIPPED_CHARS = 32
 
 
 def _read_state_scalar(key: str, value: object) -> bool:
@@ -265,13 +267,13 @@ def _project_inbox_message(message: ReadMessage, full: dict[str, object], previe
 def _clip_inbox_content(item: dict[str, object], preview_chars: int | None) -> tuple[int, bool]:
     source_length = 0
     truncated = False
-    for container, field in (("content", "text"), ("media", "description")):
+    for container, field in _CLIPPED_FIELDS:
         value = item.get(container)
         if not isinstance(value, dict) or not isinstance(value.get(field), str):
             continue
         original = value[field]
         source_length += len(original)
-        cap = preview_chars if preview_chars is not None else max(32, len(original) // 2)
+        cap = preview_chars if preview_chars is not None else max(_MIN_CLIPPED_CHARS, len(original) // 2)
         if len(original) > cap:
             value[field] = original[: cap - 3] + "..."
             truncated = True
@@ -282,6 +284,24 @@ def _inbox_size(payload: Mapping[str, object]) -> int:
     return len(json.dumps(payload, ensure_ascii=True, separators=(",", ":")))
 
 
+def _inbox_drop_order(item: tuple[int, dict[str, object]]) -> tuple[bool, bool, int, int, int, int]:
+    """Rank previews for removal: all other chats give up extra previews and length before any loses its last one."""
+    position, dialog = item
+    messages = cast(list[object], dialog["messages"])
+    tier = unread_chat_tier(dialog)
+    excess = 0 if len(messages) > 1 else max(0, _longest_preview(messages[0]) - _MIN_CLIPPED_CHARS)
+    return tier != UNREAD_TIER_HUMAN_DM, len(messages) > 1, excess, tier, len(messages), position
+
+
+def _longest_preview(message: object) -> int:
+    if not isinstance(message, dict):
+        return 0
+    return max(
+        len(str(cast(dict[str, object], message.get(container) or {}).get(field, "")))
+        for container, field in _CLIPPED_FIELDS
+    )
+
+
 def _drop_largest_inbox_preview(dialogs: list[object]) -> bool:
     candidates = [
         (position, dialog)
@@ -290,9 +310,7 @@ def _drop_largest_inbox_preview(dialogs: list[object]) -> bool:
     ]
     if not candidates:
         return False
-    _, dialog = max(
-        candidates, key=lambda item: (unread_chat_tier(item[1]), len(cast(list[object], item[1]["messages"])), item[0])
-    )
+    _, dialog = max(candidates, key=_inbox_drop_order)
     messages = cast(list[object], dialog["messages"])
     oldest = messages[0]
     if isinstance(oldest, dict) and _clip_inbox_content(oldest, None)[1]:
@@ -386,7 +404,7 @@ def _finalize_inbox_payload(payload: dict[str, object], response_chars: int = 24
                 structured_warning(
                     "inbox_previews_hidden",
                     f"{budget['hidden_count']} current-page messages are not shown in these previews.",
-                    action="Read full messages with list_messages using the dialog entity username or telegram_id; inspect deleted-message tombstones with list_conversation_changes.",
+                    action="Raise response_chars or messages_per_dialog to preview more here. Read full messages with list_messages using the dialog entity username or telegram_id; inspect deleted-message tombstones with list_conversation_changes.",
                 )
             )
         payload["warnings"] = warnings
@@ -454,7 +472,7 @@ def _inbox_budget_payload(
         "allocation_policy": (
             f"ranked round-robin limit={args.limit}, messages_per_dialog={args.messages_per_dialog}, "
             f"dialogs_per_page={args.dialogs_per_page}, preview_chars={args.preview_chars}, "
-            f"response_chars={args.response_chars}; shorten then remove lower-priority previews first"
+            f"response_chars={args.response_chars}; to fit response_chars, shorten then remove previews, keeping personal chats and one preview per chat longest"
         ),
     }
 
