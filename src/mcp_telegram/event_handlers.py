@@ -182,7 +182,7 @@ from .realtime_history_policy import (
     allows_new_message,
     realtime_history_coverage,
 )
-from .recent_history import is_window_dialog
+from .recent_history import is_after_window_head, is_window_dialog
 from .runtime_observations import RuntimeObservationSink
 from .scheduled_messages import (
     mark_scheduled_messages_removed,
@@ -880,7 +880,7 @@ class EventHandlerManager:
         self._client.add_event_handler(self.on_raw_identity_or_notify, events.Raw())
         self._client.add_event_handler(self.on_new_message, events.NewMessage)
         self._client.add_event_handler(
-            self.on_raw_topic_message,
+            self.on_raw_service_message,
             events.Raw(types=[UpdateNewMessage, UpdateNewChannelMessage]),
         )
         self._client.add_event_handler(self.on_message_edited, events.MessageEdited)
@@ -942,7 +942,7 @@ class EventHandlerManager:
         if self._update_barrier is not None:
             self._update_barrier.cancel()
         self._client.remove_event_handler(self.on_new_message)
-        self._client.remove_event_handler(self.on_raw_topic_message)
+        self._client.remove_event_handler(self.on_raw_service_message)
         self._client.remove_event_handler(self.on_message_edited)
         self._client.remove_event_handler(self.on_message_deleted)
         self._client.remove_event_handler(self.on_outbox_read)
@@ -1546,66 +1546,57 @@ class EventHandlerManager:
         self._handle_topic_message_action(conn, dialog_id, msg, now, observation_order=observation_order)
 
     @_demand_root(DemandKind.REALTIME_EVENT_ACQUISITION)
-    async def on_raw_topic_message(self, update: object) -> None:
-        """Project topic service messages omitted by Telethon's NewMessage builder."""
+    async def on_raw_service_message(self, update: object) -> None:
+        """Persist service messages, which Telethon's NewMessage builder omits."""
         try:
             if not isinstance(update, (UpdateNewMessage, UpdateNewChannelMessage)):
                 return
             msg = update.message
-            if not isinstance(msg, MessageService):
+            if not isinstance(msg, MessageService) or msg.peer_id is None:
                 return
-            action = getattr(msg, "action", None)
-            if not isinstance(
-                action,
-                (
-                    MessageActionTopicCreate,
-                    MessageActionTopicEdit,
-                    MessageActionTodoAppendTasks,
-                    MessageActionTodoCompletions,
-                ),
-            ):
+            dialog_id = int(get_peer_id(msg.peer_id))
+            if await self._realtime_coverage(dialog_id) is RealtimeHistoryCoverage.NO_REALTIME_HISTORY:
                 return
-            peer = getattr(msg, "peer_id", None)
-            if peer is None:
-                return
-            dialog_id = int(get_peer_id(cast(TypePeer, peer)))
-            if not self._metadata_realtime_allowed(await self._realtime_coverage(dialog_id)):
-                return
-            now = delivered_observed_at()
-
-            def _persist_event_0(conn: sqlite3.Connection) -> None:
-                with write_transaction(conn):
-                    observation_order = delivered_observation_order(conn)
-                    if not self._metadata_realtime_allowed(_event_history_coverage(conn, dialog_id)):
-                        return
-                    if isinstance(action, (MessageActionTodoAppendTasks, MessageActionTodoCompletions)):
-                        if not self._delivery_auth_available() or not allows_new_message(
-                            _event_history_coverage(conn, dialog_id),
-                            outgoing=bool(getattr(msg, "out", False)),
-                        ):
-                            return
-                        already_retained = read_message_text(conn, dialog_id, int(msg.id)).found
-                        extracted = extract_message_row(dialog_id, msg)
-                        actor = cast(TypePeer | None, getattr(msg, "from_id", None))
-                        if actor is not None:
-                            extracted = replace(
-                                extracted, message=replace(extracted.message, sender_id=int(get_peer_id(actor)))
-                            )
-                        extracted = replace(extracted, observation_order=observation_order)
-                        insert_messages_with_fts(conn, [extracted], priority=HydrationPriority.FOREGROUND)
-                        if not already_retained:
-                            enqueue_todo_refresh(conn, dialog_id, msg, now, observation_order)
-                    else:
-                        self._handle_topic_message_action(
-                            conn, dialog_id, cast(_MessageLike, msg), now, observation_order=observation_order
-                        )
-
-            await self._writer.run(_persist_event_0)
-            if isinstance(action, (MessageActionTodoAppendTasks, MessageActionTodoCompletions)):
-                self._offer_message_ingestion()
+            accepted, counts = await self._writer.run(lambda conn: self._persist_service_message(conn, dialog_id, msg))
+            self._finish_new_message(dialog_id, cast(_MessageLike, msg), accepted, False, counts)
         except Exception:
             fail_delivered_update()
-            logger.exception("event_raw_topic_message_failed update=%r", type(update).__name__)
+            logger.exception("event_raw_service_message_failed update=%r", type(update).__name__)
+
+    def _persist_service_message(
+        self, conn: sqlite3.Connection, dialog_id: int, msg: MessageService
+    ) -> tuple[RealtimeHistoryCoverage | None, MembershipSignalCounts | None]:
+        """Return the coverage that admitted the body, or None when only metadata was projected."""
+        now = delivered_observed_at()
+        with write_transaction(conn):
+            observation_order = delivered_observation_order(conn)
+            coverage = _event_history_coverage(conn, dialog_id)
+            counts = None
+            admitted = self._delivery_auth_available() and allows_new_message(coverage, outgoing=bool(msg.out))
+            if admitted:
+                counts = self._insert_service_message(conn, dialog_id, msg, now, observation_order)
+                self._record_body_event(conn, dialog_id, now)
+            if admitted or self._metadata_realtime_allowed(coverage):
+                self._project_new_message_metadata(
+                    conn, dialog_id, cast(_MessageLike, msg), now, observation_order=observation_order
+                )
+        return (coverage if admitted else None), counts
+
+    @staticmethod
+    def _insert_service_message(
+        conn: sqlite3.Connection, dialog_id: int, msg: MessageService, now: int, observation_order: int
+    ) -> MembershipSignalCounts | None:
+        require_write_transaction(conn)
+        already_retained = read_message_text(conn, dialog_id, int(msg.id)).found
+        extracted = replace(extract_message_row(dialog_id, msg), observation_order=observation_order)
+        if msg.from_id is not None:
+            extracted = replace(extracted, message=replace(extracted.message, sender_id=int(get_peer_id(msg.from_id))))
+        result = insert_messages_with_fts(conn, [extracted], priority=HydrationPriority.FOREGROUND)
+        if not already_retained and isinstance(
+            msg.action, (MessageActionTodoAppendTasks, MessageActionTodoCompletions)
+        ):
+            enqueue_todo_refresh(conn, dialog_id, msg, now, observation_order)
+        return result.membership_counts
 
     def _handle_topic_message_action(
         self,
@@ -1750,6 +1741,12 @@ class EventHandlerManager:
             )
 
             if not existing.found:
+                if coverage is RealtimeHistoryCoverage.RECENT and await self._writer.run(
+                    lambda conn: is_after_window_head(conn, dialog_id, message_id)
+                ):
+                    # Telegram may deliver a fresh message only as its first edit.
+                    await self.on_new_message(cast(_NewMessageEvent, event))
+                    return
                 if await self._insert_missing_edited_message(
                     dialog_id, msg, coverage, now, observation_order, profile_owner_account_id
                 ):

@@ -107,13 +107,13 @@ async def test_raw_service_create_and_edit_use_peer_id_and_prefer_top_target(
 ) -> None:
     manager = _manager(client, db)
     create = _service(10, PeerChannel(123), MessageActionTopicCreate("old", 0, icon_emoji_id=4))
-    await manager.on_raw_topic_message(UpdateNewChannelMessage(message=create, pts=1, pts_count=1))
+    await manager.on_raw_service_message(UpdateNewChannelMessage(message=create, pts=1, pts_count=1))
 
     reply = MessageReplyHeader(reply_to_msg_id=10, reply_to_top_id=999)
     edit = _service(20, PeerChannel(123), MessageActionTopicEdit(title="new"), reply)
     # Channel peer 123 is -1000000000123, so seed under Telethon's marked id.
     dialog_id = -1000000000123
-    await manager.on_raw_topic_message(UpdateNewChannelMessage(message=edit, pts=2, pts_count=1))
+    await manager.on_raw_service_message(UpdateNewChannelMessage(message=edit, pts=2, pts_count=1))
 
     rows = _topic_rows(db, dialog_id)
     assert rows[10][1:] == ("old", 4, None, None)
@@ -128,8 +128,8 @@ async def test_raw_topic_events_ignore_nonservice_unknown_and_coverage_denied(
     manager.register()
     peer = PeerChannel(123)
     regular = Message(id=1, peer_id=peer, message="hello", date=datetime.now(UTC), out=False)
-    await manager.on_raw_topic_message(UpdateNewMessage(message=regular, pts=1, pts_count=1))
-    await manager.on_raw_topic_message(
+    await manager.on_raw_service_message(UpdateNewMessage(message=regular, pts=1, pts_count=1))
+    await manager.on_raw_service_message(
         UpdateNewMessage(message=_service(2, peer, MessageActionTopicCreate("ignored", 0)), pts=2, pts_count=1)
     )
     assert _topic_rows(db, -1000000000123) == {}
@@ -139,7 +139,7 @@ def test_raw_topic_handler_registration_is_symmetric(client: MagicMock, db: sqli
     manager = event_manager(client, db, asyncio.Event())
     manager.register()
     raw_calls = [
-        call for call in client.add_event_handler.call_args_list if call.args[0].__name__ == "on_raw_topic_message"
+        call for call in client.add_event_handler.call_args_list if call.args[0].__name__ == "on_raw_service_message"
     ]
     assert len(raw_calls) == 1
     assert isinstance(raw_calls[0].args[1], events.Raw)
@@ -152,7 +152,7 @@ def test_raw_topic_handler_registration_is_symmetric(client: MagicMock, db: sqli
         assert raw_builder.build(update) is update
         assert raw_builder.filter(update) is update
     manager.unregister()
-    assert any(call.args[0].__name__ == "on_raw_topic_message" for call in client.remove_event_handler.call_args_list)
+    assert any(call.args[0].__name__ == "on_raw_service_message" for call in client.remove_event_handler.call_args_list)
 
 
 @pytest.mark.asyncio
@@ -371,7 +371,7 @@ async def test_delivered_partial_topics_are_retained_and_locally_visible(db, cli
     create = MessageService(
         id=10, peer_id=peer, date=datetime(2026, 1, 1, tzinfo=UTC), action=MessageActionTopicCreate("topic", 0x6FB9F0)
     )
-    await manager.on_raw_topic_message(UpdateNewChannelMessage(message=create, pts=1, pts_count=1))
+    await manager.on_raw_service_message(UpdateNewChannelMessage(message=create, pts=1, pts_count=1))
     edit = MessageService(
         id=20,
         peer_id=peer,
@@ -379,7 +379,7 @@ async def test_delivered_partial_topics_are_retained_and_locally_visible(db, cli
         action=MessageActionTopicEdit(title="new", hidden=True),
         reply_to=MessageReplyHeader(reply_to_msg_id=99),
     )
-    await manager.on_raw_topic_message(UpdateNewChannelMessage(message=edit, pts=2, pts_count=1))
+    await manager.on_raw_service_message(UpdateNewChannelMessage(message=edit, pts=2, pts_count=1))
     await manager.on_raw_forum_topic_pinned(UpdatePinnedForumTopic(peer=peer, topic_id=98, pinned=True))
     assert db.execute(
         "SELECT title,icon_color FROM topic_metadata WHERE dialog_id=? AND topic_id=10", (dialog,)
@@ -429,7 +429,7 @@ async def test_partial_pin_reopens_and_reaches_registered_mcp(db, client, monkey
         MessageActionTopicEdit(title="hidden", hidden=True),
         MessageReplyHeader(reply_to_msg_id=56),
     )
-    await manager.on_raw_topic_message(UpdateNewChannelMessage(message=hidden, pts=2, pts_count=1))
+    await manager.on_raw_service_message(UpdateNewChannelMessage(message=hidden, pts=2, pts_count=1))
     path = db.execute("PRAGMA database_list").fetchone()[2]
     reopened = sqlite3.connect(path)
     feedback = sqlite3.connect(":memory:")

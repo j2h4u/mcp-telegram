@@ -23,6 +23,19 @@ def is_window_dialog(conn: sqlite3.Connection, dialog_id: int) -> bool:
     return conn.execute("SELECT d.dialog_id " + _FROM + " AND d.dialog_id=?", (dialog_id,)).fetchone() is not None
 
 
+def is_after_window_head(conn: sqlite3.Connection, dialog_id: int, message_id: int) -> bool:
+    """Whether a message is newer than everything the recent window already read from Telegram."""
+    return (
+        conn.execute(
+            "SELECT 1 FROM recent_history_windows w "
+            "JOIN dialog_directory_state s ON s.singleton=1 AND s.account_id=w.account_id "
+            "WHERE w.dialog_id=? AND w.head<?",
+            (dialog_id, message_id),
+        ).fetchone()
+        is not None
+    )
+
+
 @dataclass(frozen=True)
 class Window:
     dialog_id: int

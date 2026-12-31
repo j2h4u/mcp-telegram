@@ -1658,7 +1658,7 @@ def test_register_adds_handlers(
     expected = [
         manager.on_raw_identity_or_notify,
         manager.on_new_message,
-        manager.on_raw_topic_message,
+        manager.on_raw_service_message,
         manager.on_message_edited,
         manager.on_message_deleted,
         manager.on_outbox_read,
@@ -1688,7 +1688,7 @@ def test_unregister_removes_handlers(
 
     expected = [
         manager.on_new_message,
-        manager.on_raw_topic_message,
+        manager.on_raw_service_message,
         manager.on_message_edited,
         manager.on_message_deleted,
         manager.on_outbox_read,
