@@ -198,7 +198,7 @@ ancestors including unstored ones, descendants) minus the settled anchors of
 `conversation_context_settled`; anchors younger than one day wait. One slice is
 one background page of at most 100 messages. It keeps only anchors, their
 context and replies to the account's own branch, unmarks them, and claims no history coverage. An
-anchor is settled when a page shows its context or a history edge on each side,
+anchor is settled when a page shows its full context on each side,
 or shows that it is deleted; after at most one more page per side it is settled
 anyway. A dialog with no eligible anchor is checked again after six hours, and
 an inaccessible one after
