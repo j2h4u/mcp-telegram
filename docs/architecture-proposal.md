@@ -115,6 +115,10 @@ History and bounded context use local projections regardless of sync lifecycle
 or enabled enrollment. A retained context anchor is required; missing, deleted
 and time-excluded local anchors are distinct outcomes. Selection availability,
 historical coverage, observation horizon and current access are independent.
+For dialogs without full synchronization, a completed recent window supplies a
+verified interval: `verified_from_at` is where the gap-free run starts, and
+`observation_horizon_at` is the last directory observation whose top message is
+already retained, or otherwise the last message before the first missing id.
 Legacy fragment markers are not successful acquisition receipts. Neither local
 pagination exhaustion nor incomplete sender/topic attribution establishes
 remote absence. Explicit history acquisition remains sync enrollment, not a

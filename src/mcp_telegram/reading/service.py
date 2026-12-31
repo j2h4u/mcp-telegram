@@ -50,7 +50,6 @@ from ..sync_read_model import (
     LocalHistoryCoverage,
     SyncReadModelContractError,
     build_sync_read_model,
-    local_history_coverage,
 )
 from ..sync_transactions import read_snapshot
 from ..temporal import parse_utc_boundary, read_time_bounds
@@ -94,6 +93,7 @@ from .sqlite_projection import (
     _build_access_metadata,
     _build_list_messages_query,
     _compute_snapshot_age_h,
+    _history_coverage,
     _read_state_for_dialog,
     count_dialog_rows,
     directory_time_page_sql,
@@ -227,6 +227,7 @@ class _SearchData(TypedDict):
     history_sync_state: NotRequired[str]
     sync_coverage_pct: NotRequired[int | None]
     observation_horizon_at: NotRequired[int | None]
+    verified_from_at: NotRequired[int | None]
     history_depth_complete: NotRequired[bool]
     last_delta_checked_at: NotRequired[int | None]
     access_lost_at: NotRequired[int | None]
@@ -1211,8 +1212,7 @@ class ReadingService:
             request = dataclasses.replace(request, unread_after_id=unread_position.value)
 
         with timing_phase("local_projection"):
-            row = _fetchone_row(self._conn.execute(_SELECT_SYNC_STATUS_SQL, (dialog_id,)))
-            status = _status_from_row(row)
+            status = _status_from_row(_fetchone_row(self._conn.execute(_SELECT_SYNC_STATUS_SQL, (dialog_id,))))
             identity = read_dialog_identities(self._conn, [dialog_id])[dialog_id]
             dialog_type = identity.dialog_type.value
             read_state = _read_state_for_dialog(self._conn, dialog_id, dialog_type)
@@ -1240,12 +1240,9 @@ class ReadingService:
         with timing_phase("local_projection"):
             access_metadata = _build_access_metadata(self._conn, dialog_id, status)
         result["data"].update(access_metadata)
-        result["data"]["interval_coverage"] = local_history_coverage(
-            status, access_metadata["last_synced_at"], access_metadata["history_depth_complete"]
-        ).interval_coverage(request.until_utc)
-        result["data"]["selection_state"] = local_history_coverage(
-            status, access_metadata["last_synced_at"], access_metadata["history_depth_complete"]
-        ).selection_state(
+        history_coverage = _history_coverage(access_metadata)
+        result["data"]["interval_coverage"] = history_coverage.interval_coverage(request.since_utc, request.until_utc)
+        result["data"]["selection_state"] = history_coverage.selection_state(
             present=bool(result["data"]["messages"]),
             attribution_complete=(
                 request.topic_id is None and request.sender_name is None and request.sender_id is None
@@ -2863,11 +2860,7 @@ class ReadingService:
             page = combined[: request.limit]
             page, budget_truncated = self._bound_scheduled_queue_rows(page)
             has_more = has_more or budget_truncated
-            history_coverage = local_history_coverage(
-                state.request.status,
-                cast(int | None, access_metadata.get("last_synced_at")),
-                bool(access_metadata["history_depth_complete"]),
-            )
+            history_coverage = _history_coverage(access_metadata)
             selection_state = self._all_selection_state(state, page, history_coverage)
             next_nav = self._all_next_navigation(
                 page,
@@ -2909,7 +2902,7 @@ class ReadingService:
                     "next_navigation": next_nav,
                     "message_state": "all",
                     "selection_state": selection_state,
-                    "interval_coverage": history_coverage.interval_coverage(request.until_utc),
+                    "interval_coverage": history_coverage.interval_coverage(request.since_utc, request.until_utc),
                     "dialog_type": dialog_type,
                     "read_state": read_state,
                     **projection_metadata,

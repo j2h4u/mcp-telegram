@@ -756,6 +756,10 @@ def _make_db(*, with_fts: bool = False, with_entities: bool = False, db_path: Pa
     conn = _register_sqlite_connection(sqlite3.connect(":memory:" if db_path is None else db_path))
     conn.execute("CREATE TABLE daemon_state (key TEXT PRIMARY KEY, value TEXT)")
     conn.execute(
+        "CREATE TABLE recent_history_windows (account_id INTEGER NOT NULL, dialog_id INTEGER NOT NULL, oldest_at INTEGER, "
+        "complete INTEGER NOT NULL, head INTEGER, PRIMARY KEY(account_id,dialog_id)) WITHOUT ROWID"
+    )
+    conn.execute(
         "CREATE TABLE retained_peer_identity (owner_account_id INTEGER, entity_id INTEGER, field TEXT, value TEXT)"
     )
     conn.execute(
@@ -942,7 +946,9 @@ def _make_db(*, with_fts: bool = False, with_entities: bool = False, db_path: Pa
             identity_observed_at INTEGER,
             identity_complete INTEGER NOT NULL DEFAULT 0,
             unread_mentions_count INTEGER NOT NULL DEFAULT 0,
-            identity_source TEXT
+            identity_source TEXT,
+            top_message_id INTEGER,
+            snapshot_at INTEGER
         )
         """
     )
