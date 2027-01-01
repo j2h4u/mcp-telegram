@@ -54,7 +54,7 @@ LIST_MENTIONS_OUTPUT_SCHEMA = {
                                             "name": {"type": "string"},
                                             "term": {
                                                 "type": "string",
-                                                "description": "What matched: a profile term, @username or t.me/username of the account, or its numeric id.",
+                                                "description": "What matched: a profile term, @username or t.me/username of the account, its numeric id, or the id of the source the message was forwarded from.",
                                             },
                                         },
                                         "required": ["name", "term"],
@@ -132,15 +132,18 @@ LIST_MENTIONS_OUTPUT_SCHEMA = {
 
 class ListMentions(ToolArgs):
     """Find who mentioned the connected account's owner or another configured profile (a product, a
-    project) in messages that others wrote in groups and channels, newest sent first, from the local
-    store. Use it to find conversations worth joining. Direct chats are not searched.
+    project) in messages of groups and channels, newest sent first, from the local store. Use it to
+    find conversations worth joining, and where messages of a listed source were forwarded to. The
+    account's own messages appear only when they forward from a listed source: they have out=true,
+    and without_me=true leaves them out. Direct chats are not searched.
     Each message lists the profiles it mentions and, per profile, the signals: how it mentions them.
     By default the result holds everything except messages of senders known to be bots; set
     without_me=true to find discussions the account did not take part in.
     For a periodic check, let the time windows overlap: a channel message can be stored up to about
     half an hour after it was sent.
     kind "exact" is an unambiguous term (for the account also its numeric id, @username and
-    t.me/username); "possible" is an ambiguous word used near a definite mention of the same profile
+    t.me/username) or a forward from a listed source; "possible" is an ambiguous word used near a
+    definite mention of the same profile
     (for the account owner's profile also near a conversation the account takes part in).
     Messages of chats the account is not a member of are kept for a limited time, except exact
     findings with their surroundings. To read the conversation around a result, call

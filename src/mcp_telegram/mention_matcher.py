@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 # Raise it when the same vocabulary can give another result: the whole history is then checked again.
-_MATCHER_VERSION = 2
+_MATCHER_VERSION = 3
 
 
 class MentionKind(StrEnum):
@@ -27,6 +27,7 @@ class MentionSignal:
     account: bool = False  # also match the connected account's id, "@username" and "t.me/username"
     exact: tuple[str, ...] = ()
     ambiguous: tuple[str, ...] = ()  # counts only near strong evidence of the same profile
+    forwards: tuple[int, ...] = ()  # a message forwarded from one of these peers is an exact finding
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,7 +62,11 @@ class MentionVocabulary:
     def fingerprint(self) -> str:
         """Titles are left out: they change no finding."""
         terms = sorted(
-            (p.id, sorted(p.exclude), sorted((s.name, s.account, s.exact, s.ambiguous) for s in p.signals))
+            (
+                p.id,
+                sorted(p.exclude),
+                sorted((s.name, s.account, s.exact, s.ambiguous, sorted(s.forwards)) for s in p.signals),
+            )
             for p in self.profiles
         )
         return hashlib.sha256(
@@ -83,6 +88,11 @@ class _CompiledProfile:
         self._exclude = frozenset(profile.exclude)
         self._account: tuple[str, Mention] | None = None
         self._terms: dict[str, Mention] = {}
+        self._forwards = {
+            source: Mention(profile.id, signal.name, MentionKind.EXACT, str(source))
+            for signal in profile.signals
+            for source in signal.forwards
+        }
         for signal in profile.signals:
             self._add(signal.name, MentionKind.EXACT, signal.exact)
             self._add(signal.name, MentionKind.POSSIBLE, signal.ambiguous)
@@ -100,7 +110,9 @@ class _CompiledProfile:
         for term in terms:
             self._terms[fold_term(term)] = Mention(self._id, signal, kind, term)
 
-    def _places(self, texts: Iterable[str], account_ids: Iterable[str]) -> Iterator[Mention]:
+    def _places(
+        self, texts: Iterable[str], account_ids: Iterable[str], forwarded_from: int | None
+    ) -> Iterator[Mention]:
         if self._pattern is not None:
             for text in texts:
                 for match in self._pattern.finditer(text):
@@ -108,15 +120,21 @@ class _CompiledProfile:
         if self._account is not None:
             account_id, found = self._account
             yield from (found for value in account_ids if value == account_id)
+        if forwarded_from in self._forwards:
+            yield self._forwards[forwarded_from]
 
     def match(
-        self, texts: Iterable[str], account_ids: Iterable[str], peers: tuple[int | None, ...]
+        self,
+        texts: Iterable[str],
+        account_ids: Iterable[str],
+        peers: tuple[int | None, ...],
+        forwarded_from: int | None,
     ) -> Iterable[Mention]:
         """At most one finding per signal; possible ones only when no signal has an exact one."""
         if not self._exclude.isdisjoint(peers):
             return ()
         found: dict[str, Mention] = {}
-        for place in self._places(texts, account_ids):
+        for place in self._places(texts, account_ids, forwarded_from):
             if place.signal not in found or (
                 place.kind is MentionKind.EXACT and found[place.signal].kind is MentionKind.POSSIBLE
             ):
@@ -132,10 +150,16 @@ class MentionMatcher:
         ]
 
     def match(
-        self, text: str | None, entities: tuple[tuple[str, str | None], ...], peers: tuple[int | None, ...] = ()
+        self,
+        text: str | None,
+        entities: tuple[tuple[str, str | None], ...],
+        peers: tuple[int | None, ...] = (),
+        forwarded_from: int | None = None,
     ) -> tuple[Mention, ...]:
         """``entities`` are the (type, value) pairs the text does not show; ``peers`` are the dialog and sender."""
         texts = [fold_term(text or "")]
         texts += [fold_term(value or "") for kind, value in entities if kind == "text_url"]
         account_ids = [value or "" for kind, value in entities if kind == "mention_name"]
-        return tuple(found for profile in self._profiles for found in profile.match(texts, account_ids, peers))
+        return tuple(
+            found for profile in self._profiles for found in profile.match(texts, account_ids, peers, forwarded_from)
+        )

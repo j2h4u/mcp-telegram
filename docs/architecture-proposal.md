@@ -209,9 +209,11 @@ an inaccessible one after
 Messages of others in groups and channels are checked against the profiles of
 `[mentions].profiles_file`. A profile is a set of named signals; the signal with
 `account = true` also matches the account's id, `@username` and `t.me/username`.
+A signal can list `forwards` sources: a message forwarded from one is an exact
+finding. The account's own messages are checked for that source only.
 One place in a text belongs to one signal of a profile, and `exclude` ids of a
-profile drop its findings at matching time. Triggers queue a new or changed message in
-`mention_checks`; `mention_index.py` works through the queue from the daemon
+profile drop its findings at matching time. Triggers queue a new or changed message or
+forward source in `mention_checks`; `mention_index.py` works through the queue from the daemon
 heartbeat, and any change of the profiles' terms or exclusions queues the whole history again.
 An exact finding of any profile in `message_mentions` is an anchor of the
 conversations above, with its ancestors and context but without its descendants.

@@ -1860,7 +1860,7 @@ def _read_mention_profiles(file: Path) -> list[dict[str, object]]:
 
 
 def _mention_signal(table: dict[str, object], section: str, file: Path) -> MentionSignal:
-    _reject_unknown_keys(table, {"name", "account", "exact", "ambiguous"}, section, file)
+    _reject_unknown_keys(table, {"name", "account", "exact", "ambiguous", "forwards"}, section, file)
     name = table.get("name")
     if not isinstance(name, str) or not name.strip():
         raise ConfigError(f"Invalid {section}.name in {file}: expected a non-empty string")
@@ -1869,10 +1869,25 @@ def _mention_signal(table: dict[str, object], section: str, file: Path) -> Menti
         _bool(table, "account", section, file, False),
         _terms(table, "exact", section, file),
         _terms(table, "ambiguous", section, file),
+        _peer_ids(table, "forwards", section, file),
     )
-    if not (signal.account or signal.exact or signal.ambiguous):
-        raise ConfigError(f"Nothing to match in {section} of {file}: set exact, ambiguous or account")
+    if not (signal.account or signal.exact or signal.ambiguous or signal.forwards):
+        raise ConfigError(f"Nothing to match in {section} of {file}: set exact, ambiguous, account or forwards")
     return signal
+
+
+def _peer_ids(data: dict[str, object], key: str, section: str, path: Path) -> tuple[int, ...]:
+    value = data.get(key, [])
+    if not isinstance(value, list) or any(type(item) is not int for item in value):
+        raise ConfigError(f"Invalid {section}.{key} in {path}: expected an array of ids")
+    return tuple(cast(list[int], value))
+
+
+def _claim_sources(signal: MentionSignal, claimed: set[int], section: str, file: Path) -> None:
+    for source in signal.forwards:
+        if source in claimed:
+            raise ConfigError(f"Invalid {section}.forwards in {file}: the profile lists one of its ids twice")
+        claimed.add(source)
 
 
 def _claim_terms(signal: MentionSignal, claimed: set[str], section: str, file: Path) -> None:
@@ -1890,12 +1905,14 @@ def _mention_signals(table: dict[str, object], section: str, file: Path) -> tupl
         raise ConfigError(f"Invalid {section}.signal in {file}: expected [[profile.signal]] tables")
     signals: list[MentionSignal] = []
     claimed: set[str] = set()
+    sources: set[int] = set()
     for number, item in enumerate(cast(list[dict[str, object]], tables), 1):
         name = f"{section}.signal #{number}"
         signal = _mention_signal(item, name, file)
         if any(previous.name == signal.name for previous in signals):
             raise ConfigError(f"Invalid {name}.name in {file}: another signal of the profile has the same name")
         _claim_terms(signal, claimed, name, file)
+        _claim_sources(signal, sources, name, file)
         signals.append(signal)
     return tuple(signals)
 
@@ -1908,10 +1925,8 @@ def _mention_profile(table: dict[str, object], section: str, file: Path) -> Ment
     title = table.get("title")
     if title is not None and not isinstance(title, str):
         raise ConfigError(f"Invalid {section}.title in {file}: expected a string")
-    exclude = table.get("exclude", [])
-    if not isinstance(exclude, list) or any(type(item) is not int for item in exclude):
-        raise ConfigError(f"Invalid {section}.exclude in {file}: expected an array of ids")
-    return MentionProfile(profile_id, title, _mention_signals(table, section, file), tuple(cast(list[int], exclude)))
+    exclude = _peer_ids(table, "exclude", section, file)
+    return MentionProfile(profile_id, title, _mention_signals(table, section, file), exclude)
 
 
 def _reject_second_account(profiles: list[MentionProfile], file: Path) -> None:
