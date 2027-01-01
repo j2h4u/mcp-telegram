@@ -67,6 +67,14 @@ class TopicCatalogRepository:
         )
         return None if row is None or row[0] is None else bool(row[0])
 
+    def known_topic_ids(self, dialog_id: int) -> frozenset[int]:
+        """Every recorded topic, deleted ones included."""
+        rows = cast(
+            list[tuple[int]],
+            self._conn.execute("SELECT topic_id FROM topic_metadata WHERE dialog_id=?", (dialog_id,)).fetchall(),
+        )
+        return frozenset(topic_id for (topic_id,) in rows)
+
     def _enabled(self, dialog_id: int) -> bool:
         return (
             self._conn.execute(

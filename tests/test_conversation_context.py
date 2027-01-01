@@ -160,6 +160,15 @@ class Harness:
                 (dialog_id, message_id, int(time.time()) - age, out, reply, topic),
             )
 
+    def forum(self, *topic_ids: int) -> None:
+        with self.db:
+            self.db.execute("INSERT INTO dialogs(dialog_id,name,type) VALUES(?,'f','forum')", (_CHAT,))
+            self.db.executemany(
+                "INSERT INTO topic_metadata(dialog_id,topic_id,title,is_general,is_deleted,updated_at) "
+                "VALUES(?,?,'t',?,0,0)",
+                ((_CHAT, topic_id, topic_id == 1) for topic_id in topic_ids),
+            )
+
     async def slice(self) -> SliceOutcomeKind | None:
         """Run the next released slice; None when nothing is released."""
         status = self.adapter.status(time.time())
@@ -300,14 +309,44 @@ async def test_forum_neighbours_come_from_the_same_topic(make: _Make) -> None:
     remote = [_message(i, topic=1000 if i % 2 else 2000) for i in range(10, 31)]
     harness = make(*remote)
     harness.chat()
-    with harness.db:
-        harness.db.execute("INSERT INTO dialogs(dialog_id,name,type) VALUES(?,'f','forum')", (_CHAT,))
+    harness.forum(1000, 2000)
     harness.stored(21, topic=1000)
 
     await harness.drain()
 
     assert isinstance(harness.client.requests[0], GetRepliesRequest)
     assert harness.ids() == {17, 19, 21, 23, 25}
+
+
+@pytest.mark.asyncio
+async def test_general_reply_thread_is_not_a_topic(make: _Make) -> None:
+    # 20 starts a thread of General; 18 and 22 belong to other threads, 25 to a real topic.
+    remote = [_message(i) for i in range(16, 25)]
+    remote[2] = _message(18, reply=3, topic=3)
+    remote[6] = _message(22, reply=4, topic=4)
+    harness = make(*remote, _message(25, topic=1000), _message(40, reply=20, topic=20))
+    harness.chat()
+    harness.forum(1, 1000)
+    harness.stored(21, reply=20, topic=20)
+
+    await harness.drain()
+
+    assert all(isinstance(request, GetHistoryRequest) for request in harness.client.requests)
+    assert {18, 19, 20, 21, 22, 23} <= harness.ids()
+    assert 25 not in harness.ids()
+    assert 21 in harness.settled()
+
+
+@pytest.mark.asyncio
+async def test_reply_to_own_thread_start_in_general_is_kept(make: _Make) -> None:
+    harness = make(*_plain(*range(1, 13)), _message(40, reply=5, topic=5), *_plain(*range(41, 45)))
+    harness.chat()
+    harness.forum(1)
+    harness.stored(5)
+
+    await harness.drain()
+
+    assert 40 in harness.ids()
 
 
 @pytest.mark.asyncio

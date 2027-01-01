@@ -34,9 +34,10 @@ from .message_history.telegram_adapter import (
     HistoryPeerUnknownError,
     fetch_bounded_history,
 )
-from .message_protection import anchor_message_ids, followed_message_ids, has_topics, peer_id_of
+from .message_protection import anchor_message_ids, followed_message_ids, peer_id_of, topic_ids, topic_of
 from .messages.sqlite_bundle import ReceivedMessageScopeChangedError, persist_received_messages
 from .messages.telegram_adapter import extract_received_messages
+from .models import GENERAL_TOPIC_ID
 from .observation_order import allocate_observation_order
 from .reactions.contracts import ReactionAggregateSource, ReactionObservationBoundary
 from .reactions.persistence import allocate_observation_boundary
@@ -52,7 +53,6 @@ logger = logging.getLogger(__name__)
 
 _MATURITY_S = 24 * 60 * 60  # the messages that follow an anchor need time to exist
 _RECHECK_S = 6 * 60 * 60
-_GENERAL_TOPIC_ID = 1
 _UNKNOWN_TOPIC = -1  # an unstored anchor of a forum
 
 _DIALOGS_SQL = (
@@ -104,7 +104,7 @@ class _Plan:
     anchors: frozenset[int]
     followed: frozenset[int]  # anchors whose replies belong to the conversation
     pending: tuple[tuple[int, int | None], ...]  # anchor and its topic
-    by_topic: bool
+    topics: frozenset[int] | None  # None: the dialog has no topics
     probe: _Probe | None  # None: nothing is old enough to ask for
 
 
@@ -141,6 +141,12 @@ class _Verdict:
     probe: _Probe | None
 
 
+def _anchor_topic(row: tuple[int, int | None] | None, topics: frozenset[int] | None) -> int | None:
+    if row is None:
+        return None if topics is None else _UNKNOWN_TOPIC
+    return topic_of(row[1], topics)
+
+
 def _read_plan(conn: sqlite3.Connection, dialog_id: int, now: int) -> _Plan:
     anchors = anchor_message_ids(conn, dialog_id)
     settled = {
@@ -150,7 +156,7 @@ def _read_plan(conn: sqlite3.Connection, dialog_id: int, now: int) -> _Plan:
             conn.execute("SELECT message_id FROM conversation_context_settled WHERE dialog_id=?", (dialog_id,)),
         )
     }
-    by_topic = has_topics(conn, dialog_id)
+    topics = topic_ids(conn, dialog_id)
     pending: list[tuple[int, int | None]] = []
     ready: list[int] = []
     for anchor in sorted(anchors - settled):
@@ -160,8 +166,7 @@ def _read_plan(conn: sqlite3.Connection, dialog_id: int, now: int) -> _Plan:
                 "SELECT sent_at,forum_topic_id FROM messages WHERE dialog_id=? AND message_id=?", (dialog_id, anchor)
             ).fetchone(),
         )
-        topic = None if not by_topic else (_UNKNOWN_TOPIC if row is None else row[1])
-        pending.append((anchor, topic))
+        pending.append((anchor, _anchor_topic(row, topics)))
         if row is None or row[0] <= now - _MATURITY_S:
             ready.append(anchor)
     state = cast(
@@ -176,7 +181,7 @@ def _read_plan(conn: sqlite3.Connection, dialog_id: int, now: int) -> _Plan:
         probe = _Probe(cast(int, state[0]), state[1], Sides(state[2]))
     elif ready:
         probe = _Probe(ready[0])
-    return _Plan(dialog_id, anchors, followed_message_ids(conn, dialog_id), tuple(pending), by_topic, probe)
+    return _Plan(dialog_id, anchors, followed_message_ids(conn, dialog_id), tuple(pending), topics, probe)
 
 
 def _page_query(plan: _Plan, probe: _Probe, context: int) -> BoundedHistoryQuery:
@@ -194,7 +199,7 @@ def _page_query(plan: _Plan, probe: _Probe, context: int) -> BoundedHistoryQuery
         None,
         add_offset,
         limit,
-        None if topic in (None, _UNKNOWN_TOPIC, _GENERAL_TOPIC_ID) else topic,
+        None if topic in (None, _UNKNOWN_TOPIC, GENERAL_TOPIC_ID) else topic,
     )
 
 
@@ -215,16 +220,16 @@ class _PageEvidence:
         self._neighbours: dict[int | None, list[int]] = {}
         for message_id, row in sorted(self.rows.items()):
             if not row.is_service:
-                self._neighbours.setdefault(row.forum_topic_id if plan.by_topic else None, []).append(message_id)
-        self._by_topic = plan.by_topic
+                self._neighbours.setdefault(topic_of(row.forum_topic_id, plan.topics), []).append(message_id)
+        self._topics = plan.topics
 
     def about(self, anchor: int, topic: int | None) -> _Finding | None:
         """None when the page says nothing about this anchor."""
         row = self.rows.get(anchor)
         if row is None and not (self._page.low <= anchor <= self._page.high and self._reads(topic)):
             return None
-        if row is not None and self._by_topic:
-            topic = row.forum_topic_id
+        if row is not None:
+            topic = topic_of(row.forum_topic_id, self._topics)
         ids = self._neighbours.get(topic, [])
         older = ids[max(0, bisect_left(ids, anchor) - self.context) : bisect_left(ids, anchor)]
         newer = ids[bisect_right(ids, anchor) :][: self.context]
@@ -256,7 +261,7 @@ def _is_direct_reply(row: StoredMessage, plan: _Plan) -> bool:
     if row.reply_to_peer_id not in (None, plan.dialog_id, peer_id_of(plan.dialog_id)):
         return False
     # In a forum, every plain message of a topic names the topic's first message.
-    return not (plan.by_topic and row.reply_to_msg_id == row.forum_topic_id)
+    return plan.topics is None or row.reply_to_msg_id != topic_of(row.forum_topic_id, plan.topics)
 
 
 def _kept(plan: _Plan, evidence: _PageEvidence, findings: Iterable[_Finding]) -> frozenset[int]:
