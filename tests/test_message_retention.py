@@ -114,6 +114,14 @@ def _message(conn: sqlite3.Connection, message_id: int, **columns: Unpack[_Colum
     conn.commit()
 
 
+def _forum(conn: sqlite3.Connection, *topic_ids: int, deleted: bool = False) -> None:
+    conn.execute("INSERT INTO dialogs(dialog_id,type) VALUES(?, 'forum')", (_CHAT,))
+    conn.executemany(
+        "INSERT INTO topic_metadata(dialog_id,topic_id,title,is_general,is_deleted,updated_at) VALUES(?,?,'t',0,?,0)",
+        ((_CHAT, topic_id, deleted) for topic_id in topic_ids),
+    )
+
+
 def _ids(conn: sqlite3.Connection, table: str = "messages") -> set[int]:
     rows = conn.execute(f"SELECT message_id FROM {table} WHERE dialog_id=?", (_CHAT,)).fetchall()
     return {message_id for (message_id,) in cast(list[tuple[int]], rows)}
@@ -404,7 +412,7 @@ def test_marks_of_an_unregistered_policy_are_never_acted_on(db: sqlite3.Connecti
 
 
 def test_context_is_five_before_and_after_each_anchor_by_topic(db: sqlite3.Connection) -> None:
-    db.execute("INSERT INTO dialogs(dialog_id,type) VALUES(?, 'forum')", (_CHAT,))
+    _forum(db, 7, 8)
     for message_id in range(1, 21):
         _message(db, message_id, out=int(message_id == 10))
     _message(db, 30, topic=7)
@@ -414,6 +422,17 @@ def test_context_is_five_before_and_after_each_anchor_by_topic(db: sqlite3.Conne
     _prune(db)
 
     assert _ids(db) == set(range(5, 16)) | {30, 31}
+
+
+def test_general_reply_threads_do_not_split_context_and_deleted_topics_stay_apart(db: sqlite3.Connection) -> None:
+    _forum(db, 7, deleted=True)
+    for message_id in range(1, 21):
+        _message(db, message_id, out=int(message_id == 10), topic=60 if message_id % 2 else None)
+    _message(db, 30, topic=7)
+
+    _prune(db)
+
+    assert _ids(db) == set(range(5, 16))
 
 
 def test_reply_threads_do_not_split_context_outside_topic_dialogs(db: sqlite3.Connection) -> None:
