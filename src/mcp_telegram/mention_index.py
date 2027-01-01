@@ -1,6 +1,6 @@
 """Check stored group and channel messages against the mention search profiles.
 
-Triggers of migration 119 queue a changed message in ``mention_checks``; all progress is in
+Triggers of migrations 119 and 120 queue a changed message in ``mention_checks``; all progress is in
 the database. Local work only: no Telegram request.
 """
 
@@ -34,7 +34,7 @@ _TICK_BUDGET_S = 20.0  # the daemon heartbeat waits for one run
 _QUEUED_SQL = "SELECT dialog_id,message_id FROM mention_checks ORDER BY dialog_id,message_id LIMIT ?"
 # A message that left the scope or the store reads as empty, so its mention goes.
 _CANDIDATES_SQL = (
-    "SELECT k.value->>0, k.value->>1, m.text, e.type, e.value FROM json_each(?) k "
+    "SELECT k.value->>0, k.value->>1, m.sender_id, m.text, e.type, e.value FROM json_each(?) k "
     'LEFT JOIN messages m ON m.dialog_id=k.value->>0 AND m.message_id=k.value->>1 AND m."out"=0 AND m.is_service=0 '
     "LEFT JOIN message_entities e ON e.dialog_id=m.dialog_id AND e.message_id=m.message_id "
     "AND e.type IN ('text_url','mention_name') "
@@ -58,6 +58,7 @@ class Candidate:
     """What the matcher reads of one queued message."""
 
     key: MessageKey
+    sender_id: int | None
     text: str | None
     entities: tuple[tuple[str, str | None], ...]
 
@@ -113,39 +114,43 @@ def enqueue_history_chunk(conn: sqlite3.Connection) -> bool:
 
 
 def _read_candidates(conn: sqlite3.Connection, keys: Sequence[MessageKey]) -> list[Candidate]:
-    texts: dict[MessageKey, str | None] = {}
+    messages: dict[MessageKey, tuple[int | None, str | None]] = {}
     entities: dict[MessageKey, list[tuple[str, str | None]]] = {}
     rows = cast(
-        list[tuple[int, int, str | None, str | None, str | None]],
+        list[tuple[int, int, int | None, str | None, str | None, str | None]],
         conn.execute(_CANDIDATES_SQL, (json.dumps(keys),)).fetchall(),
     )
-    for dialog_id, message_id, text, kind, value in rows:
+    for dialog_id, message_id, sender_id, text, kind, value in rows:
         key = (dialog_id, message_id)
-        texts[key] = text
+        messages[key] = (sender_id, text)
         pairs = entities.setdefault(key, [])
         if kind is not None:
             pairs.append((kind, value))
-    return [Candidate(key, text, tuple(entities[key])) for key, text in texts.items()]
+    return [Candidate(key, sender_id, text, tuple(entities[key])) for key, (sender_id, text) in messages.items()]
 
 
 def match_queued(conn: sqlite3.Connection, matcher: MentionMatcher) -> list[tuple[Candidate, tuple[Mention, ...]]]:
     """The next queued messages and what the matcher found in each."""
     queued = cast(list[tuple[int, int]], conn.execute(_QUEUED_SQL, (_BATCH,)).fetchall())
     keys = [(dialog_id, message_id) for dialog_id, message_id in queued]
-    return [(item, matcher.match(item.text, item.entities)) for item in _read_candidates(conn, keys)]
+    return [
+        (item, matcher.match(item.text, item.entities, (item.key[0], item.sender_id)))
+        for item in _read_candidates(conn, keys)
+    ]
 
 
 def _record(conn: sqlite3.Connection, checked: Sequence[tuple[Candidate, tuple[Mention, ...]]], found_at: int) -> None:
     conn.executemany(
-        "DELETE FROM message_mentions WHERE dialog_id=? AND message_id=? "
-        "AND profile_id NOT IN (SELECT value FROM json_each(?))",
-        ((*item.key, json.dumps([mention.profile_id for mention in mentions])) for item, mentions in checked),
+        "DELETE FROM message_mentions WHERE dialog_id=? AND message_id=? AND NOT EXISTS ("
+        "SELECT 1 FROM json_each(?) WHERE value->>0=profile_id AND value->>1=signal)",
+        ((*item.key, json.dumps([(m.profile_id, m.signal) for m in mentions])) for item, mentions in checked),
     )
     conn.executemany(
-        "INSERT INTO message_mentions(dialog_id,message_id,profile_id,kind,term,found_at) VALUES(?,?,?,?,?,?) "
-        "ON CONFLICT(dialog_id,message_id,profile_id) DO UPDATE SET kind=excluded.kind,term=excluded.term",
+        "INSERT INTO message_mentions(dialog_id,message_id,profile_id,signal,kind,term,found_at) "
+        "VALUES(?,?,?,?,?,?,?) "
+        "ON CONFLICT(dialog_id,message_id,profile_id,signal) DO UPDATE SET kind=excluded.kind,term=excluded.term",
         (
-            (*item.key, mention.profile_id, mention.kind, mention.term, found_at)
+            (*item.key, mention.profile_id, mention.signal, mention.kind, mention.term, found_at)
             for item, mentions in checked
             for mention in mentions
         ),

@@ -569,14 +569,17 @@ STRUCTURED_TOOL_CASES = {
             "data": {
                 "mentions": [
                     {
-                        "profiles": [{"id": "owner", "kind": "exact", "term": "zorblax"}],
+                        "profiles": [
+                            {"id": "owner", "kind": "exact", "signals": [{"name": "nick", "term": "zorblax"}]}
+                        ],
                         "dialog_name": "Work Chat",
                         "dialog_type": "supergroup",
                         "sender_is_bot": None,
+                        "account_took_part_nearby": False,
                         "message": {"message_id": 7, "sent_at": 1_754_633_200, "dialog_id": -100123, "text": "zorblax"},
                     }
                 ],
-                "profiles": [{"id": "owner", "title": None}],
+                "profiles": [{"id": "owner", "title": None, "signals": ["nick"]}],
                 "next_navigation": None,
                 "coverage": {"direct_chats_searched": False},
             },

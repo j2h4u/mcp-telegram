@@ -2,14 +2,41 @@
 # Terms match whole words without regard to case. Every change checks the whole history again.
 
 [[profile]]
-id = "owner"            # stable key: lowercase letters, digits and "-"; unique
-title = "Me"            # shown to the client, optional
-account = true          # also match the account's current username and id; one profile at most
-exact = ["zorblax"]     # exact findings, kept with their context
-ambiguous = ["Ivan"]    # shown only near an exact finding of this profile (account: or your conversations)
+id = "owner"        # stable key: lowercase letters, digits and "-"; unique
+title = "Me"        # shown to the client, optional
+# Ids of chats, channels and senders whose messages are no mention of this profile, optional.
+# A channel id also covers the copies of its posts in its discussion group.
+exclude = [-1001234567890, 777]
+
+# A signal is one way to mention the profile. Its name is shown to the client; unique in the profile.
+# One place in a text belongs to one signal: the leftmost, then the longest term.
+  [[profile.signal]]
+  name = "github"
+  exact = ["github.com/zorblax"]      # exact findings, kept with their context
+
+  [[profile.signal]]
+  name = "telegram"
+  account = true                      # the connected account: its id, @username and t.me/username;
+                                      # one signal in the whole file at most
+
+  [[profile.signal]]
+  name = "nick"
+  exact = ["zorblax"]                 # list the bare username here if it must match without "@"
+
+  [[profile.signal]]
+  name = "first name"
+  ambiguous = ["Ivan"]                # shown only near an exact finding of this profile
+                                      # (account profile: or near your conversations)
 
 [[profile]]
 id = "startup"
 title = "Example startup"
-exact = ["Example Rocket", "example.com"]
-ambiguous = ["rocket"]
+
+  [[profile.signal]]
+  name = "site"
+  exact = ["example.com"]             # also matches subdomains and paths
+
+  [[profile.signal]]
+  name = "name"
+  exact = ["Example Rocket"]
+  ambiguous = ["rocket"]

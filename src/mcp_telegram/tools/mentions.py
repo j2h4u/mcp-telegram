@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Literal, cast
 
-from pydantic import Field, StrictInt, model_validator
+from pydantic import Field, StrictBool, StrictInt, model_validator
 
 from ..dialog_selector import (
     EXACT_DIALOG_ID_DESCRIPTION,
@@ -45,24 +45,44 @@ LIST_MENTIONS_OUTPUT_SCHEMA = {
                             "properties": {
                                 "id": {"type": "string"},
                                 "kind": {"type": "string", "enum": ["exact", "possible"]},
-                                "term": {
-                                    "type": "string",
-                                    "description": "What matched: a profile term, the account's username or its numeric id.",
+                                "signals": {
+                                    "type": "array",
+                                    "description": "How the message mentions the profile.",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "name": {"type": "string"},
+                                            "term": {
+                                                "type": "string",
+                                                "description": "What matched: a profile term, @username or t.me/username of the account, or its numeric id.",
+                                            },
+                                        },
+                                        "required": ["name", "term"],
+                                        "additionalProperties": False,
+                                    },
                                 },
                             },
-                            "required": ["id", "kind", "term"],
+                            "required": ["id", "kind", "signals"],
                             "additionalProperties": False,
                         },
                     },
                     "dialog_name": {"type": ["string", "null"]},
                     "dialog_type": {"type": "string"},
                     "sender_is_bot": {"type": "boolean", "description": "Absent when the sender's kind is unknown."},
+                    "account_took_part_nearby": {
+                        "type": "boolean",
+                        "description": (
+                            "True when the connected account wrote in the conversation around this message: "
+                            "in its reply chain or a few messages before or after it."
+                        ),
+                    },
                 },
                 "required": [
                     *cast(list[str], MESSAGE_VIEW_SCHEMA["required"]),
                     "profiles",
                     "dialog_name",
                     "dialog_type",
+                    "account_took_part_nearby",
                 ],
                 "additionalProperties": False,
             },
@@ -72,13 +92,21 @@ LIST_MENTIONS_OUTPUT_SCHEMA = {
             "description": "The configured search profiles; their search terms are not listed.",
             "items": {
                 "type": "object",
-                "properties": {"id": {"type": "string"}, "title": {"type": "string"}},
-                "required": ["id"],
+                "properties": {
+                    "id": {"type": "string"},
+                    "title": {"type": "string"},
+                    "signals": {"type": "array", "items": {"type": "string"}, "description": "Signal names."},
+                },
+                "required": ["id", "signals"],
                 "additionalProperties": False,
             },
         },
         "count": {"type": "integer", "description": "Messages in this page."},
         "has_more": {"type": "boolean"},
+        "bots_left_out": {
+            "type": "boolean",
+            "description": "Present when messages of bots were left out of the range of this page.",
+        },
         "next_navigation": {"type": ["string", "null"]},
         "coverage": {
             "type": "object",
@@ -103,12 +131,17 @@ LIST_MENTIONS_OUTPUT_SCHEMA = {
 
 
 class ListMentions(ToolArgs):
-    """Search the configured mention profiles, the connected account owner's among them: messages
-    that others wrote in groups and channels, newest sent first, from the local store. Direct
-    chats are not searched. The response lists the profiles; each message lists those that found
-    it. kind "exact" is an unambiguous term (for the owner also the username and numeric id);
-    "possible" is an ambiguous word used near a definite mention of the same profile (for the
-    account owner's profile also near a conversation the account takes part in).
+    """Find who mentioned the connected account's owner or another configured profile (a product, a
+    project) in messages that others wrote in groups and channels, newest sent first, from the local
+    store. Use it to find conversations worth joining. Direct chats are not searched.
+    Each message lists the profiles it mentions and, per profile, the signals: how it mentions them.
+    By default the result holds everything except messages of senders known to be bots; set
+    without_me=true to find discussions the account did not take part in.
+    For a periodic check, let the time windows overlap: a channel message can be stored up to about
+    half an hour after it was sent.
+    kind "exact" is an unambiguous term (for the account also its numeric id, @username and
+    t.me/username); "possible" is an ambiguous word used near a definite mention of the same profile
+    (for the account owner's profile also near a conversation the account takes part in).
     Messages of chats the account is not a member of are kept for a limited time, except exact
     findings with their surroundings. To read the conversation around a result, call
     list_messages with exact_dialog_id=<dialog_id> and anchor_message_id=<msg_id>."""
@@ -122,7 +155,21 @@ class ListMentions(ToolArgs):
     )
     until_utc: str | None = Field(default=None, description="Exclusive RFC3339 UTC upper bound of the sent time.")
     kind: Literal["exact", "possible", "all"] | None = Field(
-        default=None, description='Default "exact". "all" returns exact and possible mentions.'
+        default=None, description='Default "all": exact and possible mentions.'
+    )
+    signal: str | None = Field(
+        default=None,
+        description=(
+            "One signal name from the response's profiles: only messages with it, and only its findings. "
+            "Default: every signal."
+        ),
+    )
+    include_bots: StrictBool | None = Field(
+        default=None, description="true also returns messages of senders known to be bots. Default: false."
+    )
+    without_me: StrictBool | None = Field(
+        default=None,
+        description=("true returns only messages whose account_took_part_nearby is false. Default: false."),
     )
     dialog: str | None = Field(
         default=None,
@@ -145,7 +192,7 @@ class ListMentions(ToolArgs):
 def _mention(item: Mapping[str, object]) -> dict[str, object]:
     (message,) = read_messages_from_rows([cast("dict[str, object]", item["message"])])
     result = project_message_view(message)
-    result.update({key: item[key] for key in ("profiles", "dialog_name", "dialog_type")})
+    result.update({key: item[key] for key in ("profiles", "dialog_name", "dialog_type", "account_took_part_nearby")})
     if item["sender_is_bot"] is not None:
         result["sender_is_bot"] = item["sender_is_bot"]
     return result
@@ -164,7 +211,19 @@ def _mention(item: Mapping[str, object]) -> dict[str, object]:
     output_schema=LIST_MENTIONS_OUTPUT_SCHEMA,
 )
 async def list_mentions(args: ListMentions) -> ToolResult:
-    has_filter = any((args.kind, args.profile, args.dialog, args.exact_dialog_id, args.since_utc, args.until_utc))
+    has_filter = any(
+        (
+            args.kind,
+            args.profile,
+            args.signal,
+            args.include_bots,
+            args.without_me,
+            args.dialog,
+            args.exact_dialog_id,
+            args.since_utc,
+            args.until_utc,
+        )
+    )
     try:
         async with daemon_connection() as conn:
             response = await conn.list_mentions(
@@ -172,6 +231,9 @@ async def list_mentions(args: ListMentions) -> ToolResult:
                 until_utc=args.until_utc,
                 kind=args.kind,
                 profile=args.profile,
+                signal=args.signal,
+                include_bots=args.include_bots,
+                without_me=args.without_me,
                 dialog_id=args.exact_dialog_id,
                 dialog=args.dialog,
                 limit=args.limit,
@@ -181,7 +243,7 @@ async def list_mentions(args: ListMentions) -> ToolResult:
         return error_result(_daemon_not_running_text(exc), error_code=f"daemon_{exc.kind}", has_filter=has_filter)
     if err := _check_daemon_response(
         response,
-        action="Use a listed profile id, or restart without navigation if the cursor is invalid.",
+        action="Use a listed profile id or signal name, or restart without navigation if the cursor is invalid.",
         has_filter=has_filter,
     ):
         return err
@@ -189,6 +251,7 @@ async def list_mentions(args: ListMentions) -> ToolResult:
     mentions = [_mention(item) for item in cast(list[Mapping[str, object]], data["mentions"])]
     return structured_result(
         {
+            **({"bots_left_out": True} if "bots_left_out" in data else {}),
             "mentions": mentions,
             "profiles": data["profiles"],
             "count": len(mentions),

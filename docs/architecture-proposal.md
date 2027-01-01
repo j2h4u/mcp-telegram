@@ -207,17 +207,21 @@ an inaccessible one after
 ### Mention search profiles
 
 Messages of others in groups and channels are checked against the profiles of
-`[mentions].profiles_file`; the profile with `account = true` also matches the
-account's current username and id. Triggers queue a new or changed message in
+`[mentions].profiles_file`. A profile is a set of named signals; the signal with
+`account = true` also matches the account's id, `@username` and `t.me/username`.
+One place in a text belongs to one signal of a profile, and `exclude` ids of a
+profile drop its findings at matching time. Triggers queue a new or changed message in
 `mention_checks`; `mention_index.py` works through the queue from the daemon
-heartbeat, and any change of the profiles' terms queues the whole history again.
+heartbeat, and any change of the profiles' terms or exclusions queues the whole history again.
 An exact finding of any profile in `message_mentions` is an anchor of the
 conversations above, with its ancestors and context but without its descendants.
 A possible finding, from an ambiguous term, is not. Nothing is pruned while a
 message waits for its check. `list_mentions` reads the findings; it shows a
 possible one only near strong evidence of the same profile (its exact findings,
 for the account profile also the account's own conversations), so every shown
-finding already lies in kept context.
+finding already lies in kept context. It leaves out senders known to be bots
+unless asked, and marks whether the account took part in the conversation around
+each message.
 
 ### Acquisition ownership
 
