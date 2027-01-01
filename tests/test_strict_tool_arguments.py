@@ -17,6 +17,7 @@ VALID_ARGUMENTS: dict[str, dict[str, object]] = {
     "trace_account_messages": {"exact_account_id": 123},
     "get_my_recent_activity": {},
     "list_conversation_changes": {},
+    "list_mentions": {},
     "list_dialogs": {},
     "list_topics": {"dialog": "123"},
     "get_entity_info": {"entity": "123"},

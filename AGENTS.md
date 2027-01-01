@@ -151,6 +151,7 @@ MCP serving code uses daemon APIs and read-only DB access for lightweight querie
 - `delta_sync.py` — `DeltaSyncWorker`: gap-fill, catch-up, access-loss detection
 - `event_handlers.py` — `EventHandlerManager`: real-time NewMessage / Edited / Deleted via Telethon events
 - `message_expiry.py` — policy-agnostic expiry of marked messages (the only code that deletes `messages` rows); `message_protection.py` — protected conversations; `non_member_retention.py` — the non-member policy; `conversation_context.py` — background download of unstored conversation context
+- `mention_matcher.py` — pure matching of search profiles; `mention_index.py` — check queue and findings; `mention_query.py` — `list_mentions` pages
 - `read_state.py` — `apply_read_cursor()`: monotonic inbox/outbox read cursor writes to `synced_dialogs`
 - `fts.py` — FTS5 full-text search with Russian snowball stemming
 - `telegram.py` — TelegramClient factory and auth flows
@@ -203,10 +204,11 @@ MCP serving code uses daemon APIs and read-only DB access for lightweight querie
 - `stats.py` — `get_usage_stats`, `get_dialog_stats`
 - `sync.py` — `mark_dialog_for_sync`, `get_sync_status`
 - `history_request.py` — `request_message_history`
+- `mentions.py` — `list_mentions`
 - `unread.py` — `get_inbox`, `get_unread_summary`
 - `conversation_changes.py` — `list_conversation_changes`
 
-Canonical tool registry: `tools/__init__.py`. Total: 25 MCP tools.
+Canonical tool registry: `tools/__init__.py`. Total: 26 MCP tools.
 The [tool output inventory](tests/fixtures/52-TOOL-OUTPUT-INVENTORY.md) is a test fixture.
 All registered tools expose `outputSchema`. Successful MCP tool calls put agent-facing data in `structuredContent` and return empty
 `content`, except `fetch_message_media`, which returns one native image (JPEG/PNG/WebP <= 4 MiB) when available alongside structured metadata. Text rendering belongs to non-MCP surfaces such as a future CLI.
@@ -247,9 +249,12 @@ mutate explicit local MCP state such as sync enrollment or `feedback.db`.
 from ._base import ToolArgs, ToolResult, mcp_tool, structured_result
 from mcp.types import ToolAnnotations
 
+
 class NewTool(ToolArgs):
     """Description shown to the LLM."""
+
     field: str
+
 
 @mcp_tool(
     name="new_tool",

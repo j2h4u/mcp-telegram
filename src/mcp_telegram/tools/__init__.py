@@ -29,6 +29,7 @@ from .entity_info import GetEntityInfo, get_entity_info
 from .feedback import SubmitFeedback, submit_feedback
 from .folders import GetFolder, ManageFolder, get_folder, manage_folder
 from .history_request import RequestMessageHistory, request_message_history
+from .mentions import ListMentions, list_mentions
 from .message_images import FetchMessageMedia, MessageImage, fetch_message_media
 from .reading import ListMessages, SearchMessages, list_messages, search_messages
 from .scheduled import ManageScheduledMessage, manage_scheduled_message
@@ -57,6 +58,7 @@ __all__ = [
     "ListContacts",
     "ListConversationChanges",
     "ListDialogs",
+    "ListMentions",
     "ListMessages",
     "ListTopics",
     "ManageContact",
@@ -86,6 +88,7 @@ __all__ = [
     "list_contacts",
     "list_conversation_changes",
     "list_dialogs",
+    "list_mentions",
     "list_messages",
     "list_topics",
     "manage_contact",

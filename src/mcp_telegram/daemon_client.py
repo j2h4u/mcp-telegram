@@ -583,6 +583,11 @@ class DaemonConnection:
             payload["navigation"] = navigation
         return await self.request(payload)
 
+    async def list_mentions(self, **filters: str | int | None) -> dict:
+        """Return one page of recorded mentions; omitted filters take the daemon defaults."""
+        supplied = {key: value for key, value in filters.items() if value is not None}
+        return await self.request({"method": "list_mentions", **supplied})
+
     async def get_entity_info(
         self,
         *,

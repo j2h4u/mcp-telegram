@@ -144,6 +144,11 @@ wait_seconds = 8.0
 # Strict https origin without path, query, or fragment for out-of-band downloads.
 # public_base_url = "https://example.ts.net"
 
+[mentions]
+# Search profiles for messages of groups and channels. The file holds private terms: keep it
+# outside the repository. See mentions.example.toml. Without this key there are no profiles.
+# profiles_file = "/home/mcp-telegram/.config/mcp-telegram/mentions.toml"
+
 [http]
 # Safe local defaults; Docker Compose overrides the bind host and port for its internal endpoint.
 host = "127.0.0.1"

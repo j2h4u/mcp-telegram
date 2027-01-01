@@ -1,7 +1,7 @@
 {
   "steps": [
     {
-      "_comment": "All 25 tools registered with output schemas",
+      "_comment": "All 26 tools registered with output schemas",
       "action": "list_tools",
       "expect": {
         "tool_names_include": [
@@ -14,6 +14,7 @@
           "get_unread_summary",
           "get_usage_stats",
           "list_conversation_changes",
+          "list_mentions",
           "list_dialogs",
           "list_messages",
           "list_topics",
@@ -92,6 +93,9 @@
           },
           "list_conversation_changes": {
             "inputSchema.properties.page_limit.default": 50,
+            "outputSchema.type": "object"
+          },
+          "list_mentions": {
             "outputSchema.type": "object"
           },
           "get_draft": {

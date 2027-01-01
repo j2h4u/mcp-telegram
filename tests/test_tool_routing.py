@@ -39,6 +39,7 @@ from mcp_telegram.tools import (
     ListContacts,
     ListConversationChanges,
     ListDialogs,
+    ListMentions,
     ListMessages,
     ListTopics,
     ManageContact,
@@ -61,6 +62,7 @@ from mcp_telegram.tools import (
     list_contacts,
     list_conversation_changes,
     list_dialogs,
+    list_mentions,
     list_messages,
     list_topics,
     manage_contact,
@@ -227,6 +229,7 @@ class _DaemonConnStub:
     list_dialogs: _AsyncMethodMock = field(default_factory=_AsyncMethodMock)
     list_folders: _AsyncMethodMock = field(default_factory=_AsyncMethodMock)
     list_conversation_changes: _AsyncMethodMock = field(default_factory=_AsyncMethodMock)
+    list_mentions: _AsyncMethodMock = field(default_factory=_AsyncMethodMock)
     list_topics: _AsyncMethodMock = field(default_factory=_AsyncMethodMock)
     get_me: _AsyncMethodMock = field(default_factory=_AsyncMethodMock)
     mark_dialog_for_sync: _AsyncMethodMock = field(default_factory=_AsyncMethodMock)
@@ -556,6 +559,27 @@ STRUCTURED_TOOL_CASES = {
             "receipt_persisted": True,
             "current_is_operation_confirmation": True,
             "schedule_at_utc": "2099-01-01T00:00:00Z",
+        },
+    ),
+    "list_mentions": (
+        list_mentions,
+        ListMentions(),
+        {
+            "ok": True,
+            "data": {
+                "mentions": [
+                    {
+                        "profiles": [{"id": "owner", "kind": "exact", "term": "zorblax"}],
+                        "dialog_name": "Work Chat",
+                        "dialog_type": "supergroup",
+                        "sender_is_bot": None,
+                        "message": {"message_id": 7, "sent_at": 1_754_633_200, "dialog_id": -100123, "text": "zorblax"},
+                    }
+                ],
+                "profiles": [{"id": "owner", "title": None}],
+                "next_navigation": None,
+                "coverage": {"direct_chats_searched": False},
+            },
         },
     ),
     "list_conversation_changes": (
@@ -1086,6 +1110,7 @@ def _make_daemon_conn(response: dict | None = None) -> _DaemonConnStub:
     conn.list_dialogs = _AsyncMethodMock(return_value=r)
     conn.list_folders = _AsyncMethodMock(return_value=r)
     conn.list_conversation_changes = _AsyncMethodMock(return_value=r)
+    conn.list_mentions = _AsyncMethodMock(return_value=r)
     conn.list_topics = _AsyncMethodMock(return_value=r)
     conn.get_me = _AsyncMethodMock(return_value=r)
     conn.mark_dialog_for_sync = _AsyncMethodMock(return_value=r)
@@ -1135,6 +1160,7 @@ class _patch_daemon:
             "mcp_telegram.tools.account_trace.daemon_connection",
             "mcp_telegram.tools.feedback.daemon_connection",
             "mcp_telegram.tools.conversation_changes.daemon_connection",
+            "mcp_telegram.tools.mentions.daemon_connection",
         ]
         for target in targets:
             p = patch(target, side_effect=lambda c=self._conn: _fake_daemon_cm(c))
@@ -1173,6 +1199,7 @@ class _patch_daemon_not_running:
             "mcp_telegram.tools.account_trace.daemon_connection",
             "mcp_telegram.tools.feedback.daemon_connection",
             "mcp_telegram.tools.conversation_changes.daemon_connection",
+            "mcp_telegram.tools.mentions.daemon_connection",
         ]
         for target in targets:
             p = patch(target, return_value=_raise_not_running())

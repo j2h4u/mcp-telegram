@@ -109,6 +109,7 @@ def _ctx(**overrides: object) -> SimpleNamespace:
         "writer": SimpleNamespace(run=AsyncMock(return_value=0), aclose=AsyncMock()),
         "client": _ClientStub(),
         "scheduling": SchedulingConfig(),
+        "mention_indexer": SimpleNamespace(run=AsyncMock(), profiles=()),
         "user_profile_port": _UserProfilePort(),
         "folder_projection_worker": SimpleNamespace(),
         "fact_hydration_worker": SimpleNamespace(),

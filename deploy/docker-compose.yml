@@ -32,3 +32,5 @@ services:
     volumes:
       - /srv/mcp-telegram/database:/srv/mcp-telegram/database
       - /opt/docker/mcp-telegram/config.toml:/home/mcp-telegram/.config/mcp-telegram/config.toml:ro
+      # Optional private mention search profiles, named by [mentions].profiles_file.
+      # - /opt/docker/mcp-telegram/mentions.toml:/home/mcp-telegram/.config/mcp-telegram/mentions.toml:ro

@@ -99,6 +99,8 @@ from .history_enrollment import (
     read_intent,
 )
 from .local_entity_username import local_username_candidates
+from .mention_matcher import MentionProfile
+from .mention_query import MentionAccess, parse_mentions_request, query_mentions
 from .message_images.contracts import ImageReadResult, sniff_inline_image_mime
 from .models import DialogType, ReadMessage
 from .profile_service_owner import ProfileIdentity, ProfileServiceOwner
@@ -466,6 +468,8 @@ class DaemonApiPolicy:
     slow_request_seconds: float
     draft_response_budget_bytes: int
     entity_profile: RefreshLimits
+    context_messages: int
+    mention_profiles: tuple[MentionProfile, ...]
     full_user_pair_enabled: bool = False
     automatic_group_history: AutomaticGroupPolicy | None = None
 
@@ -1536,6 +1540,7 @@ class DaemonAPIServer:
             "get_sync_status": self._get_sync_status,
             "recover_dialog_directory": self._recover_dialog_directory,
             "list_conversation_changes": self._list_conversation_changes,
+            "list_mentions": self._list_mentions,
             "get_entity_info": self._get_entity_info,
             "get_inbox": self._list_unread_messages,
             "record_telemetry": self._record_telemetry,
@@ -2673,6 +2678,29 @@ class DaemonAPIServer:
     async def _list_conversation_changes(self, req: dict[str, object]) -> dict:
         """Return one globally ordered, snapshot-bounded conversation-change page."""
         return query_conversation_changes(self._conn, req, self._conversation_changes_token_codec)
+
+    async def _list_mentions(self, req: dict[str, object]) -> dict:
+        """Return one newest-first page of recorded mentions, read off the event loop."""
+        try:
+            request = parse_mentions_request(req)
+        except DialogSelectorError as exc:
+            return {"ok": False, "error": exc.code, "message": str(exc)}
+        except ValueError as exc:
+            return {"ok": False, "error": "invalid_input", "message": str(exc)}
+        dialog_id = None
+        if request.selector is not None:
+            resolved = await self._resolve_dialog_id(request.selector)
+            if isinstance(resolved, dict):
+                return resolved
+            dialog_id = resolved
+
+        def read(conn: sqlite3.Connection) -> dict:
+            access = MentionAccess(self._policy.mention_profiles, self._policy.context_messages, self.self_id)
+            return query_mentions(conn, request, dialog_id, access)
+
+        if self._sync_db_path is None:
+            return read(self._conn)
+        return cast(dict, await self._run_local_read(lambda: self._read_local_snapshot(read)))
 
     # ------------------------------------------------------------------
     # get_entity_info

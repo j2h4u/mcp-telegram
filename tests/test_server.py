@@ -911,6 +911,7 @@ def test_list_tools_exposes_snake_case_names_titles_and_annotations() -> None:
         "list_dialogs": "List Dialogs",
         "list_topics": "List Topics",
         "list_conversation_changes": "Conversation Changes",
+        "list_mentions": "List Mentions",
         "list_messages": "List Messages",
         "search_messages": "Search Messages",
         "get_usage_stats": "Usage Stats",

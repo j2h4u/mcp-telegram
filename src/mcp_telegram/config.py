@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import math
 import os
+import re
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
@@ -14,6 +15,7 @@ from urllib.parse import urlsplit
 
 from xdg_base_dirs import xdg_config_home  # type: ignore[import-error]
 
+from .mention_matcher import MentionProfile
 from .telegram_rpc_rate_limit import validate_rpc_rate_limit
 
 _VALID_HTTP_PORTS = range(1, 65_536)
@@ -29,6 +31,9 @@ logger = logging.getLogger(__name__)
 
 class ConfigError(RuntimeError):
     """Raised when required operator config is missing or invalid."""
+
+
+_MENTION_PROFILE_ID = re.compile(r"[a-z0-9-]+")
 
 
 @dataclass(frozen=True, slots=True)
@@ -503,6 +508,13 @@ class MediaConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class MentionsConfig:
+    """Search profiles for messages of groups and channels, loaded from their own file."""
+
+    profiles: tuple[MentionProfile, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class McpTelegramConfig:
     """Complete operator configuration for one mcp-telegram runtime."""
 
@@ -515,6 +527,7 @@ class McpTelegramConfig:
     scheduling: SchedulingConfig = field(default_factory=SchedulingConfig)
     response: ResponseConfig = field(default_factory=ResponseConfig)
     media: MediaConfig = field(default_factory=MediaConfig)
+    mentions: MentionsConfig = field(default_factory=MentionsConfig)
     http: HttpServerConfig = field(default_factory=HttpServerConfig)
     logging: LoggingConfig = field(default_factory=LoggingConfig)
 
@@ -1823,6 +1836,67 @@ def _parse_logging(data: dict[str, object], path: Path) -> LoggingConfig:
     )
 
 
+def _terms(data: dict[str, object], key: str, section: str, path: Path) -> tuple[str, ...]:
+    value = data.get(key, [])
+    if not isinstance(value, list) or any(not isinstance(item, str) or not item.strip() for item in value):
+        raise ConfigError(f"Invalid {section}.{key} in {path}: expected an array of non-empty strings")
+    return tuple(item.strip() for item in cast(list[str], value))
+
+
+def _read_mention_profiles(file: Path) -> list[dict[str, object]]:
+    """Errors name the file and the field, never a value: the terms are private."""
+    try:
+        with file.open("rb") as profiles_file:
+            document = cast(dict[str, object], tomllib.load(profiles_file))
+    except OSError as exc:
+        raise ConfigError(f"Could not read mentions.profiles_file {file}: {exc.strerror}") from exc
+    except tomllib.TOMLDecodeError, UnicodeDecodeError:
+        raise ConfigError(f"Invalid TOML in mentions profiles file {file}") from None
+    _reject_unknown_keys(document, {"profile"}, "root", file)
+    tables = document.get("profile", [])
+    if not isinstance(tables, list) or any(not isinstance(table, dict) for table in tables):
+        raise ConfigError(f"Invalid profile in {file}: expected [[profile]] tables")
+    return cast(list[dict[str, object]], tables)
+
+
+def _mention_profile(table: dict[str, object], section: str, file: Path) -> MentionProfile:
+    _reject_unknown_keys(table, {"id", "title", "account", "exact", "ambiguous"}, section, file)
+    profile_id = table.get("id")
+    if not isinstance(profile_id, str) or not _MENTION_PROFILE_ID.fullmatch(profile_id):
+        raise ConfigError(f"Invalid {section}.id in {file}: expected lowercase letters, digits and '-'")
+    title = table.get("title")
+    if title is not None and not isinstance(title, str):
+        raise ConfigError(f"Invalid {section}.title in {file}: expected a string")
+    profile = MentionProfile(
+        profile_id,
+        title,
+        _bool(table, "account", section, file, False),
+        _terms(table, "exact", section, file),
+        _terms(table, "ambiguous", section, file),
+    )
+    if not (profile.account or profile.exact or profile.ambiguous):
+        raise ConfigError(f"Nothing to match in {section} of {file}: set exact, ambiguous or account")
+    return profile
+
+
+def _parse_mentions(data: dict[str, object], path: Path) -> MentionsConfig:
+    section = _table(data, "mentions", path, required=False) or {}
+    _reject_unknown_keys(section, {"profiles_file"}, "mentions", path)
+    if "profiles_file" not in section:
+        return MentionsConfig()
+    file = path.parent / _non_empty_str(section, "profiles_file", "mentions", path, "")
+    profiles: list[MentionProfile] = []
+    for number, table in enumerate(_read_mention_profiles(file), 1):
+        name = f"profile #{number}"
+        profile = _mention_profile(table, name, file)
+        if any(previous.id == profile.id for previous in profiles):
+            raise ConfigError(f"Invalid {name}.id in {file}: another profile has the same id")
+        if profile.account and any(previous.account for previous in profiles):
+            raise ConfigError(f"Invalid {name}.account in {file}: only one profile can set it")
+        profiles.append(profile)
+    return MentionsConfig(tuple(profiles))
+
+
 def load_config(path: Path | None = None) -> McpTelegramConfig:
     """Load and validate typed mcp-telegram operator configuration."""
     config_path = path or get_config_path()
@@ -1839,6 +1913,7 @@ def load_config(path: Path | None = None) -> McpTelegramConfig:
             "scheduling",
             "response",
             "media",
+            "mentions",
             "http",
             "logging",
         },
@@ -1855,6 +1930,7 @@ def load_config(path: Path | None = None) -> McpTelegramConfig:
         scheduling=_parse_scheduling(data, config_path),
         response=_parse_response(data, config_path),
         media=_parse_media(data, config_path),
+        mentions=_parse_mentions(data, config_path),
         http=_parse_http(data, config_path),
         logging=_parse_logging(data, config_path),
     )

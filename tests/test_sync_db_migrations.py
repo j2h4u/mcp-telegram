@@ -72,6 +72,14 @@ CREATE TABLE scheduled_messages (
 ) WITHOUT ROWID
 """
 
+_MESSAGE_ENTITIES_DDL = """
+CREATE TABLE message_entities (
+    dialog_id INTEGER NOT NULL, message_id INTEGER NOT NULL, offset INTEGER NOT NULL,
+    length INTEGER NOT NULL, type TEXT NOT NULL, value TEXT,
+    PRIMARY KEY (dialog_id, message_id, offset, length, type)
+) WITHOUT ROWID
+"""
+
 _V23_ACTIVITY_DIALOG_STATE_DDL = """
 CREATE TABLE activity_dialog_state (
     dialog_id INTEGER PRIMARY KEY,
@@ -852,6 +860,7 @@ def test_migration_v21_runs_from_v20_database(tmp_path: Path) -> None:
         )
         conn.execute(_V36_MESSAGES_DDL)
         conn.execute(_V36_SCHEDULED_MESSAGES_DDL)
+        conn.execute(_MESSAGE_ENTITIES_DDL)
         # entities/entity_details were created in v16; dialogs in v17.
         # Stub both so v24 ALTER/UPDATE succeeds when this test seeds version=20
         # (skipping v1-v20 migration steps).
@@ -1005,6 +1014,7 @@ def test_migration_v23_runs_from_v22_database(tmp_path: Path) -> None:
         conn.execute("CREATE TABLE schema_version (version INTEGER NOT NULL, applied_at INTEGER NOT NULL)")
         conn.execute(_V36_MESSAGES_DDL)
         conn.execute(_V36_SCHEDULED_MESSAGES_DDL)
+        conn.execute(_MESSAGE_ENTITIES_DDL)
         # entities/entity_details were created in v16; dialogs in v17.
         # Stub both so v24 ALTER/UPDATE succeeds when this test seeds version=22
         # (skipping v1-v22 migration steps).
@@ -1194,6 +1204,7 @@ def test_migration_v24_backfill_three_shapes(tmp_path: Path) -> None:
         pre_conn.execute(_V23_ACTIVITY_DIALOG_STATE_DDL)
         pre_conn.execute(_V36_MESSAGES_DDL)
         pre_conn.execute(_V36_SCHEDULED_MESSAGES_DDL)
+        pre_conn.execute(_MESSAGE_ENTITIES_DDL)
         # synced_dialogs exists since v1; stub it so the v25 own_only backfill
         # (INSERT...SELECT FROM synced_dialogs) succeeds when seeding mid-chain.
         pre_conn.execute(
@@ -1319,6 +1330,7 @@ def _make_v24_db(tmp_path: Path) -> Path:
         # databases where both tables already exist.
         conn.execute(_V36_MESSAGES_DDL)
         conn.execute(_V36_SCHEDULED_MESSAGES_DDL)
+        conn.execute(_MESSAGE_ENTITIES_DDL)
         # Minimal dialogs table as it exists post-v24 (includes linked_chat columns)
         conn.execute(
             """CREATE TABLE dialogs (

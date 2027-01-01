@@ -275,6 +275,7 @@ async def test_lifetime_drains_startup_backlog_then_runs_one_local_heartbeat_pas
         handler_manager=None,
         writer=SimpleNamespace(run=writer_run),
         scheduling=SchedulingConfig(),
+        mention_indexer=SimpleNamespace(run=AsyncMock(), profiles=()),
     )
     monkeypatch.setattr(daemon, "_log_heartbeat", AsyncMock())
     await daemon._run_daemon_lifetime(cast(daemon._SyncMainContext, ctx))

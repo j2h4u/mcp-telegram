@@ -142,6 +142,7 @@ async def test_lifetime_records_snapshots_every_five_minutes(tmp_path: Path, mon
         handler_manager=None,
         coordinator=None,
         scheduling=SchedulingConfig(),
+        mention_indexer=SimpleNamespace(run=AsyncMock(), profiles=()),
         rpc_observation_sink=sink,
     )
     try:
