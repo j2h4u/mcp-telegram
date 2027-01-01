@@ -699,7 +699,7 @@ def _list_message_render_metadata(
     return marker_label, _message_lifecycle_fields(row, sent_at=message.sent_at)
 
 
-def _read_messages_from_rows(rows: list[dict]) -> list[ReadMessage]:
+def read_messages_from_rows(rows: list[dict]) -> list[ReadMessage]:
     read_message_fields = {field.name for field in dataclass_fields(ReadMessage)}
     return [ReadMessage(**{key: value for key, value in row.items() if key in read_message_fields}) for row in rows]
 
@@ -722,7 +722,7 @@ def _list_messages_structured_messages(
     if not rows:
         return []
     sent_rows = [row for row in rows if row.get("message_state") != "draft"]
-    messages = _read_messages_from_rows(sent_rows)
+    messages = read_messages_from_rows(sent_rows)
     reply_links = _reply_links(messages, [row.get("message_state", "sent") == "sent" for row in sent_rows])
     marker_by_message = project_read_markers(messages, read_state=read_state, dialog_type=dialog_type)
 

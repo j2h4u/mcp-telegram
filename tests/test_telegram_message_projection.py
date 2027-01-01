@@ -12,7 +12,7 @@ from mcp_telegram.message_view import MESSAGE_VIEW_SCHEMA, project_message_view
 from mcp_telegram.messages.telegram_adapter import extract_message_row
 from mcp_telegram.reading.query_records import read_message_from_row
 from mcp_telegram.telegram_message_projection import MessageLike, message_to_dict
-from mcp_telegram.tools.reading import _list_messages_structured_messages, _read_messages_from_rows
+from mcp_telegram.tools.reading import _list_messages_structured_messages, read_messages_from_rows
 
 
 @pytest.mark.parametrize(
@@ -61,7 +61,7 @@ def test_uncached_rich_facts_reach_existing_message_view() -> None:
         post_author="Channel signature",
     )
     row = message_to_dict(cast(MessageLike, msg), dialog_id=1)
-    view = project_message_view(_read_messages_from_rows([row])[0])
+    view = project_message_view(read_messages_from_rows([row])[0])
     assert row["reactions_display"] == "[paid×4 custom:123×3 👍×2]"
     assert view["forward"] == {"from_name": "Original author"}
     assert view["post_author"] == "Channel signature"

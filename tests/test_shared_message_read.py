@@ -28,7 +28,7 @@ from mcp_telegram.reading.sqlite_projection import _LIST_MESSAGES_BASE_SQL, _SEL
 from mcp_telegram.sync_db import ensure_sync_schema
 from mcp_telegram.telegram_message_projection import MessageLike, message_to_dict
 from mcp_telegram.tools.message_view import MESSAGE_VIEW_SCHEMA, project_message_view
-from mcp_telegram.tools.reading import _read_messages_from_rows
+from mcp_telegram.tools.reading import read_messages_from_rows
 
 
 @pytest.mark.parametrize(
@@ -100,7 +100,7 @@ def test_historical_or_partial_rows_do_not_invent_composition_facts() -> None:
 def test_live_read_uses_same_composition_contract() -> None:
     service = MessageService(id=4, peer_id=PeerChat(42), date=datetime.now(UTC), action=MessageActionChatAddUser([12]))
     service_view = project_message_view(
-        _read_messages_from_rows([message_to_dict(cast(MessageLike, service), dialog_id=-42)])[0]
+        read_messages_from_rows([message_to_dict(cast(MessageLike, service), dialog_id=-42)])[0]
     )
     assert service_view["service_action"] == {"_": "MessageActionChatAddUser", "users": [12]}
     rich = Message(
@@ -111,7 +111,7 @@ def test_live_read_uses_same_composition_contract() -> None:
         entities=[MessageEntityBold(offset=0, length=2)],
     )
     rich_view = project_message_view(
-        _read_messages_from_rows([message_to_dict(cast(MessageLike, rich), dialog_id=-42)])[0]
+        read_messages_from_rows([message_to_dict(cast(MessageLike, rich), dialog_id=-42)])[0]
     )
     assert rich_view["formatting_entities"] == [{"_": "MessageEntityBold", "offset": 0, "length": 2}]
     assert rich_view["formatting_text"] == "😀 hi"
@@ -130,7 +130,7 @@ def test_scheduled_read_keeps_common_formatting_facts(tmp_path: Path) -> None:
         )
         row = cast(sqlite3.Row, conn.execute(_SCHEDULED_MESSAGE_SELECT_SQL + " FROM scheduled_messages sm").fetchone())
         wire = scheduled_row_to_wire(row, inclusion_basis=["local_schedule"])
-        view = project_message_view(_read_messages_from_rows([wire])[0])
+        view = project_message_view(read_messages_from_rows([wire])[0])
         assert view["formatting_entities"] == entities
         assert view["formatting_text"] == "😀 hi"
         assert view["formatting_entities_status"] == "captured"

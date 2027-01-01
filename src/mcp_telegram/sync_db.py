@@ -43,7 +43,8 @@ _MESSAGE_MEDIA_MIGRATION = 115
 _DIALOG_MESSAGE_BOUNDS_MIGRATION = 116
 _MESSAGE_EXPIRY_MIGRATION = 117
 _CONVERSATION_CONTEXT_MIGRATION = 118
-_CURRENT_SCHEMA_VERSION = _CONVERSATION_CONTEXT_MIGRATION
+_MENTIONS_MIGRATION = 119
+_CURRENT_SCHEMA_VERSION = _MENTIONS_MIGRATION
 _TODO_MEDIA_MIGRATION = 103
 _RICH_COMPOSITION_MIGRATION = 102
 _TOPIC_ATTRIBUTION_CORRECTION_MIGRATION = 101
@@ -5191,6 +5192,7 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:  # noqa: PLR0915
     current = _apply_migration_116(conn, current)
     current = _apply_migration_117(conn, current)
     current = _apply_migration_118(conn, current)
+    current = _apply_migration_119(conn, current)
     logger.info("sync_db migrations applied through version %d", _CURRENT_SCHEMA_VERSION)
 
 
@@ -5209,6 +5211,65 @@ def _dialog_message_bounds_recompute_trigger(name: str, event: str, row: str) ->
     return (
         f"CREATE TRIGGER {name} {event} BEGIN "
         f"DELETE FROM dialog_message_bounds WHERE dialog_id={row}.dialog_id; {refresh}; END"
+    )
+
+
+_MENTION_IN_SCOPE_SQL = '{row}.dialog_id<0 AND {row}."out"=0 AND {row}.is_service=0'
+_QUEUE_MENTION_CHECK_SQL = (
+    "INSERT INTO mention_checks(dialog_id,message_id) VALUES({row}.dialog_id,{row}.message_id) "
+    "ON CONFLICT(dialog_id,message_id) DO NOTHING"
+)
+
+
+def _mention_entity_trigger(name: str, event: str, row: str) -> str:
+    """Only these entity types carry what the text does not show."""
+    return (
+        f"CREATE TRIGGER {name} AFTER {event} ON message_entities "
+        f"WHEN {row}.dialog_id<0 AND {row}.type IN ('text_url','mention_name') AND EXISTS ("
+        f"SELECT 1 FROM messages m WHERE m.dialog_id={row}.dialog_id AND m.message_id={row}.message_id "
+        f'AND m."out"=0 AND m.is_service=0) BEGIN {_QUEUE_MENTION_CHECK_SQL.format(row=row)}; END'
+    )
+
+
+def _apply_migration_119(conn: sqlite3.Connection, current: int) -> int:
+    """Queue changed group and channel messages for a check for mentions of the account."""
+    if _CURRENT_SCHEMA_VERSION < _MENTIONS_MIGRATION:
+        return current
+    queue_new = _QUEUE_MENTION_CHECK_SQL.format(row="NEW")
+    return _apply_migration(
+        conn,
+        current,
+        _MENTIONS_MIGRATION,
+        [
+            (
+                "CREATE TABLE message_mentions (dialog_id INTEGER NOT NULL, message_id INTEGER NOT NULL, "
+                "profile_id TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('exact','possible')), "
+                "term TEXT NOT NULL, found_at INTEGER NOT NULL, "
+                "PRIMARY KEY(dialog_id,message_id,profile_id)) WITHOUT ROWID"
+            ),
+            (
+                "CREATE TABLE mention_checks (dialog_id INTEGER NOT NULL, message_id INTEGER NOT NULL, "
+                "PRIMARY KEY(dialog_id,message_id)) WITHOUT ROWID"
+            ),
+            (
+                "CREATE TABLE mention_state (singleton INTEGER PRIMARY KEY CHECK(singleton=1), "
+                "fingerprint TEXT NOT NULL, fill_dialog_id INTEGER, fill_after_message INTEGER)"
+            ),
+            # The canonical writer is INSERT OR REPLACE, so only before the insert is the old row visible.
+            (
+                "CREATE TRIGGER mention_check_message_insert BEFORE INSERT ON messages "
+                f"WHEN {_MENTION_IN_SCOPE_SQL.format(row='NEW')} AND NOT EXISTS ("
+                "SELECT 1 FROM messages m WHERE m.dialog_id=NEW.dialog_id AND m.message_id=NEW.message_id "
+                f'AND m.text IS NEW.text AND m."out"=0 AND m.is_service=0) BEGIN {queue_new}; END'
+            ),
+            (
+                "CREATE TRIGGER mention_check_message_text AFTER UPDATE OF text ON messages "
+                f"WHEN {_MENTION_IN_SCOPE_SQL.format(row='NEW')} AND OLD.text IS NOT NEW.text BEGIN {queue_new}; END"
+            ),
+            _mention_entity_trigger("mention_check_entity_insert", "INSERT", "NEW"),
+            _mention_entity_trigger("mention_check_entity_update", "UPDATE", "NEW"),
+            _mention_entity_trigger("mention_check_entity_delete", "DELETE", "OLD"),
+        ],
     )
 
 

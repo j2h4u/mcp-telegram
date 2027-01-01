@@ -666,7 +666,7 @@ _FETCH_UNREAD_MESSAGES_SQL = (
 # Appends dialog_id=:dialog_id and is_deleted=0 guards; callers add further conditions
 # (appended as " AND ..." with named params or positional - see _build_list_messages_query).
 # Callers MUST bind :self_id (used by EFFECTIVE_SENDER_ID_SQL CASE expression).
-_LIST_MESSAGES_BASE_SQL = (
+LIST_MESSAGES_SELECT_SQL = (
     f"SELECT m.message_id, m.sent_at, m.text, m.sender_id, "
     f"{_SENDER_FIRST_NAME_SQL}, "
     f"m.media_kind, m.media_payload, NULL AS content_kind, m.reply_to_msg_id, m.forum_topic_id, "
@@ -680,8 +680,8 @@ _LIST_MESSAGES_BASE_SQL = (
     f"  ON tm.dialog_id = m.dialog_id AND tm.topic_id = m.forum_topic_id "
     f"{_SENDER_ENTITY_JOINS_SQL}"
     f"LEFT JOIN message_forwards mf ON mf.dialog_id = m.dialog_id AND mf.message_id = m.message_id "
-    f"WHERE m.dialog_id = :dialog_id AND m.is_deleted = 0"
 )
+_LIST_MESSAGES_BASE_SQL = LIST_MESSAGES_SELECT_SQL + "WHERE m.dialog_id = :dialog_id AND m.is_deleted = 0"
 
 
 def _assert_select_columns_match_read_message() -> None:

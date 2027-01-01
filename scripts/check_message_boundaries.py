@@ -50,6 +50,8 @@ MESSAGE_SQL_OWNER_PATHS = frozenset(
         "media_download.py",
         "message_protection.py",
         "conversation_context.py",
+        "mention_index.py",
+        "mention_query.py",
     }
 )
 

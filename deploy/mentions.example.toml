@@ -1,0 +1,15 @@
+# Mention search profiles. Copy outside the repository and set [mentions].profiles_file.
+# Terms match whole words without regard to case. Every change checks the whole history again.
+
+[[profile]]
+id = "owner"            # stable key: lowercase letters, digits and "-"; unique
+title = "Me"            # shown to the client, optional
+account = true          # also match the account's current username and id; one profile at most
+exact = ["zorblax"]     # exact findings, kept with their context
+ambiguous = ["Ivan"]    # shown only near an exact finding of this profile (account: or your conversations)
+
+[[profile]]
+id = "startup"
+title = "Example startup"
+exact = ["Example Rocket", "example.com"]
+ambiguous = ["rocket"]

@@ -10,6 +10,8 @@ def make_daemon_api_policy() -> DaemonApiPolicy:
     entity_profile = EntityProfileConfig()
     scheduling = SchedulingConfig()
     return DaemonApiPolicy(
+        context_messages=5,
+        mention_profiles=(),
         read_at_ttl_seconds=freshness.read_receipts.read_at_ttl_seconds,
         deleted_message_visibility_seconds=freshness.inbox.deleted_message_visibility_seconds,
         entity_detail_ttl_seconds=freshness.entities.detail_ttl_seconds,

@@ -4,7 +4,7 @@ import hashlib
 import hmac
 import json
 import os
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from enum import StrEnum
 from typing import Literal, cast
 
@@ -60,6 +60,20 @@ class NavigationToken:
     draft_fingerprint: str | None = None
     scheduled_message_id: int | None = None
     scheduled_sent_at: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class MentionNavigationToken:
+    """Filters and keyset position of one mentions traversal."""
+
+    mention_kind: str
+    profile: str | None
+    since_utc: int
+    until_utc: int | None
+    dialog_id: int | None
+    after_sent_at: int
+    after_dialog_id: int
+    after_message_id: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,6 +156,27 @@ class AccountTraceNavigationContext:
     expected_exact_topic_id: int | None = None
     expected_sent_after: str | None = None
     expected_sent_before: str | None = None
+
+
+def encode_mention_navigation(navigation: MentionNavigationToken) -> str:
+    return _encode_payload({"kind": "mentions", **asdict(navigation)})
+
+
+def decode_mention_navigation(token: str) -> MentionNavigationToken:
+    data = _decode_payload(token)
+    if data.pop("kind", None) != "mentions":
+        raise ValueError("Invalid navigation token: kind must be mentions")
+    # The signature proves that this process encoded the field types.
+    return MentionNavigationToken(
+        mention_kind=cast(str, data["mention_kind"]),
+        profile=cast("str | None", data["profile"]),
+        since_utc=cast(int, data["since_utc"]),
+        until_utc=cast("int | None", data["until_utc"]),
+        dialog_id=cast("int | None", data["dialog_id"]),
+        after_sent_at=cast(int, data["after_sent_at"]),
+        after_dialog_id=cast(int, data["after_dialog_id"]),
+        after_message_id=cast(int, data["after_message_id"]),
+    )
 
 
 def _encode_payload(payload: dict[str, object]) -> str:

@@ -60,8 +60,9 @@ _DIALOGS_SQL = (
     "LEFT JOIN conversation_context_state c USING(dialog_id) "
     "WHERE s.dialog_id<0 AND s.status!='access_lost' AND (:dialog IS NULL OR s.dialog_id=:dialog) "
     "AND NOT EXISTS (SELECT 1 FROM full_history_enrollment e WHERE e.dialog_id=s.dialog_id AND e.enabled=1) "
-    "AND EXISTS (SELECT 1 FROM messages m WHERE m.dialog_id=s.dialog_id AND m.is_deleted IN (0,1) "
-    "AND m.is_service=0 AND m.out=1) ORDER BY 2,1"
+    "AND (EXISTS (SELECT 1 FROM messages m WHERE m.dialog_id=s.dialog_id AND m.is_deleted IN (0,1) "
+    "AND m.is_service=0 AND m.out=1) "
+    "OR EXISTS (SELECT 1 FROM message_mentions t WHERE t.dialog_id=s.dialog_id AND t.kind='exact')) ORDER BY 2,1"
 )
 
 

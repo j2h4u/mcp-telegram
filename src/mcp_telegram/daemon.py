@@ -122,6 +122,8 @@ from .hydration_queue import HydrationPriority
 from .image_authorization import ActiveSources, ScopeToken
 from .media_hydration import MediaFactHydrationHandler, RichCompositionHydrationHandler
 from .media_tokens import ensure_media_hmac_key
+from .mention_index import MentionIndexer, mention_checks_unfinished
+from .mention_matcher import MentionProfile
 from .message_contracts import ReceivedMessage
 from .message_delivery_observations import MessageDeliveryObservations
 from .message_expiry import RetentionPolicy, count_unregistered_marks, prune_expired
@@ -559,6 +561,7 @@ class _SyncMainContext:
     fact_hydration_worker: MessageFactHydrationWorker
     socket_path: Path
     self_profile_cadence: SQLiteSelfProfileCadence
+    mention_indexer: MentionIndexer
     session_lease: ExitStack | None = None
     rpc_observation_sink: RuntimeObservationSink | None = None
     rpc_admission_observer: RpcAdmissionObservationAggregator | None = None
@@ -1065,13 +1068,22 @@ async def _run_daemon_lifetime(ctx: _SyncMainContext) -> None:
     sync_start = time.monotonic()
     next_draft_prune = sync_start
     next_hydration_snapshot = sync_start + 300
+    prune_stall = _PruneStall()
     await _reconcile_initial_profile_history(ctx)
     while not ctx.shutdown_event.is_set():
         await _log_heartbeat(ctx.writer, ctx.client, sync_start)
         if time.monotonic() >= next_draft_prune:
             await ctx.writer.run(_prune_draft_retention)
             next_draft_prune = time.monotonic() + timedelta(hours=1).total_seconds()
-        await ctx.writer.run(partial(_prune_expired_messages, scheduling=ctx.scheduling))
+        await ctx.mention_indexer.run(ctx.shutdown_event)
+        await ctx.writer.run(
+            partial(
+                _prune_expired_messages,
+                scheduling=ctx.scheduling,
+                profiles=ctx.mention_indexer.profiles,
+                stall=prune_stall,
+            )
+        )
         if time.monotonic() >= next_hydration_snapshot:
             await _record_hydration_progress(ctx)
             next_hydration_snapshot = time.monotonic() + 300
@@ -1093,7 +1105,32 @@ def _retention_policies(scheduling: SchedulingConfig) -> tuple[RetentionPolicy, 
     return (non_member_policy(timedelta(days=scheduling.message_retention.non_member_days)),)
 
 
-def _prune_expired_messages(conn: sqlite3.Connection, *, scheduling: SchedulingConfig) -> None:
+_PRUNE_STALL_WARNING_S = 60 * 60
+
+
+@dataclass(slots=True)
+class _PruneStall:
+    """Since when unchecked messages hold pruning back; one warning an hour."""
+
+    since: float | None = None
+    warned_at: float = 0.0
+
+    def blocked(self, now: float) -> None:
+        if self.since is None:
+            self.since = self.warned_at = now
+        elif now - self.warned_at >= _PRUNE_STALL_WARNING_S:
+            self.warned_at = now
+            logger.warning("message_expiry_waits_for_mention_check blocked_seconds=%d", now - self.since)
+
+
+def _prune_expired_messages(
+    conn: sqlite3.Connection, *, scheduling: SchedulingConfig, profiles: tuple[MentionProfile, ...], stall: _PruneStall
+) -> None:
+    # A message that is not yet checked can be a mention that must stay.
+    if mention_checks_unfinished(conn, profiles):
+        stall.blocked(time.monotonic())
+        return
+    stall.since = None
     result = prune_expired(
         conn,
         _retention_policies(scheduling),
@@ -1578,6 +1615,8 @@ async def _compose_sync_main_context(  # noqa: PLR0913, PLR0914, PLR0915 - compo
         telemetry=config.telemetry,
         slow_request_seconds=config.logging.daemon_api_slow_request_seconds,
         draft_response_budget_bytes=config.response.draft_response_budget_bytes,
+        context_messages=config.scheduling.message_retention.context_messages,
+        mention_profiles=config.mentions.profiles,
         entity_profile=RefreshLimits(
             foreground_resolve_seconds=config.entity_profile.foreground_resolve_seconds,
             foreground_refresh_wait_seconds=config.entity_profile.foreground_refresh_wait_seconds,
@@ -1719,6 +1758,7 @@ async def _compose_sync_main_context(  # noqa: PLR0913, PLR0914, PLR0915 - compo
         rpc_admission_observer=rpc_admission_observer,
         unix_server=unix_server,
         scheduling=scheduling,
+        mention_indexer=MentionIndexer(writer, db_path, config.mentions.profiles),
         media_limits=MediaLimits(
             max_bytes=config.media.max_bytes,
             ttl_seconds=config.media.ttl_seconds,

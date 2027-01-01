@@ -841,3 +841,28 @@ rationale = "Ceiling of the same backoff for a channel without messages for a mo
 category = "policy_assignments"
 key = "src/mcp_telegram/channel_poll_schedule.py:<module>:_DORMANT_AFTER_SECONDS"
 rationale = "Fixed boundary selecting the dormant ceiling; it schedules no acquisition by itself."
+
+[[entry]]
+category = "policy_assignments"
+key = "src/mcp_telegram/mention_index.py:<module>:_TICK_BUDGET_S"
+rationale = "Local work slice of one heartbeat tick; bounds how long the heartbeat waits, not operator tuning."
+
+[[entry]]
+category = "policy_assignments"
+key = "src/mcp_telegram/mention_index.py:MentionIndexer._check_queued:deadline"
+rationale = "Computed end of the current work slice; runtime state."
+
+[[entry]]
+category = "policy_assignments"
+key = "src/mcp_telegram/mention_query.py:<module>:DEFAULT_MENTION_LIMIT"
+rationale = "list_mentions page default, part of the MCP request contract."
+
+[[entry]]
+category = "policy_assignments"
+key = "src/mcp_telegram/mention_query.py:<module>:MAX_MENTION_LIMIT"
+rationale = "list_mentions page bound, part of the MCP request contract."
+
+[[entry]]
+category = "policy_assignments"
+key = "src/mcp_telegram/mention_query.py:<module>:_DEFAULT_WINDOW_S"
+rationale = "list_mentions default time window, part of the MCP request contract."

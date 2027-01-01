@@ -134,6 +134,8 @@ def test_migration_retains_rich_facts_and_only_normalizes_recognizable_todo(
                 "dialog_message_bounds_insert",
                 "dialog_message_bounds_update",
                 "dialog_message_bounds_delete",
+                "mention_check_message_insert",
+                "mention_check_message_text",
             }
             == after
         )
