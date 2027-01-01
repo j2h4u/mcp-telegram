@@ -6,12 +6,12 @@ import hashlib
 import json
 import re
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from enum import StrEnum
 
 # Raise it when the same vocabulary can give another result: the whole history is then checked again.
-_MATCHER_VERSION = 1
+_MATCHER_VERSION = 2
 
 
 class MentionKind(StrEnum):
@@ -20,19 +20,33 @@ class MentionKind(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
-class MentionProfile:
-    """One subject to search for."""
+class MentionSignal:
+    """One named way in which a message can mention a profile."""
 
-    id: str
-    title: str | None = None
-    account: bool = False  # also match the connected account's username and id
+    name: str
+    account: bool = False  # also match the connected account's id, "@username" and "t.me/username"
     exact: tuple[str, ...] = ()
     ambiguous: tuple[str, ...] = ()  # counts only near strong evidence of the same profile
 
 
 @dataclass(frozen=True, slots=True)
+class MentionProfile:
+    """One subject to search for."""
+
+    id: str
+    title: str | None = None
+    signals: tuple[MentionSignal, ...] = ()
+    exclude: tuple[int, ...] = ()  # dialogs and senders whose messages are no finding of this profile
+
+    @property
+    def account(self) -> bool:
+        return any(signal.account for signal in self.signals)
+
+
+@dataclass(frozen=True, slots=True)
 class Mention:
     profile_id: str
+    signal: str
     kind: MentionKind
     term: str
 
@@ -46,51 +60,69 @@ class MentionVocabulary:
     @property
     def fingerprint(self) -> str:
         """Titles are left out: they change no finding."""
-        terms = sorted((p.id, p.account, p.exact, p.ambiguous) for p in self.profiles)
+        terms = sorted(
+            (p.id, sorted(p.exclude), sorted((s.name, s.account, s.exact, s.ambiguous) for s in p.signals))
+            for p in self.profiles
+        )
         return hashlib.sha256(
             json.dumps([_MATCHER_VERSION, self.account_id, self.username, terms]).encode()
         ).hexdigest()
 
 
-def _fold(text: str) -> str:
+def fold_term(text: str) -> str:
+    """The form in which terms and texts are compared."""
     return unicodedata.normalize("NFKC", text).casefold()
 
 
-class _Terms:
-    """Terms that match only where no word character surrounds them."""
-
-    def __init__(self, terms: Iterable[str]) -> None:
-        self._originals = {_fold(term): term for term in terms}
-        alternatives = "|".join(map(re.escape, sorted(self._originals, key=len, reverse=True)))
-        self._pattern = re.compile(rf"(?<!\w)(?:{alternatives})(?!\w)") if alternatives else None
-
-    def find(self, folded: str) -> str | None:
-        found = None if self._pattern is None else self._pattern.search(folded)
-        return None if found is None else self._originals[found.group()]
-
-
 class _CompiledProfile:
+    """The terms of all signals in one pattern, so that one place in a text belongs to one signal:
+    the leftmost match, then the longest. No word character may surround a match."""
+
     def __init__(self, profile: MentionProfile, account_id: int, username: str | None) -> None:
         self._id = profile.id
-        self._account = str(account_id) if profile.account else None
-        own = (username,) if profile.account and username else ()
-        self._exact = _Terms((*profile.exact, *own))
-        self._possible = _Terms(profile.ambiguous)
+        self._exclude = frozenset(profile.exclude)
+        self._account: tuple[str, Mention] | None = None
+        self._terms: dict[str, Mention] = {}
+        for signal in profile.signals:
+            self._add(signal.name, MentionKind.EXACT, signal.exact)
+            self._add(signal.name, MentionKind.POSSIBLE, signal.ambiguous)
+        # Last, so that the account's own forms win over an equal listed term.
+        for signal in profile.signals:
+            if signal.account:
+                found = Mention(profile.id, signal.name, MentionKind.EXACT, str(account_id))
+                self._account = (str(account_id), found)
+                forms = (f"@{username}", f"t.me/{username}") if username else ()
+                self._add(signal.name, MentionKind.EXACT, forms)
+        alternatives = "|".join(map(re.escape, sorted(self._terms, key=len, reverse=True)))
+        self._pattern = re.compile(rf"(?<!\w)(?:{alternatives})(?!\w)") if alternatives else None
 
-    def match(self, folded: str, entities: tuple[tuple[str, str], ...]) -> Mention | None:
-        term = self._exact.find(folded) or self._linked(entities)
-        if term is not None:
-            return Mention(self._id, MentionKind.EXACT, term)
-        term = self._possible.find(folded)
-        return None if term is None else Mention(self._id, MentionKind.POSSIBLE, term)
+    def _add(self, signal: str, kind: MentionKind, terms: Iterable[str]) -> None:
+        for term in terms:
+            self._terms[fold_term(term)] = Mention(self._id, signal, kind, term)
 
-    def _linked(self, entities: tuple[tuple[str, str], ...]) -> str | None:
-        for kind, value in entities:
-            if kind == "mention_name" and value == self._account:
-                return self._account
-            if kind == "text_url" and (term := self._exact.find(value)) is not None:
-                return term
-        return None
+    def _places(self, texts: Iterable[str], account_ids: Iterable[str]) -> Iterator[Mention]:
+        if self._pattern is not None:
+            for text in texts:
+                for match in self._pattern.finditer(text):
+                    yield self._terms[match.group()]
+        if self._account is not None:
+            account_id, found = self._account
+            yield from (found for value in account_ids if value == account_id)
+
+    def match(
+        self, texts: Iterable[str], account_ids: Iterable[str], peers: tuple[int | None, ...]
+    ) -> Iterable[Mention]:
+        """At most one finding per signal; possible ones only when no signal has an exact one."""
+        if not self._exclude.isdisjoint(peers):
+            return ()
+        found: dict[str, Mention] = {}
+        for place in self._places(texts, account_ids):
+            if place.signal not in found or (
+                place.kind is MentionKind.EXACT and found[place.signal].kind is MentionKind.POSSIBLE
+            ):
+                found[place.signal] = place
+        exact = [mention for mention in found.values() if mention.kind is MentionKind.EXACT]
+        return exact or found.values()
 
 
 class MentionMatcher:
@@ -99,8 +131,11 @@ class MentionMatcher:
             _CompiledProfile(profile, vocabulary.account_id, vocabulary.username) for profile in vocabulary.profiles
         ]
 
-    def match(self, text: str | None, entities: tuple[tuple[str, str | None], ...]) -> tuple[Mention, ...]:
-        """At most one finding per profile. ``entities`` are the (type, value) pairs the text does not show."""
-        folded = _fold(text or "")
-        linked = tuple((kind, _fold(value or "")) for kind, value in entities)
-        return tuple(found for profile in self._profiles if (found := profile.match(folded, linked)) is not None)
+    def match(
+        self, text: str | None, entities: tuple[tuple[str, str | None], ...], peers: tuple[int | None, ...] = ()
+    ) -> tuple[Mention, ...]:
+        """``entities`` are the (type, value) pairs the text does not show; ``peers`` are the dialog and sender."""
+        texts = [fold_term(text or "")]
+        texts += [fold_term(value or "") for kind, value in entities if kind == "text_url"]
+        account_ids = [value or "" for kind, value in entities if kind == "mention_name"]
+        return tuple(found for profile in self._profiles for found in profile.match(texts, account_ids, peers))

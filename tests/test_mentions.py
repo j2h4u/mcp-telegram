@@ -22,10 +22,9 @@ from mcp_telegram.config import ConfigError, load_config
 from mcp_telegram.daemon import _prune_expired_messages, _PruneStall
 from mcp_telegram.mention_index import MentionIndexer, match_queued, mention_checks_unfinished, publish_matches
 from mcp_telegram.mention_matcher import (
-    Mention,
-    MentionKind,
     MentionMatcher,
     MentionProfile,
+    MentionSignal,
     MentionVocabulary,
 )
 from mcp_telegram.message_protection import protected_message_ids
@@ -35,8 +34,19 @@ from test_daemon_api_read_state import make_server
 from test_event_handlers import make_manager, make_message_edited_event, make_new_message_event
 from test_message_retention import _CHAT, _POST_TIME, _SELF, _deliver, _ids, _listed, _message
 
-_OWNER = MentionProfile("owner", "Me", account=True, exact=("zorblax", "Иван Петров"), ambiguous=("Ivan",))
-_PRODUCT = MentionProfile("startup", "Rocket", exact=("example.com",), ambiguous=("rocket",))
+_OWNER = MentionProfile(
+    "owner",
+    "Me",
+    (
+        MentionSignal("github", exact=("github.com/zorblax",)),
+        MentionSignal("telegram", account=True),
+        MentionSignal("nick", exact=("zorblax", "Иван Петров")),
+        MentionSignal("first name", ambiguous=("Ivan",)),
+    ),
+)
+_PRODUCT = MentionProfile(
+    "startup", "Rocket", (MentionSignal("site", exact=("example.com",)), MentionSignal("name", ambiguous=("rocket",)))
+)
 _PROFILES = (_OWNER, _PRODUCT)
 _WEEK = {"since_utc": "2024-01-01T00:00:00Z", "until_utc": "2024-01-08T00:00:00Z"}
 
@@ -75,6 +85,17 @@ def _say(conn: sqlite3.Connection, message_id: int, text: str, *, out: int = 0, 
     conn.commit()
 
 
+def _profile(profile_id: str, *exact: str, exclude: tuple[int, ...] = ()) -> MentionProfile:
+    return MentionProfile(profile_id, signals=(MentionSignal("nick", exact=exact),), exclude=exclude)
+
+
+def _from(conn: sqlite3.Connection, message_id: int, sender_id: int, kind: str | None = None) -> None:
+    conn.execute("UPDATE messages SET sender_id=? WHERE dialog_id=? AND message_id=?", (sender_id, _CHAT, message_id))
+    if kind is not None:
+        conn.execute("INSERT OR REPLACE INTO entities(id,type,updated_at) VALUES(?,?,0)", (sender_id, kind))
+    conn.commit()
+
+
 def _found(conn: sqlite3.Connection) -> set[tuple[int, str, str]]:
     return set(conn.execute("SELECT message_id,profile_id,kind FROM message_mentions").fetchall())
 
@@ -97,38 +118,48 @@ def _shown(response: dict) -> dict[int, dict[str, str]]:
     }
 
 
+def _matched(text: str, entities: tuple[tuple[str, str], ...] = (), username: str | None = "QuuxOwner") -> list:
+    matcher = MentionMatcher(MentionVocabulary(_PROFILES, _SELF, username))
+    return sorted((found.signal, found.kind.value, found.term) for found in matcher.match(text, entities))
+
+
 @pytest.mark.parametrize(
-    ("text", "term"),
+    ("text", "expected"),
     [
-        ("ZORBLAX!", "zorblax"),
-        ("ｚｏｒｂｌａｘ", "zorblax"),
-        ("пишет ИВАН ПЕТРОВ.", "Иван Петров"),
-        ("see https://x.test/zorblax/now", "zorblax"),
-        ("hi @quuxowner", "QuuxOwner"),
-        ("quuxowner, hi", "QuuxOwner"),
-        ("zorblaxian", None),
-        ("azorblax", None),
-        ("quuxowner_bot", None),
+        ("ZORBLAX!", [("nick", "exact", "zorblax")]),
+        ("ｚｏｒｂｌａｘ", [("nick", "exact", "zorblax")]),
+        ("пишет ИВАН ПЕТРОВ.", [("nick", "exact", "Иван Петров")]),
+        ("see https://x.test/zorblax/now", [("nick", "exact", "zorblax")]),
+        ("https://github.com/zorblax/x", [("github", "exact", "github.com/zorblax")]),
+        ("hi @quuxowner", [("telegram", "exact", "@QuuxOwner")]),
+        ("https://t.me/quuxowner/5", [("telegram", "exact", "t.me/QuuxOwner")]),
+        ("quuxowner, hi", []),
+        ("https://sub.example.com/a", [("site", "exact", "example.com")]),
+        ("notexample.com", []),
+        ("zorblaxian azorblax @quuxowner_bot", []),
+        (
+            "zorblax, @quuxowner and github.com/zorblax",
+            [
+                ("github", "exact", "github.com/zorblax"),
+                ("nick", "exact", "zorblax"),
+                ("telegram", "exact", "@QuuxOwner"),
+            ],
+        ),
+        ("zorblax zorblax", [("nick", "exact", "zorblax")]),
+        ("Ivan and zorblax", [("nick", "exact", "zorblax")]),
+        ("Ivan and the rocket", [("first name", "possible", "Ivan"), ("name", "possible", "rocket")]),
     ],
 )
-def test_matcher_compares_whole_words(text: str, term: str | None) -> None:
-    matcher = MentionMatcher(MentionVocabulary((_OWNER,), _SELF, "QuuxOwner"))
-
-    expected = () if term is None else (Mention("owner", MentionKind.EXACT, term),)
-    assert matcher.match(text, ()) == expected
+def test_matcher_gives_each_place_to_one_signal(text: str, expected: list) -> None:
+    assert _matched(text) == expected
 
 
-def test_matcher_reads_hidden_links_and_account_ids_and_gives_one_finding_per_profile() -> None:
-    matcher = MentionMatcher(MentionVocabulary(_PROFILES, _SELF, None))
-
-    assert matcher.match("him", (("mention_name", str(_SELF)),)) == (Mention("owner", MentionKind.EXACT, str(_SELF)),)
-    assert matcher.match("here", (("text_url", "https://Example.com/a"),)) == (
-        Mention("startup", MentionKind.EXACT, "example.com"),
-    )
-    assert matcher.match("Ivan, zorblax and the rocket", ()) == (
-        Mention("owner", MentionKind.EXACT, "zorblax"),
-        Mention("startup", MentionKind.POSSIBLE, "rocket"),
-    )
+def test_matcher_reads_hidden_links_and_the_current_account() -> None:
+    assert _matched("him", (("mention_name", str(_SELF)),)) == [("telegram", "exact", str(_SELF))]
+    assert _matched("here", (("text_url", "https://Example.com/a"),)) == [("site", "exact", "example.com")]
+    assert _matched("@quuxowner", username="newname") == []
+    assert _matched("@newname", username="newname") == [("telegram", "exact", "@newname")]
+    assert _matched("@quuxowner", username=None) == []
 
 
 def test_delivered_and_edited_messages_are_checked(db: sqlite3.Connection, db_path: Path) -> None:
@@ -176,7 +207,7 @@ def test_changed_profiles_check_the_history_again(db: sqlite3.Connection, db_pat
     _say(db, 11, "a widget")
     _run_check(db_path)
 
-    _run_check(db_path, (MentionProfile("owner", exact=("widget",)),))
+    _run_check(db_path, (_profile("owner", "widget"),))
 
     assert _found(db) == {(11, "owner", "exact")}
 
@@ -240,10 +271,15 @@ def _config(directory: Path, profiles: str | None) -> Path:
 
 
 def test_profiles_file_is_loaded(tmp_path: Path) -> None:
-    text = '[[profile]]\nid="owner"\ntitle="Me"\naccount=true\nexact=["zorblax"]\nambiguous=["Ivan"]\n'
+    text = (
+        '[[profile]]\nid="owner"\ntitle="Me"\nexclude=[-1001234567890, 777]\n'
+        '[[profile.signal]]\nname="telegram"\naccount=true\n'
+        '[[profile.signal]]\nname="nick"\nexact=["zorblax"]\nambiguous=["Ivan"]\n'
+    )
 
+    signals = (MentionSignal("telegram", account=True), MentionSignal("nick", False, ("zorblax",), ("Ivan",)))
     assert load_config(_config(tmp_path, text)).mentions.profiles == (
-        MentionProfile("owner", "Me", True, ("zorblax",), ("Ivan",)),
+        MentionProfile("owner", "Me", signals, (-1001234567890, 777)),
     )
     assert load_config(_config(tmp_path, "")).mentions.profiles == ()
 
@@ -256,14 +292,30 @@ def test_deploy_example_profiles_load(tmp_path: Path) -> None:
     assert [profile.id for profile in profiles] == ["owner", "startup"]
 
 
+_A = '[[profile]]\nid="a"\n'
+_S = '[[profile.signal]]\nname="s"\n'
+
+
 @pytest.mark.parametrize(
     ("profiles", "field"),
     [
-        ('[[profile]]\nid="Bad zorblax"\nexact=["a"]', "profile #1.id"),
-        ('[[profile]]\nid="a"\nexact=["zorblax"]\n[[profile]]\nid="a"\nexact=["b"]', "profile #2.id"),
-        ('[[profile]]\nid="a"\naccount=true\n[[profile]]\nid="b"\naccount=true', "profile #2.account"),
-        ('[[profile]]\nid="a"\nexact=["zorblax", 1]', "profile #1.exact"),
-        ('[[profile]]\nid="a"', "profile #1"),
+        ('[[profile]]\nid="Bad zorblax"\n' + _S + 'exact=["a"]', "profile #1.id"),
+        (_A + _S + 'exact=["zorblax"]\n' + _A + _S + 'exact=["b"]', "profile #2.id"),
+        (_A + 'exclude=["zorblax"]\n' + _S + 'exact=["a"]', "profile #1.exclude"),
+        (_A + 'exact=["zorblax"]', "profile #1"),
+        (_A, "profile #1.signal"),
+        (_A + '[[profile.signal]]\nexact=["zorblax"]', "profile #1.signal #1.name"),
+        (_A + _S, "profile #1.signal #1"),
+        (_A + _S + 'exact=["zorblax", 1]', "profile #1.signal #1.exact"),
+        (_A + _S + 'exact=["a"]\n' + _S + 'exact=["b"]', "profile #1.signal #2.name"),
+        (
+            _A + _S + 'exact=["zorblax"]\n[[profile.signal]]\nname="t"\nambiguous=["ZORBLAX"]',
+            "profile #1.signal #2.ambiguous",
+        ),
+        (
+            _A + _S + 'account=true\n[[profile]]\nid="b"\n' + _S + "account=true",
+            "profile #2.signal #1.account",
+        ),
         ("[[profile]\nzorblax", "Invalid TOML"),
     ],
 )
@@ -273,7 +325,7 @@ def test_invalid_profiles_name_the_field_and_no_value(tmp_path: Path, profiles: 
 
     assert field in str(error.value)
     assert "mentions.toml" in str(error.value)
-    assert "zorblax" not in str(error.value)
+    assert "zorblax" not in str(error.value).lower()
 
 
 def test_missing_profiles_file_is_a_startup_error(tmp_path: Path) -> None:
@@ -285,31 +337,118 @@ def test_missing_profiles_file_is_a_startup_error(tmp_path: Path) -> None:
 
 
 def test_list_filters_by_kind_profile_dialog_and_pages(db: sqlite3.Connection, db_path: Path) -> None:
-    _say(db, 10, "zorblax on example.com")
+    _say(db, 10, "zorblax and github.com/zorblax on example.com")
     _say(db, 11, "Ivan")
     _say(db, 12, "zorblax")
     _run_check(db_path)
 
     response = _list(db)
-    assert _shown(response) == {12: {"owner": "exact"}, 10: {"owner": "exact", "startup": "exact"}}
-    assert response["data"]["profiles"] == [{"id": "owner", "title": "Me"}, {"id": "startup", "title": "Rocket"}]
+    assert _shown(response) == {
+        12: {"owner": "exact"},
+        11: {"owner": "possible"},
+        10: {"owner": "exact", "startup": "exact"},
+    }
+    assert response["data"]["mentions"][2]["profiles"] == [
+        {
+            "id": "owner",
+            "kind": "exact",
+            "signals": [{"name": "github", "term": "github.com/zorblax"}, {"name": "nick", "term": "zorblax"}],
+        },
+        {"id": "startup", "kind": "exact", "signals": [{"name": "site", "term": "example.com"}]},
+    ]
+    assert response["data"]["profiles"] == [
+        {"id": "owner", "title": "Me", "signals": ["github", "telegram", "nick", "first name"]},
+        {"id": "startup", "title": "Rocket", "signals": ["site", "name"]},
+    ]
     assert response["data"]["coverage"] == {"direct_chats_searched": False}
+    assert "bots_left_out" not in response["data"]
+    assert set(_shown(_list(db, kind="exact"))) == {10, 12}
     assert _shown(_list(db, kind="possible")) == {11: {"owner": "possible"}}
-    assert set(_shown(_list(db, kind="all"))) == {10, 11, 12}
     assert _shown(_list(db, profile="startup")) == {10: {"startup": "exact"}}
+    assert _shown(_list(db, signal="github")) == {10: {"owner": "exact"}}
     assert _shown(_list(db, dialog_id=-100999)) == {}
-    assert _shown(_list(db, since_utc="2024-01-01T00:00:11Z")).keys() == {12}
+    assert _shown(_list(db, since_utc="2024-01-01T00:00:11Z")).keys() == {11, 12}
 
-    first = _list(db, limit=1)
+    first = _list(db, kind="exact", limit=1)
     assert _shown(first).keys() == {12}
-    second = _list(db, limit=1, navigation=first["data"]["next_navigation"])
+    navigation = first["data"]["next_navigation"]
+    second = _list(db, limit=1, navigation=navigation)
     assert _shown(second).keys() == {10}
     assert second["data"]["next_navigation"] is None
-    changed = _list(db, kind="all", navigation=first["data"]["next_navigation"])
-    assert changed["error"] == "invalid_navigation"
+    for changed in ({"kind": "all"}, {"signal": "nick"}, {"include_bots": True}, {"without_me": True}):
+        assert _list(db, _PROFILES, navigation=navigation, **changed)["error"] == "invalid_navigation"
 
     unknown = _list(db, profile="nobody")
     assert (unknown["error"], unknown["message"]) == ("unknown_profile", "unknown profile; available: owner, startup")
+    unknown = _list(db, profile="startup", signal="nick")
+    assert (unknown["error"], unknown["message"]) == ("unknown_signal", "unknown signal; available: site, name")
+
+
+def test_bots_are_left_out_and_pages_stay_full(db: sqlite3.Connection, db_path: Path) -> None:
+    for message_id, sender, kind in ((10, 501, "user"), (11, 502, None), (12, 503, "bot"), (13, 504, "bot")):
+        _say(db, message_id, "zorblax")
+        _from(db, message_id, sender, kind)
+    _run_check(db_path)
+
+    first = _list(db, limit=1)
+    assert _shown(first).keys() == {11}
+    assert first["data"]["bots_left_out"] is True
+    assert first["data"]["mentions"][0]["sender_is_bot"] is None
+    assert _shown(_list(db, limit=1, navigation=first["data"]["next_navigation"])).keys() == {10}
+    shown = _list(db, include_bots=True)
+    assert [item["sender_is_bot"] for item in shown["data"]["mentions"]] == [True, True, None, False]
+    assert "bots_left_out" not in shown["data"]
+
+
+def test_without_me_leaves_out_the_accounts_conversations(db: sqlite3.Connection, db_path: Path) -> None:
+    for message_id in (10, 13, 14, 16):
+        _say(db, message_id, "zorblax")
+    _say(db, 11, "word")
+    _say(db, 12, "my own words", out=1)
+    _say(db, 15, "word")
+    _run_check(db_path)
+
+    took_part = {
+        item["message"]["message_id"]: item["account_took_part_nearby"] for item in _list(db)["data"]["mentions"]
+    }
+    assert took_part == {10: False, 13: True, 14: False, 16: False}
+    first = _list(db, without_me=True, limit=2)
+    assert _shown(first).keys() == {16, 14}
+    second = _list(db, limit=2, navigation=first["data"]["next_navigation"])
+    assert _shown(second).keys() == {10}
+
+
+@pytest.mark.parametrize(("exclude", "excluded"), [((_CHAT,), {10, 11}), ((-1007,), {11}), ((501,), {10})])
+def test_excluded_dialog_or_sender_is_no_finding_of_that_profile(
+    db: sqlite3.Connection, db_path: Path, exclude: tuple[int, ...], excluded: set[int]
+) -> None:
+    _say(db, 10, "zorblax on example.com")
+    _from(db, 10, 501)
+    _say(db, 11, "zorblax on example.com")
+    _from(db, 11, -1007)  # a channel post that Telegram copied into its discussion group
+    _run_check(db_path)
+    every = {(message_id, profile, "exact") for message_id in (10, 11) for profile in ("owner", "startup")}
+    assert _found(db) == every
+
+    _run_check(db_path, (dataclasses.replace(_OWNER, exclude=exclude), _PRODUCT))
+
+    assert _found(db) == every - {(message_id, "owner", "exact") for message_id in excluded}
+
+
+def test_a_sender_that_changes_is_checked_again(db: sqlite3.Connection, db_path: Path) -> None:
+    profiles = (_profile("owner", "zorblax", exclude=(501,)),)
+    _say(db, 10, "zorblax")
+    _run_check(db_path, profiles)
+
+    db.execute(
+        "INSERT OR REPLACE INTO messages(dialog_id,message_id,sent_at,text,sender_id) "
+        "SELECT dialog_id,message_id,sent_at,text,501 FROM messages WHERE dialog_id=? AND message_id=10",
+        (_CHAT,),
+    )
+    db.commit()
+    _run_check(db_path, profiles)
+
+    assert _found(db) == set()
 
 
 def test_unchecked_messages_are_reported(db: sqlite3.Connection, db_path: Path) -> None:
@@ -370,3 +509,30 @@ def test_migration_119_queues_the_stored_history(tmp_path: Path, monkeypatch: py
 
     with closing(sqlite3.connect(path)) as conn:
         assert _found(conn) == {(1, "owner", "exact")}
+
+
+def test_migration_120_restores_the_findings_before_anything_is_pruned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "sync.db"
+    monkeypatch.setattr("mcp_telegram.sync_db._CURRENT_SCHEMA_VERSION", 119)
+    ensure_sync_schema(path)
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute("UPDATE dialog_directory_state SET account_id=? WHERE singleton=1", (_SELF,))
+        conn.execute("INSERT INTO messages(dialog_id,message_id,sent_at,text) VALUES(-5,1,1,'zorblax')")
+        conn.execute("DELETE FROM mention_checks")
+        conn.execute("INSERT INTO message_mentions VALUES(-5,1,'owner','exact','zorblax',1)")
+        fingerprint = MentionVocabulary(_PROFILES, _SELF, None).fingerprint
+        conn.execute("INSERT INTO mention_state VALUES(1,?,NULL,NULL)", (fingerprint,))
+        assert not mention_checks_unfinished(conn, _PROFILES)
+    monkeypatch.undo()
+    ensure_sync_schema(path)
+
+    with closing(sqlite3.connect(path)) as conn:
+        assert mention_checks_unfinished(conn, _PROFILES)
+    _run_check(path)
+
+    with closing(sqlite3.connect(path)) as conn:
+        assert _found(conn) == {(1, "owner", "exact")}
+        assert conn.execute("SELECT signal FROM message_mentions").fetchall() == [("nick",)]
+        assert not mention_checks_unfinished(conn, _PROFILES)

@@ -44,7 +44,8 @@ _DIALOG_MESSAGE_BOUNDS_MIGRATION = 116
 _MESSAGE_EXPIRY_MIGRATION = 117
 _CONVERSATION_CONTEXT_MIGRATION = 118
 _MENTIONS_MIGRATION = 119
-_CURRENT_SCHEMA_VERSION = _MENTIONS_MIGRATION
+_MENTION_SIGNALS_MIGRATION = 120
+_CURRENT_SCHEMA_VERSION = _MENTION_SIGNALS_MIGRATION
 _TODO_MEDIA_MIGRATION = 103
 _RICH_COMPOSITION_MIGRATION = 102
 _TOPIC_ATTRIBUTION_CORRECTION_MIGRATION = 101
@@ -5193,6 +5194,7 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:  # noqa: PLR0915
     current = _apply_migration_117(conn, current)
     current = _apply_migration_118(conn, current)
     current = _apply_migration_119(conn, current)
+    current = _apply_migration_120(conn, current)
     logger.info("sync_db migrations applied through version %d", _CURRENT_SCHEMA_VERSION)
 
 
@@ -5269,6 +5271,37 @@ def _apply_migration_119(conn: sqlite3.Connection, current: int) -> int:
             _mention_entity_trigger("mention_check_entity_insert", "INSERT", "NEW"),
             _mention_entity_trigger("mention_check_entity_update", "UPDATE", "NEW"),
             _mention_entity_trigger("mention_check_entity_delete", "DELETE", "OLD"),
+        ],
+    )
+
+
+def _apply_migration_120(conn: sqlite3.Connection, current: int) -> int:
+    """Record findings per signal, and check the history again to restore them."""
+    if _CURRENT_SCHEMA_VERSION < _MENTION_SIGNALS_MIGRATION:
+        return current
+    return _apply_migration(
+        conn,
+        current,
+        _MENTION_SIGNALS_MIGRATION,
+        [
+            "DROP TABLE message_mentions",
+            (
+                "CREATE TABLE message_mentions (dialog_id INTEGER NOT NULL, message_id INTEGER NOT NULL, "
+                "profile_id TEXT NOT NULL, signal TEXT NOT NULL, "
+                "kind TEXT NOT NULL CHECK(kind IN ('exact','possible')), term TEXT NOT NULL, "
+                "found_at INTEGER NOT NULL, PRIMARY KEY(dialog_id,message_id,profile_id,signal)) WITHOUT ROWID"
+            ),
+            # Without a recorded vocabulary the history counts as unchecked, so nothing is pruned meanwhile.
+            "DELETE FROM mention_state",
+            # A profile can exclude a sender, so a changed sender is a changed message.
+            "DROP TRIGGER mention_check_message_insert",
+            (
+                "CREATE TRIGGER mention_check_message_insert BEFORE INSERT ON messages "
+                f"WHEN {_MENTION_IN_SCOPE_SQL.format(row='NEW')} AND NOT EXISTS ("
+                "SELECT 1 FROM messages m WHERE m.dialog_id=NEW.dialog_id AND m.message_id=NEW.message_id "
+                'AND m.text IS NEW.text AND m.sender_id IS NEW.sender_id AND m."out"=0 AND m.is_service=0) '
+                f"BEGIN {_QUEUE_MENTION_CHECK_SQL.format(row='NEW')}; END"
+            ),
         ],
     )
 

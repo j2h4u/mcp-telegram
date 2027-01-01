@@ -68,6 +68,9 @@ class MentionNavigationToken:
 
     mention_kind: str
     profile: str | None
+    signal: str | None
+    include_bots: bool
+    without_me: bool
     since_utc: int
     until_utc: int | None
     dialog_id: int | None
@@ -170,6 +173,9 @@ def decode_mention_navigation(token: str) -> MentionNavigationToken:
     return MentionNavigationToken(
         mention_kind=cast(str, data["mention_kind"]),
         profile=cast("str | None", data["profile"]),
+        signal=cast("str | None", data["signal"]),
+        include_bots=cast(bool, data["include_bots"]),
+        without_me=cast(bool, data["without_me"]),
         since_utc=cast(int, data["since_utc"]),
         until_utc=cast("int | None", data["until_utc"]),
         dialog_id=cast("int | None", data["dialog_id"]),

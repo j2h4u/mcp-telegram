@@ -6,7 +6,7 @@ import dataclasses
 import json
 import sqlite3
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from itertools import groupby
 from typing import cast
@@ -31,13 +31,15 @@ _ALL_KINDS = "all"
 _KIND_FILTERS = (*MentionKind, _ALL_KINDS)
 
 _FINDINGS_SQL = (
-    "SELECT t.dialog_id,t.message_id,m.sent_at,t.profile_id,t.kind,t.term FROM message_mentions t "
+    "SELECT t.dialog_id,t.message_id,m.sent_at,e.type,t.profile_id,t.kind,t.signal,t.term FROM message_mentions t "
     "CROSS JOIN messages m ON m.dialog_id=t.dialog_id AND m.message_id=t.message_id "
+    "LEFT JOIN entities e ON e.id=m.sender_id "
     "WHERE t.profile_id IN (SELECT value FROM json_each(:profiles)) "
-    "AND t.kind IN (SELECT value FROM json_each(:kinds)) AND m.sent_at>=:since "
+    "AND t.kind IN (SELECT value FROM json_each(:kinds)) AND (:signal IS NULL OR t.signal=:signal) "
+    "AND m.sent_at>=:since "
     "AND (:until IS NULL OR m.sent_at<:until) AND (:dialog IS NULL OR t.dialog_id=:dialog) "
     "AND (:after_sent IS NULL OR (m.sent_at,t.dialog_id,t.message_id)<(:after_sent,:after_dialog,:after_message)) "
-    "ORDER BY m.sent_at DESC,t.dialog_id DESC,t.message_id DESC,t.profile_id"
+    "ORDER BY m.sent_at DESC,t.dialog_id DESC,t.message_id DESC,t.profile_id,t.signal"
 )
 _MESSAGE_SQL = LIST_MESSAGES_SELECT_SQL + "WHERE m.dialog_id=:dialog_id AND m.message_id=:message_id"
 
@@ -57,6 +59,9 @@ class MentionsRequest:
     until_utc: int | None
     kind: str | None
     profile: str | None
+    signal: str | None
+    include_bots: bool | None
+    without_me: bool | None
     selector: DialogSelector | None
     limit: int
     navigation: str | None
@@ -68,6 +73,9 @@ class _Scope:
 
     kind: str
     profile: str | None
+    signal: str | None
+    include_bots: bool
+    without_me: bool
     since_utc: int
     until_utc: int | None
     dialog_id: int | None
@@ -78,6 +86,7 @@ class _Scope:
 class _Finding:
     profile_id: str
     kind: str
+    signal: str
     term: str
 
 
@@ -88,6 +97,7 @@ class _Hit:
     dialog_id: int
     message_id: int
     sent_at: int
+    sender_is_bot: bool | None  # None: the sender's kind is unknown
     findings: tuple[_Finding, ...]
 
 
@@ -95,6 +105,13 @@ def _optional_text(req: dict[str, object], field: str) -> str | None:
     value = req.get(field)
     if value is not None and not isinstance(value, str):
         raise ValueError(f"{field} must be a string when present")
+    return value
+
+
+def _optional_flag(req: dict[str, object], field: str) -> bool | None:
+    value = req.get(field)
+    if value is not None and not isinstance(value, bool):
+        raise ValueError(f"{field} must be a boolean when present")
     return value
 
 
@@ -111,6 +128,9 @@ def parse_mentions_request(req: dict[str, object]) -> MentionsRequest:
         until_utc,
         kind,
         _optional_text(req, "profile"),
+        _optional_text(req, "signal"),
+        _optional_flag(req, "include_bots"),
+        _optional_flag(req, "without_me"),
         optional_dialog_selector(exact_id=req.get("dialog_id"), dialog=req.get("dialog")),
         limit,
         _optional_text(req, "navigation"),
@@ -122,11 +142,38 @@ def _scope(request: MentionsRequest, dialog_id: int | None, now: int) -> _Scope:
         since = request.since_utc
         if since is None:
             since = (now if request.until_utc is None else request.until_utc) - _DEFAULT_WINDOW_S
-        kind = request.kind or MentionKind.EXACT
-        return _Scope(kind, request.profile, since, request.until_utc, dialog_id, None)
+        return _Scope(
+            request.kind or _ALL_KINDS,
+            request.profile,
+            request.signal,
+            bool(request.include_bots),
+            bool(request.without_me),
+            since,
+            request.until_utc,
+            dialog_id,
+            None,
+        )
     token = decode_mention_navigation(request.navigation)
-    kept = (token.mention_kind, token.profile, token.since_utc, token.until_utc, token.dialog_id)
-    supplied = (request.kind, request.profile, request.since_utc, request.until_utc, dialog_id)
+    kept = (
+        token.mention_kind,
+        token.profile,
+        token.signal,
+        token.include_bots,
+        token.without_me,
+        token.since_utc,
+        token.until_utc,
+        token.dialog_id,
+    )
+    supplied = (
+        request.kind,
+        request.profile,
+        request.signal,
+        request.include_bots,
+        request.without_me,
+        request.since_utc,
+        request.until_utc,
+        dialog_id,
+    )
     if any(value is not None and value != previous for value, previous in zip(supplied, kept, strict=True)):
         raise ValueError("navigation belongs to other filters; omit them or repeat them unchanged")
     after = (token.after_sent_at, token.after_dialog_id, token.after_message_id)
@@ -140,6 +187,7 @@ def _findings(conn: sqlite3.Connection, scope: _Scope, profile_ids: Sequence[str
         {
             "profiles": json.dumps(profile_ids),
             "kinds": json.dumps(list(MentionKind) if scope.kind == _ALL_KINDS else [scope.kind]),
+            "signal": scope.signal,
             "since": scope.since_utc,
             "until": scope.until_utc,
             "dialog": scope.dialog_id,
@@ -151,14 +199,14 @@ def _findings(conn: sqlite3.Connection, scope: _Scope, profile_ids: Sequence[str
 
 
 class _Proximity:
-    """Whether a message lies near strong evidence of one profile: its exact findings, and for
-    the account's profile the account's own conversation."""
+    """Whether a message lies near strong evidence of one profile (its exact findings, and for the
+    account's profile the account's own conversation), or near the account's conversation alone."""
 
     def __init__(self, conn: sqlite3.Connection, access: MentionAccess) -> None:
         self._conn = conn
         self._context = access.context_messages
         self._own = {profile.id for profile in access.profiles if profile.account}
-        self._near: dict[tuple[int, str], frozenset[int]] = {}
+        self._near: dict[tuple[int, str | None], frozenset[int]] = {}
 
     def covers(self, dialog_id: int, message_id: int, profile_id: str) -> bool:
         key = (dialog_id, profile_id)
@@ -175,24 +223,47 @@ class _Proximity:
             )
         return message_id in self._near[key]
 
+    def took_part(self, dialog_id: int, message_id: int) -> bool:
+        key = (dialog_id, None)
+        if key not in self._near:
+            self._near[key] = near_message_ids(self._conn, dialog_id, (), own=True, context=self._context)
+        return message_id in self._near[key]
 
-def _hits(
-    conn: sqlite3.Connection, scope: _Scope, profile_ids: Sequence[str], limit: int, near: _Proximity
-) -> list[_Hit]:
-    """Up to ``limit + 1`` messages. A possible finding counts only near evidence of its profile."""
-    hits: list[_Hit] = []
-    rows = cast("Iterable[tuple[int, int, int, str, str, str]]", _findings(conn, scope, profile_ids))
-    for (dialog_id, message_id, sent_at), group in groupby(rows, key=lambda row: row[:3]):
+
+def _is_bot(sender_type: str | None) -> bool | None:
+    kind = DialogType.parse(sender_type)
+    return kind is DialogType.BOT if kind in {DialogType.BOT, DialogType.USER} else None
+
+
+def _found_messages(
+    conn: sqlite3.Connection, scope: _Scope, profile_ids: Sequence[str], near: _Proximity
+) -> Iterator[_Hit]:
+    """Newest first. A possible finding counts only near evidence of its profile."""
+    rows = cast("Iterable[tuple[int, int, int, str | None, str, str, str, str]]", _findings(conn, scope, profile_ids))
+    for (dialog_id, message_id, sent_at, sender_type), group in groupby(rows, key=lambda row: row[:4]):
         findings = tuple(
             finding
-            for finding in (_Finding(*row[3:]) for row in group)
+            for finding in (_Finding(*row[4:]) for row in group)
             if finding.kind != MentionKind.POSSIBLE or near.covers(dialog_id, message_id, finding.profile_id)
         )
         if findings:
-            hits.append(_Hit(dialog_id, message_id, sent_at, findings))
-        if len(hits) > limit:
-            break
-    return hits
+            yield _Hit(dialog_id, message_id, sent_at, _is_bot(sender_type), findings)
+
+
+def _hits(
+    conn: sqlite3.Connection, scope: _Scope, profile_ids: Sequence[str], limit: int, near: _Proximity
+) -> tuple[list[_Hit], bool]:
+    """Up to ``limit + 1`` messages, and whether a message of a bot was left out on the way."""
+    hits: list[_Hit] = []
+    bots_left_out = False
+    for hit in _found_messages(conn, scope, profile_ids, near):
+        if hit.sender_is_bot and not scope.include_bots:
+            bots_left_out = True
+        elif not (scope.without_me and near.took_part(hit.dialog_id, hit.message_id)):
+            hits.append(hit)
+            if len(hits) > limit:
+                break
+    return hits, bots_left_out
 
 
 def _read_messages(conn: sqlite3.Connection, hits: Sequence[_Hit], self_id: int | None) -> list[ReadMessage]:
@@ -212,33 +283,52 @@ def _read_messages(conn: sqlite3.Connection, hits: Sequence[_Hit], self_id: int 
     return project_cached_message_facts_by_dialog(conn, messages)
 
 
-def _bots(conn: sqlite3.Connection, messages: Sequence[ReadMessage]) -> dict[int, bool]:
-    """Whether each sender is a bot, for the senders whose kind is known."""
-    rows = cast(
-        list[tuple[int, str]],
-        conn.execute(
-            "SELECT id,type FROM entities WHERE id IN (SELECT value FROM json_each(?))",
-            (json.dumps([message.effective_sender_id for message in messages]),),
-        ).fetchall(),
-    )
-    kinds = {entity_id: DialogType.parse(kind) for entity_id, kind in rows}
-    return {key: kind is DialogType.BOT for key, kind in kinds.items() if kind in {DialogType.BOT, DialogType.USER}}
+def _profile_entries(findings: Sequence[_Finding]) -> list[dict[str, object]]:
+    entries = []
+    for profile_id, group in groupby(findings, key=lambda finding: finding.profile_id):
+        found = list(group)
+        # The findings of one profile in one message are all of one kind.
+        signals = [{"name": finding.signal, "term": finding.term} for finding in found]
+        entries.append({"id": profile_id, "kind": found[0].kind, "signals": signals})
+    return entries
 
 
-def _items(conn: sqlite3.Connection, hits: Sequence[_Hit], self_id: int | None) -> list[dict[str, object]]:
+def _items(
+    conn: sqlite3.Connection, hits: Sequence[_Hit], self_id: int | None, near: _Proximity
+) -> list[dict[str, object]]:
     messages = _read_messages(conn, hits, self_id)
     identities = read_dialog_identities(conn, (hit.dialog_id for hit in hits))
-    bots = _bots(conn, messages)
     return [
         {
-            "profiles": [{"id": found.profile_id, "kind": found.kind, "term": found.term} for found in hit.findings],
+            "profiles": _profile_entries(hit.findings),
             "dialog_name": identities[hit.dialog_id].display_name,
             "dialog_type": identities[hit.dialog_id].dialog_type,
-            "sender_is_bot": None if message.effective_sender_id is None else bots.get(message.effective_sender_id),
+            "sender_is_bot": hit.sender_is_bot,
+            "account_took_part_nearby": near.took_part(hit.dialog_id, hit.message_id),
             "message": dataclasses.asdict(message),
         }
         for hit, message in zip(hits, messages, strict=True)
     ]
+
+
+def _signal_names(profile: MentionProfile) -> list[str]:
+    return [signal.name for signal in profile.signals]
+
+
+def _unknown_name(what: str, value: str | None, names: Collection[str]) -> dict[str, object] | None:
+    if value is None or value in names:
+        return None
+    message = f"unknown {what}; available: {', '.join(names) or 'none'}"
+    return {"ok": False, "error": f"unknown_{what}", "message": message}
+
+
+def _unknown_filter(scope: _Scope, profiles: Sequence[MentionProfile]) -> dict[str, object] | None:
+    names = dict.fromkeys(
+        name for profile in profiles if scope.profile in {None, profile.id} for name in _signal_names(profile)
+    )
+    return _unknown_name("profile", scope.profile, [profile.id for profile in profiles]) or _unknown_name(
+        "signal", scope.signal, names
+    )
 
 
 def _coverage(conn: sqlite3.Connection) -> dict[str, object]:
@@ -259,13 +349,11 @@ def query_mentions(
         scope = _scope(request, dialog_id, int(time.time()))
     except ValueError as exc:
         return {"ok": False, "error": "invalid_navigation", "message": str(exc)}
-    ids = [profile.id for profile in access.profiles]
-    if scope.profile is not None and scope.profile not in ids:
-        message = f"unknown profile; available: {', '.join(ids) or 'none'}"
-        return {"ok": False, "error": "unknown_profile", "message": message}
-    hits = _hits(
-        conn, scope, ids if scope.profile is None else [scope.profile], request.limit, _Proximity(conn, access)
-    )
+    if error := _unknown_filter(scope, access.profiles):
+        return error
+    ids = [profile.id for profile in access.profiles] if scope.profile is None else [scope.profile]
+    near = _Proximity(conn, access)
+    hits, bots_left_out = _hits(conn, scope, ids, request.limit, near)
     page = hits[: request.limit]
     navigation = None
     if len(hits) > len(page):
@@ -274,6 +362,9 @@ def query_mentions(
             MentionNavigationToken(
                 scope.kind,
                 scope.profile,
+                scope.signal,
+                scope.include_bots,
+                scope.without_me,
                 scope.since_utc,
                 scope.until_utc,
                 scope.dialog_id,
@@ -282,12 +373,12 @@ def query_mentions(
                 last.message_id,
             )
         )
-    return {
-        "ok": True,
-        "data": {
-            "mentions": _items(conn, page, access.self_id),
-            "profiles": [{"id": profile.id, "title": profile.title} for profile in access.profiles],
-            "next_navigation": navigation,
-            "coverage": _coverage(conn),
-        },
+    data: dict[str, object] = {
+        "mentions": _items(conn, page, access.self_id, near),
+        "profiles": [{"id": p.id, "title": p.title, "signals": _signal_names(p)} for p in access.profiles],
+        "next_navigation": navigation,
+        "coverage": _coverage(conn),
     }
+    if bots_left_out:
+        data["bots_left_out"] = True
+    return {"ok": True, "data": data}

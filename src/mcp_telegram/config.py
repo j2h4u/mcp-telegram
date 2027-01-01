@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 from xdg_base_dirs import xdg_config_home  # type: ignore[import-error]
 
-from .mention_matcher import MentionProfile
+from .mention_matcher import MentionProfile, MentionSignal, fold_term
 from .telegram_rpc_rate_limit import validate_rpc_rate_limit
 
 _VALID_HTTP_PORTS = range(1, 65_536)
@@ -1859,24 +1859,70 @@ def _read_mention_profiles(file: Path) -> list[dict[str, object]]:
     return cast(list[dict[str, object]], tables)
 
 
+def _mention_signal(table: dict[str, object], section: str, file: Path) -> MentionSignal:
+    _reject_unknown_keys(table, {"name", "account", "exact", "ambiguous"}, section, file)
+    name = table.get("name")
+    if not isinstance(name, str) or not name.strip():
+        raise ConfigError(f"Invalid {section}.name in {file}: expected a non-empty string")
+    signal = MentionSignal(
+        name.strip(),
+        _bool(table, "account", section, file, False),
+        _terms(table, "exact", section, file),
+        _terms(table, "ambiguous", section, file),
+    )
+    if not (signal.account or signal.exact or signal.ambiguous):
+        raise ConfigError(f"Nothing to match in {section} of {file}: set exact, ambiguous or account")
+    return signal
+
+
+def _claim_terms(signal: MentionSignal, claimed: set[str], section: str, file: Path) -> None:
+    for key, terms in (("exact", signal.exact), ("ambiguous", signal.ambiguous)):
+        for term in terms:
+            folded = fold_term(term)
+            if folded in claimed:
+                raise ConfigError(f"Invalid {section}.{key} in {file}: the profile lists one of its terms twice")
+            claimed.add(folded)
+
+
+def _mention_signals(table: dict[str, object], section: str, file: Path) -> tuple[MentionSignal, ...]:
+    tables = table.get("signal")
+    if not isinstance(tables, list) or not tables or any(not isinstance(item, dict) for item in tables):
+        raise ConfigError(f"Invalid {section}.signal in {file}: expected [[profile.signal]] tables")
+    signals: list[MentionSignal] = []
+    claimed: set[str] = set()
+    for number, item in enumerate(cast(list[dict[str, object]], tables), 1):
+        name = f"{section}.signal #{number}"
+        signal = _mention_signal(item, name, file)
+        if any(previous.name == signal.name for previous in signals):
+            raise ConfigError(f"Invalid {name}.name in {file}: another signal of the profile has the same name")
+        _claim_terms(signal, claimed, name, file)
+        signals.append(signal)
+    return tuple(signals)
+
+
 def _mention_profile(table: dict[str, object], section: str, file: Path) -> MentionProfile:
-    _reject_unknown_keys(table, {"id", "title", "account", "exact", "ambiguous"}, section, file)
+    _reject_unknown_keys(table, {"id", "title", "exclude", "signal"}, section, file)
     profile_id = table.get("id")
     if not isinstance(profile_id, str) or not _MENTION_PROFILE_ID.fullmatch(profile_id):
         raise ConfigError(f"Invalid {section}.id in {file}: expected lowercase letters, digits and '-'")
     title = table.get("title")
     if title is not None and not isinstance(title, str):
         raise ConfigError(f"Invalid {section}.title in {file}: expected a string")
-    profile = MentionProfile(
-        profile_id,
-        title,
-        _bool(table, "account", section, file, False),
-        _terms(table, "exact", section, file),
-        _terms(table, "ambiguous", section, file),
-    )
-    if not (profile.account or profile.exact or profile.ambiguous):
-        raise ConfigError(f"Nothing to match in {section} of {file}: set exact, ambiguous or account")
-    return profile
+    exclude = table.get("exclude", [])
+    if not isinstance(exclude, list) or any(type(item) is not int for item in exclude):
+        raise ConfigError(f"Invalid {section}.exclude in {file}: expected an array of ids")
+    return MentionProfile(profile_id, title, _mention_signals(table, section, file), tuple(cast(list[int], exclude)))
+
+
+def _reject_second_account(profiles: list[MentionProfile], file: Path) -> None:
+    accounts = [
+        f"profile #{number}.signal #{position}"
+        for number, profile in enumerate(profiles, 1)
+        for position, signal in enumerate(profile.signals, 1)
+        if signal.account
+    ]
+    if len(accounts) > 1:
+        raise ConfigError(f"Invalid {accounts[1]}.account in {file}: only one signal in the file can set it")
 
 
 def _parse_mentions(data: dict[str, object], path: Path) -> MentionsConfig:
@@ -1891,9 +1937,8 @@ def _parse_mentions(data: dict[str, object], path: Path) -> MentionsConfig:
         profile = _mention_profile(table, name, file)
         if any(previous.id == profile.id for previous in profiles):
             raise ConfigError(f"Invalid {name}.id in {file}: another profile has the same id")
-        if profile.account and any(previous.account for previous in profiles):
-            raise ConfigError(f"Invalid {name}.account in {file}: only one profile can set it")
         profiles.append(profile)
+    _reject_second_account(profiles, file)
     return MentionsConfig(tuple(profiles))
 
 
