@@ -11,15 +11,23 @@ from collections.abc import Iterator
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TypedDict, Unpack
 from unittest.mock import MagicMock
 
 import pytest
-from telethon.tl.types import MessageEntityMentionName, MessageEntityTextUrl
+from telethon.tl.types import (
+    MessageEntityMentionName,
+    MessageEntityTextUrl,
+    MessageFwdHeader,
+    PeerChannel,
+    PeerUser,
+)
 
 from helpers import build_mock_message
 from mcp_telegram import mention_index
 from mcp_telegram.config import ConfigError, load_config
 from mcp_telegram.daemon import _prune_expired_messages, _PruneStall
+from mcp_telegram.event_handlers import EventHandlerManager
 from mcp_telegram.mention_index import MentionIndexer, match_queued, mention_checks_unfinished, publish_matches
 from mcp_telegram.mention_matcher import (
     MentionMatcher,
@@ -32,7 +40,7 @@ from mcp_telegram.sqlite_writer import SQLiteWriter
 from mcp_telegram.sync_db import _open_sync_db, ensure_sync_schema
 from test_daemon_api_read_state import make_server
 from test_event_handlers import make_manager, make_message_edited_event, make_new_message_event
-from test_message_retention import _CHAT, _POST_TIME, _SELF, _deliver, _ids, _listed, _message
+from test_message_retention import _CHAT, _POST_TIME, _SELF, _deliver, _ids, _listed, _message, _status
 
 _OWNER = MentionProfile(
     "owner",
@@ -94,6 +102,47 @@ def _from(conn: sqlite3.Connection, message_id: int, sender_id: int, kind: str |
     if kind is not None:
         conn.execute("INSERT OR REPLACE INTO entities(id,type,updated_at) VALUES(?,?,0)", (sender_id, kind))
     conn.commit()
+
+
+_NEWS, _AUTHOR = -1009876543210, 4242
+_FORWARDS = (
+    MentionProfile(
+        "owner",
+        signals=(
+            MentionSignal("reposts", exact=("zorblax",), forwards=(_NEWS,)),
+            MentionSignal("quotes", forwards=(_AUTHOR,)),
+        ),
+    ),
+)
+
+
+class _Delivery(TypedDict, total=False):
+    out: bool
+    text: str
+    edited: bool
+
+
+def _forwarding(conn: sqlite3.Connection) -> EventHandlerManager:
+    """A chat with full history, where delivery also stores the account's own messages."""
+    _status(conn, "synced", enrolled=True)
+    return make_manager(MagicMock(), conn, asyncio.Event())
+
+
+def _forward(manager: EventHandlerManager, message_id: int, source: int | None, **facts: Unpack[_Delivery]) -> None:
+    """Deliver a message, or its edit with ``edited=True``, forwarded from ``source``."""
+    edited = datetime(2024, 1, 2, tzinfo=UTC) if facts.get("edited") else None
+    message = build_mock_message(message_id, text=facts.get("text", "word"), edit_date=edited)
+    message.out = facts.get("out", False)
+    peer = None if source is None else PeerChannel(-source - 10**12) if source < 0 else PeerUser(source)
+    message.fwd_from = None if peer is None else MessageFwdHeader(date=datetime(2024, 1, 1, tzinfo=UTC), from_id=peer)
+    if edited:
+        asyncio.run(manager.on_message_edited(make_message_edited_event(_CHAT, message)))
+    else:
+        asyncio.run(manager.on_new_message(make_new_message_event(_CHAT, message)))
+
+
+def _findings_of(conn: sqlite3.Connection) -> set[tuple[int, str, str]]:
+    return set(conn.execute("SELECT message_id,signal,term FROM message_mentions").fetchall())
 
 
 def _found(conn: sqlite3.Connection) -> set[tuple[int, str, str]]:
@@ -308,6 +357,12 @@ _S = '[[profile.signal]]\nname="s"\n'
         (_A + _S, "profile #1.signal #1"),
         (_A + _S + 'exact=["zorblax", 1]', "profile #1.signal #1.exact"),
         (_A + _S + 'exact=["a"]\n' + _S + 'exact=["b"]', "profile #1.signal #2.name"),
+        (_A + _S + 'forwards=["zorblax"]', "profile #1.signal #1.forwards"),
+        (_A + _S + "forwards=[7, 7]", "profile #1.signal #1.forwards"),
+        (
+            _A + _S + 'forwards=[7]\n[[profile.signal]]\nname="t"\nforwards=[7]',
+            "profile #1.signal #2.forwards",
+        ),
         (
             _A + _S + 'exact=["zorblax"]\n[[profile.signal]]\nname="t"\nambiguous=["ZORBLAX"]',
             "profile #1.signal #2.ambiguous",
@@ -449,6 +504,108 @@ def test_a_sender_that_changes_is_checked_again(db: sqlite3.Connection, db_path:
     _run_check(db_path, profiles)
 
     assert _found(db) == set()
+
+
+def test_forwards_from_listed_sources_are_found(db: sqlite3.Connection, db_path: Path) -> None:
+    manager = _forwarding(db)
+    _forward(manager, 10, _NEWS)
+    _forward(manager, 11, _AUTHOR, out=True)
+    _forward(manager, 12, _NEWS, out=True, text="zorblax")
+    _forward(manager, 13, None, out=True, text="zorblax")
+    _forward(manager, 14, 555)
+    _forward(manager, 15, _NEWS, text="zorblax")
+    _forward(manager, 16, _AUTHOR, text="zorblax")
+    assert 13 not in _queued(db)
+    _run_check(db_path, _FORWARDS)
+
+    assert _findings_of(db) == {
+        (10, "reposts", str(_NEWS)),
+        (11, "quotes", str(_AUTHOR)),
+        (12, "reposts", str(_NEWS)),
+        (15, "reposts", "zorblax"),
+        (16, "reposts", "zorblax"),
+        (16, "quotes", str(_AUTHOR)),
+    }
+    shown = {item["message"]["message_id"]: item for item in _list(db, _FORWARDS)["data"]["mentions"]}
+    assert shown[11]["message"]["out"] and shown[11]["account_took_part_nearby"]
+    assert _shown(_list(db, _FORWARDS, signal="quotes")).keys() == {11, 16}
+    assert not {11, 12} & _shown(_list(db, _FORWARDS, without_me=True)).keys()
+
+
+def test_a_channel_copy_and_a_direct_chat_are_no_forward_finding(db: sqlite3.Connection, db_path: Path) -> None:
+    manager = _forwarding(db)
+    _forward(manager, 10, _NEWS)
+    _from(db, 10, _NEWS)  # the automatic copy in the channel's discussion group
+    db.execute("INSERT INTO messages(dialog_id,message_id,sent_at,text) VALUES(42,1,1,'word')")
+    db.execute("INSERT INTO message_forwards(dialog_id,message_id,fwd_from_peer_id) VALUES(42,1,?)", (_NEWS,))
+    db.commit()
+    assert _queued(db) == {10}
+
+    _run_check(db_path, (dataclasses.replace(_FORWARDS[0], exclude=(_NEWS,)),))
+
+    assert _found(db) == set()
+
+
+@pytest.mark.parametrize("out", [False, True])
+def test_a_resave_queues_only_a_changed_forward_source(db: sqlite3.Connection, db_path: Path, out: bool) -> None:
+    manager = _forwarding(db)
+    _forward(manager, 10, None, out=out)
+    _run_check(db_path, _FORWARDS)
+
+    for source, expected in ((_NEWS, {(10, "reposts", str(_NEWS))}), (_AUTHOR, {(10, "quotes", str(_AUTHOR))})):
+        _forward(manager, 10, source, out=out, edited=True)
+        assert _queued(db) == {10}
+        _run_check(db_path, _FORWARDS)
+        assert _findings_of(db) == expected
+        _forward(manager, 10, source, out=out, edited=True)
+        assert _queued(db) == set()
+
+    _forward(manager, 10, None, out=out, edited=True)
+    assert _queued(db) == {10}
+    _run_check(db_path, _FORWARDS)
+    assert _found(db) == set()
+
+
+def test_expiry_of_a_forwarded_message_leaves_no_queue_row(db: sqlite3.Connection, db_path: Path) -> None:
+    for message_id in range(10, 14):
+        _say(db, message_id, "word")
+    db.execute("INSERT INTO message_forwards(dialog_id,message_id,fwd_from_peer_id) VALUES(?,10,555)", (_CHAT,))
+    db.commit()
+    _run_check(db_path, _FORWARDS)
+    _listed(db, started=int(time.time()) - 60)
+    scheduling = load_config(_config(db_path.parent, "")).scheduling
+
+    _prune_expired_messages(db, scheduling=scheduling, profiles=_FORWARDS, stall=_PruneStall())
+
+    assert 10 not in _ids(db)
+    assert _queued(db) == set()
+
+
+def test_migration_121_checks_stored_forwards_before_anything_is_pruned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "sync.db"
+    monkeypatch.setattr("mcp_telegram.sync_db._CURRENT_SCHEMA_VERSION", 120)
+    ensure_sync_schema(path)
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute("UPDATE dialog_directory_state SET account_id=? WHERE singleton=1", (_SELF,))
+        conn.execute("INSERT INTO messages(dialog_id,message_id,sent_at,text,\"out\") VALUES(-5,1,1,'word',1)")
+        conn.execute("INSERT INTO message_forwards(dialog_id,message_id,fwd_from_peer_id) VALUES(-5,1,?)", (_AUTHOR,))
+        conn.execute("INSERT INTO messages(dialog_id,message_id,sent_at,text,\"out\") VALUES(-5,2,1,'zorblax',1)")
+        conn.execute("DELETE FROM mention_checks")
+        conn.execute("INSERT INTO message_mentions VALUES(-5,9,'owner','reposts','exact','zorblax',1)")
+        conn.execute("INSERT INTO mention_state VALUES(1,'matcher version 2',NULL,NULL)")
+    monkeypatch.undo()
+    ensure_sync_schema(path)
+
+    with closing(sqlite3.connect(path)) as conn:
+        assert mention_checks_unfinished(conn, _FORWARDS)
+    _run_check(path, _FORWARDS)
+
+    with closing(sqlite3.connect(path)) as conn:
+        assert (1, "quotes", str(_AUTHOR)) in _findings_of(conn)
+        assert 2 not in {message_id for message_id, _, _ in _findings_of(conn)}
+        assert not mention_checks_unfinished(conn, _FORWARDS)
 
 
 def test_unchecked_messages_are_reported(db: sqlite3.Connection, db_path: Path) -> None:

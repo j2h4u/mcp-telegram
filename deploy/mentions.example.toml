@@ -10,6 +10,8 @@ exclude = [-1001234567890, 777]
 
 # A signal is one way to mention the profile. Its name is shown to the client; unique in the profile.
 # One place in a text belongs to one signal: the leftmost, then the longest term.
+# "forwards" lists ids of channels, chats and users: a message forwarded from one of them is an
+# exact finding, also when the connected account sent it. Each id once in a profile.
   [[profile.signal]]
   name = "github"
   exact = ["github.com/zorblax"]      # exact findings, kept with their context
@@ -31,6 +33,11 @@ exclude = [-1001234567890, 777]
 [[profile]]
 id = "startup"
 title = "Example startup"
+exclude = [-1009876543210]            # its channel, so that the copies in its discussion group are no reposts
+
+  [[profile.signal]]
+  name = "reposts"
+  forwards = [-1009876543210]         # where messages of the startup's channel were forwarded to
 
   [[profile.signal]]
   name = "site"

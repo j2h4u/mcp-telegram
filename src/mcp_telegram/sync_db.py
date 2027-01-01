@@ -45,7 +45,8 @@ _MESSAGE_EXPIRY_MIGRATION = 117
 _CONVERSATION_CONTEXT_MIGRATION = 118
 _MENTIONS_MIGRATION = 119
 _MENTION_SIGNALS_MIGRATION = 120
-_CURRENT_SCHEMA_VERSION = _MENTION_SIGNALS_MIGRATION
+_MENTION_FORWARDS_MIGRATION = 121
+_CURRENT_SCHEMA_VERSION = _MENTION_FORWARDS_MIGRATION
 _TODO_MEDIA_MIGRATION = 103
 _RICH_COMPOSITION_MIGRATION = 102
 _TOPIC_ATTRIBUTION_CORRECTION_MIGRATION = 101
@@ -5195,6 +5196,7 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:  # noqa: PLR0915
     current = _apply_migration_118(conn, current)
     current = _apply_migration_119(conn, current)
     current = _apply_migration_120(conn, current)
+    current = _apply_migration_121(conn, current)
     logger.info("sync_db migrations applied through version %d", _CURRENT_SCHEMA_VERSION)
 
 
@@ -5301,6 +5303,41 @@ def _apply_migration_120(conn: sqlite3.Connection, current: int) -> int:
                 "SELECT 1 FROM messages m WHERE m.dialog_id=NEW.dialog_id AND m.message_id=NEW.message_id "
                 'AND m.text IS NEW.text AND m.sender_id IS NEW.sender_id AND m."out"=0 AND m.is_service=0) '
                 f"BEGIN {_QUEUE_MENTION_CHECK_SQL.format(row='NEW')}; END"
+            ),
+        ],
+    )
+
+
+def _mention_forward_trigger(name: str, event: str, row: str, condition: str) -> str:
+    """The account's own messages count here too, so ``out`` is not part of the scope."""
+    return (
+        f"CREATE TRIGGER {name} AFTER {event} ON message_forwards "
+        f"WHEN {row}.dialog_id<0 AND {condition} AND EXISTS ("
+        f"SELECT 1 FROM messages m WHERE m.dialog_id={row}.dialog_id AND m.message_id={row}.message_id "
+        f"AND m.is_service=0) BEGIN {_QUEUE_MENTION_CHECK_SQL.format(row=row)}; END"
+    )
+
+
+def _apply_migration_121(conn: sqlite3.Connection, current: int) -> int:
+    """Queue a message whose forward source is new, changed or gone."""
+    if _CURRENT_SCHEMA_VERSION < _MENTION_FORWARDS_MIGRATION:
+        return current
+    return _apply_migration(
+        conn,
+        current,
+        _MENTION_FORWARDS_MIGRATION,
+        [
+            _mention_forward_trigger(
+                "mention_check_forward_insert", "INSERT", "NEW", "NEW.fwd_from_peer_id IS NOT NULL"
+            ),
+            _mention_forward_trigger(
+                "mention_check_forward_update",
+                "UPDATE OF fwd_from_peer_id",
+                "NEW",
+                "OLD.fwd_from_peer_id IS NOT NEW.fwd_from_peer_id",
+            ),
+            _mention_forward_trigger(
+                "mention_check_forward_delete", "DELETE", "OLD", "OLD.fwd_from_peer_id IS NOT NULL"
             ),
         ],
     )

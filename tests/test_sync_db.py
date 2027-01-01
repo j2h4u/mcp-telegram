@@ -1863,8 +1863,11 @@ def test_dialog_message_bounds_backfill_and_triggers(tmp_path: Path) -> None:
         conn.execute("DROP TABLE message_expiry_marks")
         conn.execute("DROP TABLE conversation_context_settled")
         conn.execute("DROP TABLE conversation_context_state")
-        for trigger in ("message_insert", "message_text", "entity_insert", "entity_update", "entity_delete"):
-            conn.execute(f"DROP TRIGGER mention_check_{trigger}")
+        for table, events in (("message", ("insert", "text")), ("entity", ("insert", "update", "delete"))):
+            for event in events:
+                conn.execute(f"DROP TRIGGER mention_check_{table}_{event}")
+        for event in ("insert", "update", "delete"):
+            conn.execute(f"DROP TRIGGER mention_check_forward_{event}")
         conn.execute("DROP TABLE message_mentions")
         conn.execute("DROP TABLE mention_checks")
         conn.execute("DROP TABLE mention_state")

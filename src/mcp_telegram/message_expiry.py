@@ -63,8 +63,8 @@ PRUNED_TABLES = (
     "message_reactions",
     "message_entities",
     "message_mentions",
-    "mention_checks",  # after message_entities, whose delete trigger queues the message
     "message_forwards",
+    "mention_checks",  # after message_entities and message_forwards, whose delete triggers queue the message
     "message_reaction_events",
     "message_reaction_event_status",
     "message_read_facts",

@@ -1,6 +1,6 @@
 """Check stored group and channel messages against the mention search profiles.
 
-Triggers of migrations 119 and 120 queue a changed message in ``mention_checks``; all progress is in
+Triggers of migrations 119 to 121 queue a changed message in ``mention_checks``; all progress is in
 the database. Local work only: no Telegram request.
 """
 
@@ -33,11 +33,14 @@ _TICK_BUDGET_S = 20.0  # the daemon heartbeat waits for one run
 
 _QUEUED_SQL = "SELECT dialog_id,message_id FROM mention_checks ORDER BY dialog_id,message_id LIMIT ?"
 # A message that left the scope or the store reads as empty, so its mention goes.
+# Of the account's own messages only the forward source is read.
 _CANDIDATES_SQL = (
-    "SELECT k.value->>0, k.value->>1, m.sender_id, m.text, e.type, e.value FROM json_each(?) k "
-    'LEFT JOIN messages m ON m.dialog_id=k.value->>0 AND m.message_id=k.value->>1 AND m."out"=0 AND m.is_service=0 '
+    'SELECT k.value->>0, k.value->>1, m.sender_id, CASE WHEN m."out"=0 THEN m.text END, f.fwd_from_peer_id, '
+    "e.type, e.value FROM json_each(?) k "
+    "LEFT JOIN messages m ON m.dialog_id=k.value->>0 AND m.message_id=k.value->>1 AND m.is_service=0 "
+    "LEFT JOIN message_forwards f ON f.dialog_id=m.dialog_id AND f.message_id=m.message_id "
     "LEFT JOIN message_entities e ON e.dialog_id=m.dialog_id AND e.message_id=m.message_id "
-    "AND e.type IN ('text_url','mention_name') "
+    "AND m.\"out\"=0 AND e.type IN ('text_url','mention_name') "
     "ORDER BY k.key, e.offset, e.length, e.type"
 )
 _NEXT_CHUNK_END_SQL = (
@@ -46,8 +49,10 @@ _NEXT_CHUNK_END_SQL = (
 )
 _ENQUEUE_SQL = (
     "INSERT OR IGNORE INTO mention_checks SELECT dialog_id,message_id FROM messages "
-    'WHERE dialog_id<0 AND "out"=0 AND is_service=0 AND (dialog_id,message_id)>(?,?) '
-    "AND (dialog_id,message_id)<=(?,?)"
+    "WHERE dialog_id<0 AND is_service=0 AND (dialog_id,message_id)>(?,?) "
+    'AND (dialog_id,message_id)<=(?,?) AND ("out"=0 OR EXISTS ('
+    "SELECT 1 FROM message_forwards f WHERE f.dialog_id=messages.dialog_id AND f.message_id=messages.message_id "
+    "AND f.fwd_from_peer_id IS NOT NULL))"
 )
 
 type MessageKey = tuple[int, int]
@@ -61,6 +66,7 @@ class Candidate:
     sender_id: int | None
     text: str | None
     entities: tuple[tuple[str, str | None], ...]
+    forwarded_from: int | None
 
 
 def read_vocabulary(conn: sqlite3.Connection, profiles: tuple[MentionProfile, ...]) -> MentionVocabulary | None:
@@ -114,19 +120,22 @@ def enqueue_history_chunk(conn: sqlite3.Connection) -> bool:
 
 
 def _read_candidates(conn: sqlite3.Connection, keys: Sequence[MessageKey]) -> list[Candidate]:
-    messages: dict[MessageKey, tuple[int | None, str | None]] = {}
+    messages: dict[MessageKey, tuple[int | None, str | None, int | None]] = {}
     entities: dict[MessageKey, list[tuple[str, str | None]]] = {}
     rows = cast(
-        list[tuple[int, int, int | None, str | None, str | None, str | None]],
+        list[tuple[int, int, int | None, str | None, int | None, str | None, str | None]],
         conn.execute(_CANDIDATES_SQL, (json.dumps(keys),)).fetchall(),
     )
-    for dialog_id, message_id, sender_id, text, kind, value in rows:
+    for dialog_id, message_id, sender_id, text, forwarded_from, kind, value in rows:
         key = (dialog_id, message_id)
-        messages[key] = (sender_id, text)
+        messages[key] = (sender_id, text, forwarded_from)
         pairs = entities.setdefault(key, [])
         if kind is not None:
             pairs.append((kind, value))
-    return [Candidate(key, sender_id, text, tuple(entities[key])) for key, (sender_id, text) in messages.items()]
+    return [
+        Candidate(key, sender_id, text, tuple(entities[key]), forwarded_from)
+        for key, (sender_id, text, forwarded_from) in messages.items()
+    ]
 
 
 def match_queued(conn: sqlite3.Connection, matcher: MentionMatcher) -> list[tuple[Candidate, tuple[Mention, ...]]]:
@@ -134,7 +143,7 @@ def match_queued(conn: sqlite3.Connection, matcher: MentionMatcher) -> list[tupl
     queued = cast(list[tuple[int, int]], conn.execute(_QUEUED_SQL, (_BATCH,)).fetchall())
     keys = [(dialog_id, message_id) for dialog_id, message_id in queued]
     return [
-        (item, matcher.match(item.text, item.entities, (item.key[0], item.sender_id)))
+        (item, matcher.match(item.text, item.entities, (item.key[0], item.sender_id), item.forwarded_from))
         for item in _read_candidates(conn, keys)
     ]
 

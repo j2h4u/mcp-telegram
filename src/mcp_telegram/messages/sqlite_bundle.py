@@ -47,7 +47,13 @@ def _insert_sql(table: str, dataclass_type: type) -> str:
 _STORED_MESSAGE_FIELDS = tuple(field.name for field in fields(_message_contracts.StoredMessage))
 _INSERT_MESSAGE_SQL = f"INSERT OR REPLACE INTO messages ({', '.join(_STORED_MESSAGE_FIELDS)}, reply_count, is_deleted) VALUES ({', '.join(':' + name for name in _STORED_MESSAGE_FIELDS)}, :reply_count, 0)"
 _INSERT_ENTITY_SQL = _insert_sql("message_entities", _message_contracts.EntityRecord)
-_INSERT_FORWARD_SQL = _insert_sql("message_forwards", _message_contracts.ForwardRecord)
+# An upsert, not a replacement: the update trigger sees the source that was stored before.
+_UPSERT_FORWARD_SQL = (
+    "INSERT INTO message_forwards (dialog_id, message_id, fwd_from_peer_id, fwd_from_name, fwd_date, fwd_channel_post) "
+    "VALUES (:dialog_id, :message_id, :fwd_from_peer_id, :fwd_from_name, :fwd_date, :fwd_channel_post) "
+    "ON CONFLICT(dialog_id, message_id) DO UPDATE SET fwd_from_peer_id=excluded.fwd_from_peer_id, "
+    "fwd_from_name=excluded.fwd_from_name, fwd_date=excluded.fwd_date, fwd_channel_post=excluded.fwd_channel_post"
+)
 _DELETE_ENTITIES_SQL = "DELETE FROM message_entities WHERE dialog_id = ? AND message_id = ?"
 _DELETE_FORWARD_SQL = "DELETE FROM message_forwards WHERE dialog_id = ? AND message_id = ?"
 _SELECT_MESSAGE_TEXT_SQL = "SELECT text FROM messages WHERE dialog_id = ? AND message_id = ?"
@@ -1148,7 +1154,10 @@ def _delete_entity_and_forward_projections(
 ) -> None:
     id_pairs = [(item.message.dialog_id, item.message.message_id) for item in extracted]
     conn.executemany(_DELETE_ENTITIES_SQL, id_pairs)
-    conn.executemany(_DELETE_FORWARD_SQL, id_pairs)
+    conn.executemany(
+        _DELETE_FORWARD_SQL,
+        [(item.message.dialog_id, item.message.message_id) for item in extracted if item.forward is None],
+    )
 
 
 def _replace_reaction_projections(
@@ -1186,7 +1195,7 @@ def _insert_entity_and_forward_projections(
         conn.executemany(_INSERT_ENTITY_SQL, [asdict(entity) for entity in entities])
     forwards = [item.forward for item in extracted if item.forward is not None]
     if forwards:
-        conn.executemany(_INSERT_FORWARD_SQL, [asdict(forward) for forward in forwards])
+        conn.executemany(_UPSERT_FORWARD_SQL, [asdict(forward) for forward in forwards])
 
 
 def _preserve_transcribed_texts(

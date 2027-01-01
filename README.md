@@ -202,7 +202,7 @@ and Telegram-originated content. `fetch_message_media` additionally returns one 
 | `manage_draft` | Explicitly create, update, clear or restore a native cloud draft; it remains unsent until manually sent in Telegram. |
 | `manage_scheduled_message` | Create, update or cancel one native scheduled item in a selected dialog; Telegram publishes it automatically at its scheduled time. |
 | `list_conversation_changes` | List incoming human-DM edits and deletions plus durable access loss and restoration. |
-| `list_mentions` | Search the configured mention profiles, the account owner's among them, in messages of others in groups and channels. |
+| `list_mentions` | Search the configured mention profiles, the account owner's among them, in messages of others in groups and channels, and forwards from listed sources, the account's own among them. |
 | `get_usage_stats` | Summarize local MCP tool telemetry for the last 30 days. |
 | `get_dialog_stats` | Show dialog-level reaction, mention, hashtag, and forward statistics. |
 | `submit_feedback` | Write agent feedback into the local operator queue. |
