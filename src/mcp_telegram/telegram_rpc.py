@@ -160,9 +160,11 @@ from .telegram_rpc_recovery import (
     recovery_floor_release_at,
 )
 from .telegram_rpc_scheduler import (
+    AdmissionDeferral,
     AdmissionObserver,
     BudgetRejection,
     BudgetRejectionBoundary,
+    DeferralCause,
     ResendCause,
     RpcAdmission,
     RpcAdmissionClosedError,
@@ -5644,24 +5646,25 @@ class TelegramRpcGate(TelegramClient):
             self._safety.method_release_at(scope.request_method, scope.owned_attempt_id),
         )
 
-    def _difference_admission_deferral(
-        self, scope: TelegramRpcScope
-    ) -> TelegramRpcThrottled | TelegramRpcMethodRecoveryPending | None:
+    def _difference_admission_deferral(self, scope: TelegramRpcScope) -> AdmissionDeferral | None:
         if not self._is_update_difference_scope(scope):
             return None
         global_hold = self.rpc_eligibility()
-        if global_hold is not None or scope.request_method is None:
-            return global_hold
+        if global_hold is not None:
+            return AdmissionDeferral(global_hold, DeferralCause.ACCOUNT_HOLD)
+        if scope.request_method is None:
+            return None
         ledger = self._ensure_safety_ledger()
         method_hold = ledger.method_deferral(scope.request_method, scope.owned_attempt_id)
         if method_hold is not None:
-            return method_hold
+            return AdmissionDeferral(method_hold, DeferralCause.METHOD_HOLD)
         if scope.owned_attempt_id not in ledger._claimed and self._message_box.intake_due():
-            return TelegramRpcAdmissionDeferred(
+            yielded = TelegramRpcAdmissionDeferred(
                 self._scheduler_policy.admission_retry_seconds,
                 detail="Local update intake turn",
                 method_key=scope.request_method,
             )
+            return AdmissionDeferral(yielded, DeferralCause.INTAKE_YIELD)
         return None
 
     def _application_holds(self, scope: TelegramRpcScope) -> bool:
@@ -6121,6 +6124,7 @@ class TelegramRpcGate(TelegramClient):
     def _record_wire_dispatch(self, owner: _WireAttempt, permit: _WirePermit) -> None:
         if not owner.claimed and self._is_update_difference_owner(owner):
             self._message_box.difference_claimed()
+            self._admission_scheduler.record_difference_claim()
         owner.claimed += 1
         self._record_difference_claim(owner)
         owner.dispatch_at = time.monotonic()
@@ -9066,9 +9070,10 @@ class TelegramRpcGate(TelegramClient):
         if deadline is None:
             raise RuntimeError("Telegram RPC scope must carry its absolute admission deadline")
         while True:
-            deferred = self._difference_admission_deferral(scope)
-            if deferred is not None:
-                raise deferred
+            deferral = self._difference_admission_deferral(scope)
+            if deferral is not None:
+                self._admission_scheduler.record_deferral(deferral.cause)
+                raise deferral.error
             self.check_circuit()
             now = time.monotonic()
             remaining_scope_seconds = deadline - now

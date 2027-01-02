@@ -21,6 +21,7 @@ from mcp_telegram.telegram_rpc_consumers import TELEGRAM_DEMAND_CONTRACTS, Deman
 from mcp_telegram.telegram_rpc_scheduler import (
     LEGACY_DEMAND_KIND_BY_SOURCE,
     RPC_SOURCE_SERVICE_CLASS,
+    DeferralCause,
     RpcAdmission,
     RpcAdmissionClosedError,
     RpcAdmissionEvent,
@@ -860,6 +861,32 @@ def test_only_optional_forward_budget_rejection_is_debug(
     assert events == [event]
     assert len(caplog.records) == 1
     assert caplog.records[0].levelname == level
+
+
+def test_update_difference_starvation_warns_once_per_episode(caplog: pytest.LogCaptureFixture) -> None:
+    clock = [10.0]
+    scheduler = _scheduler(policy=TelegramRpcSchedulerConfig(), limiter=_ImmediateLimiter(), clock=lambda: clock[0])
+
+    def warnings_after(at: float, cause: DeferralCause = DeferralCause.INTAKE_YIELD) -> list[str]:
+        clock[0] = at
+        caplog.clear()
+        scheduler.record_deferral(cause)
+        return [record.getMessage() for record in caplog.records]
+
+    for hold in (DeferralCause.ACCOUNT_HOLD, DeferralCause.METHOD_HOLD):
+        assert warnings_after(10.0, hold) == []
+        assert warnings_after(1000.0, hold) == []
+    assert warnings_after(1000.0) == []
+    assert warnings_after(1299.0) == []
+    assert warnings_after(1300.0) == ["telegram_update_difference_starved seconds=300.000 yields=3"]
+    assert warnings_after(2000.0) == []
+    scheduler.record_difference_claim()
+    assert warnings_after(2001.0) == []
+    assert warnings_after(2301.0) == ["telegram_update_difference_starved seconds=300.000 yields=2"]
+    scheduler.record_difference_claim()
+    assert warnings_after(2302.0) == []
+    assert warnings_after(2400.0, DeferralCause.METHOD_HOLD) == []
+    assert warnings_after(2700.0) == []
 
 
 async def test_pressure_episode_reports_progress_only_after_source_drains(caplog: pytest.LogCaptureFixture) -> None:

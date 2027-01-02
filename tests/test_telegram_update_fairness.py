@@ -10,7 +10,14 @@ from telethon import types
 from telethon._updates import GapError, MessageBox, PrematureEndReason, SessionState
 from telethon._updates.messagebox import ENTRY_ACCOUNT, ENTRY_SECRET, PossibleGap, State
 
-from mcp_telegram.telegram_rpc_scheduler import TelegramRpcAdmissionDeferred
+from mcp_telegram.config import RuntimeObservationConfig
+from mcp_telegram.rpc_admission_observations import RpcAdmissionObservationAggregator
+from mcp_telegram.telegram_rpc_scheduler import (
+    RPC_SOURCE_SERVICE_CLASS,
+    TelegramRpcAdmissionDeferred,
+    TelegramRpcScope,
+    TelegramRpcSource,
+)
 from mcp_telegram.telegram_update_admission import GateMessageBox, UpdateIntakeQueue
 from tests.test_telegram_rpc_wire_integration import _WireHarness
 from tests.test_telegram_rpc_wire_integration import wire as wire
@@ -113,6 +120,50 @@ async def test_due_deadline_waits_for_queued_input_and_honors_floor(wire: _WireH
     queue.get_nowait()
     box._eligibility = lambda _method: TelegramRpcAdmissionDeferred(60, eligible_at=time.monotonic() + 60)
     assert box.get_difference() is None and ENTRY_ACCOUNT in box.getting_diff_for
+
+
+@pytest.mark.parametrize(
+    "cause,level", [("account_hold", "WARNING"), ("method_hold", "WARNING"), ("intake_yield", "DEBUG")]
+)
+async def test_deferred_difference_reports_its_cause(
+    wire: _WireHarness,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    cause: str,
+    level: str,
+) -> None:
+    gate = wire[0]
+    box, now = setup_gap(wire)
+    gate._update_loop_owner = asyncio.current_task()
+    hold = TelegramRpcAdmissionDeferred(60)
+    if cause == "account_hold":
+        monkeypatch.setattr(gate, "rpc_eligibility", lambda _method=None: hold)
+    elif cause == "method_hold":
+        monkeypatch.setattr(gate._ensure_safety_ledger(), "method_deferral", lambda *_args: hold)
+    else:
+        cast(UpdateIntakeQueue, gate._updates_queue).put_nowait(envelope(now))
+        assert box.intake_due()
+    rows: list[dict[str, object]] = []
+
+    class _Recorder:
+        def record(self, **row: object) -> None:
+            rows.append(row)
+
+    observer = RpcAdmissionObservationAggregator(_Recorder(), policy=RuntimeObservationConfig())
+    gate.set_rpc_admission_observer(observer.observe)
+    scope = TelegramRpcScope(
+        TelegramRpcSource.TELETHON_UPDATE_DIFFERENCE,
+        RPC_SOURCE_SERVICE_CLASS[TelegramRpcSource.TELETHON_UPDATE_DIFFERENCE],
+        time.monotonic() + 30,
+        asyncio.current_task(),
+        request_method="tests.Difference",
+    )
+    with caplog.at_level("DEBUG", logger="mcp_telegram.telegram_rpc_scheduler"):
+        with pytest.raises(TelegramRpcAdmissionDeferred):
+            await gate._admission_scheduler.admit(scope)
+    rejected = [record for record in caplog.records if "event=rejected" in record.message]
+    assert [(record.levelname, f"reason={cause} " in record.message) for record in rejected] == [(level, True)]
+    assert [row["reason_code"] for row in rows if row["outcome"] == "rejected"] == [cause]
 
 
 def test_gap_processing_does_not_grant_credit(wire: _WireHarness, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -242,6 +293,7 @@ async def test_late_input_yields_unsent_difference_and_preserves_gap(
             await asyncio.wait_for(preparing, 2)
         await asyncio.wait_for(received.wait(), 2)
         assert sink.frames == [] and ENTRY_ACCOUNT in box.getting_diff_for
+        assert gate._admission_scheduler._yield_episode is not None
         assert gate._main_sender.physical_connected() and gate._updates_error is None
         gate._admission_scheduler._next_write_at = 0
         gate._admission_scheduler.notify_eligibility_changed()
@@ -249,6 +301,7 @@ async def test_late_input_yields_unsent_difference_and_preserves_gap(
         await sender._prepare_state(resumed)
         assert sender.write_packet(connection._send_queue.get_nowait(), connection._send)
         assert len(sink.frames) == 1 and not box.difference_credit
+        assert gate._admission_scheduler._yield_episode is None
         resumed.future.set_result(types.updates.DifferenceEmpty(now, 2))
         async with asyncio.timeout(2):
             while ENTRY_ACCOUNT in box.getting_diff_for:

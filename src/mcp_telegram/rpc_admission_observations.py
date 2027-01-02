@@ -21,6 +21,7 @@ from .telegram_rpc_consumers import DURABLE_DEMAND_ORDER, DemandKind, telegram_r
 from .telegram_rpc_scheduler import (
     BudgetRejection,
     BudgetRejectionBoundary,
+    DeferralCause,
     ResendCause,
     RpcAdmissionEvent,
     RpcAdmissionEventKind,
@@ -251,6 +252,7 @@ _RPC_REASONS = frozenset(
         "replay",
         "flood_wait",
         "unknown",
+        *(cause.value for cause in DeferralCause),
         "RpcAdmissionSaturatedError",
         "RpcAdmissionExpiredError",
     }
