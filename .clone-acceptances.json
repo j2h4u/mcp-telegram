@@ -45,7 +45,7 @@
         ]
       },
       "jscpd": {
-        "version": "5.4.3",
+        "version": "5.4.4",
         "minTokens": 50,
         "minLines": 5,
         "maxLines": 1000000,
