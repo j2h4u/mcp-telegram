@@ -214,6 +214,20 @@ _LEGACY_DEMAND_TOKEN: ContextVar[DemandToken | None] = ContextVar("telegram_lega
 UnclassifiedTelegramRpcError = UnclassifiedTelegramDemandError
 
 
+class DeferralCause(StrEnum):
+    ACCOUNT_HOLD = "account_hold"
+    METHOD_HOLD = "method_hold"
+    INTAKE_YIELD = "intake_yield"
+
+
+@dataclass(frozen=True, slots=True)
+class AdmissionDeferral:
+    """Why unwritten work returns to its owner, and the error that owner receives."""
+
+    error: Exception
+    cause: DeferralCause
+
+
 class TelegramRpcAdmissionDeferred(TelegramRpcThrottled):
     """Recoverable local deferral raised before Telegram received the RPC."""
 
@@ -517,6 +531,8 @@ def _admission_log_level(event: RpcAdmissionEvent) -> int:
         and event.acquisition_kind is AcquisitionKind.FORWARD_NAME_LOOKUP
     ):
         return logging.DEBUG
+    if event.kind is RpcAdmissionEventKind.REJECTED and event.reason == DeferralCause.INTAKE_YIELD:
+        return logging.DEBUG
     if event.kind in {
         RpcAdmissionEventKind.REJECTED,
         RpcAdmissionEventKind.EXPIRED,
@@ -539,6 +555,14 @@ class _PressureEpisode:
     progressed: bool = False
 
 
+@dataclass(slots=True)
+class _YieldEpisode:
+    started_at: float
+    count: int = 0
+    reported: bool = False
+
+
+_DIFFERENCE_STARVATION_SECONDS = 300.0
 _ROUTINE_PRESSURE = frozenset(
     {
         (RpcAdmissionEventKind.EXPIRED, "deadline_elapsed"),
@@ -655,7 +679,7 @@ class TelegramRpcAdmissionScheduler:
         limiter: _RateLimiter,
         minimum_spacing_seconds: float,
         release_at: Callable[[TelegramRpcScope], float] = lambda _scope: 0.0,
-        deferral: Callable[[TelegramRpcScope], Exception | None] = lambda _scope: None,
+        deferral: Callable[[TelegramRpcScope], AdmissionDeferral | None] = lambda _scope: None,
         capacity_released: Callable[[], None] = lambda: None,
         observer: AdmissionObserver | None = None,
         clock: Clock = time.monotonic,
@@ -673,6 +697,7 @@ class TelegramRpcAdmissionScheduler:
         self._observer = observer
         self._clock = clock
         self._pressure: dict[_PressureKey, _PressureEpisode] = {}
+        self._yield_episode: _YieldEpisode | None = None
         self._readiness = readiness or RpcTransportReadiness()
         self._queues = {source: deque[_AdmissionTicket]() for source in TelegramRpcSource}
         self._source_cycles = {
@@ -1041,15 +1066,32 @@ class TelegramRpcAdmissionScheduler:
         """Return unwritten work to its owner when waiting would block delivery."""
         for queue in self._queues.values():
             for ticket in tuple(queue):
-                error = self._deferral(ticket.scope)
-                if error is None or ticket.state is not _TicketState.QUEUED:
+                deferral = self._deferral(ticket.scope)
+                if deferral is None or ticket.state is not _TicketState.QUEUED:
                     continue
                 ticket.state = _TicketState.DEFERRED
                 self._cancel_timer(ticket)
                 self._remove_ticket_locked(ticket)
                 if not ticket.future.done():
-                    ticket.future.set_exception(error)
-                self._emit_for_scope(RpcAdmissionEventKind.REJECTED, ticket.scope, reason="eligibility_deferred")
+                    ticket.future.set_exception(deferral.error)
+                self._emit_for_scope(RpcAdmissionEventKind.REJECTED, ticket.scope, reason=deferral.cause.value)
+                self.record_deferral(deferral.cause)
+
+    def record_deferral(self, cause: DeferralCause) -> None:
+        """Warn once when update difference polling has only yielded for too long."""
+        if cause is not DeferralCause.INTAKE_YIELD:
+            self._yield_episode = None  # a hold has its own warning
+            return
+        now = self._clock()
+        episode = self._yield_episode = self._yield_episode or _YieldEpisode(now)
+        episode.count += 1
+        seconds = now - episode.started_at
+        if not episode.reported and seconds >= _DIFFERENCE_STARVATION_SECONDS:
+            episode.reported = True
+            logger.warning("telegram_update_difference_starved seconds=%.3f yields=%d", seconds, episode.count)
+
+    def record_difference_claim(self) -> None:
+        self._yield_episode = None
 
     @staticmethod
     def _validate_limiter(limiter: _RateLimiter, minimum_spacing_seconds: float) -> None:
@@ -1438,6 +1480,8 @@ class TelegramRpcAdmissionScheduler:
 __all__ = [
     "LEGACY_DEMAND_KIND_BY_SOURCE",
     "RPC_SOURCE_SERVICE_CLASS",
+    "AdmissionDeferral",
+    "DeferralCause",
     "RpcAdmission",
     "RpcAdmissionClosedError",
     "RpcAdmissionError",
