@@ -21,6 +21,7 @@ from .sync_transactions import collect_activity_fact_changes
 
 _STOP = None
 _SLOW_QUEUE_SECONDS = 1.0
+_STALL_REPORT_SECONDS = 60.0  # a stall that goes on is reported again
 logger = logging.getLogger(__name__)
 
 
@@ -42,6 +43,37 @@ def _timed_callback(
             timing.add_writer_phase("work", (time.monotonic() - started) * 1000)
 
     return run
+
+
+class _QueueStall:
+    """Writes that waited too long behind the same backlog, reported in one line."""
+
+    def __init__(self) -> None:
+        self._waits = 0
+        self._max_wait = 0.0
+        self._started_at = 0.0
+        self._report_at = 0.0
+
+    def record(self, queue_wait: float, now: float) -> None:
+        if queue_wait < _SLOW_QUEUE_SECONDS:
+            return
+        if not self._waits:
+            self._started_at = now - queue_wait
+            self._report_at = now + _STALL_REPORT_SECONDS
+        self._waits += 1
+        self._max_wait = max(self._max_wait, queue_wait)
+
+    def report(self, now: float, *, drained: bool) -> None:
+        if not self._waits or not (drained or now >= self._report_at):
+            return
+        logger.warning(
+            "sqlite_writer_queue_slow waits=%d max_wait_seconds=%.3f duration_seconds=%.3f",
+            self._waits,
+            self._max_wait,
+            now - self._started_at,
+        )
+        self._waits = 0
+        self._max_wait = 0.0
 
 
 class SQLiteWriterContractError(RuntimeError):
@@ -168,6 +200,7 @@ class SQLiteWriter:
         conn: sqlite3.Connection | None = None
         shutdown_error: BaseException | None = None
         item = None
+        stall = _QueueStall()
         try:
             conn = open_runtime_sync_db(self._path)
             conn.row_factory = sqlite3.Row
@@ -178,14 +211,15 @@ class SQLiteWriter:
                     conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
                     return
                 callback, result, context, admitted_at = item
-                queue_wait = max(0.0, time.monotonic() - admitted_at)
+                now = time.monotonic()
+                queue_wait = max(0.0, now - admitted_at)
+                stall.record(queue_wait, now)
                 timing = context.run(current_timing)
                 if timing is not None:
                     timing.add_writer_phase("queue", queue_wait * 1000)
                     callback = _timed_callback(callback, timing)
-                if queue_wait >= _SLOW_QUEUE_SECONDS:
-                    logger.warning("sqlite_writer_queue_slow queue_wait_seconds=%.3f", queue_wait)
                 fatal = self._execute_with_activity_changes(conn, callback, context, result)
+                stall.report(time.monotonic(), drained=fatal or self._queue.empty())
                 self._loop.call_soon_threadsafe(self._slots.release)
                 item = None
                 if fatal:

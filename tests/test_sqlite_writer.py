@@ -402,7 +402,10 @@ async def test_cancelled_startup_still_closes_worker_after_repeated_cancel(
     finish.set()
     with pytest.raises(asyncio.CancelledError):
         await opening
-    assert not any(thread.name == "sync-db-writer" and thread.is_alive() for thread in threading.enumerate())
+    for thread in threading.enumerate():
+        if thread.name == "sync-db-writer":
+            thread.join(10)  # the worker reports its close just before it exits
+            assert not thread.is_alive()
 
 
 @pytest.mark.asyncio
@@ -484,12 +487,12 @@ async def test_cancelled_close_waits_for_worker_shutdown(tmp_path: Path, monkeyp
 
 
 @pytest.mark.asyncio
-async def test_slow_queue_wait_is_logged_without_callback_details(
+async def test_one_stall_is_logged_in_one_line_without_callback_details(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    writer = await SQLiteWriter.open(_database(tmp_path), capacity=2)
+    writer = await SQLiteWriter.open(_database(tmp_path), capacity=3)
 
     class FakeClock:
         now = 100.0
@@ -508,19 +511,33 @@ async def test_slow_queue_wait_is_logged_without_callback_details(
     first = asyncio.create_task(writer.run(hold_worker))
     try:
         assert await asyncio.to_thread(first_started.wait, 60)
-        second = asyncio.create_task(writer.run(lambda _conn: None))
+        waiting = [asyncio.create_task(writer.run(lambda _conn: None)) for _ in range(2)]
         await asyncio.sleep(0.02)
         clock.now = 101.25
         with caplog.at_level(logging.WARNING, logger="mcp_telegram.sqlite_writer"):
             finish_first.set()
             await first
-            await second
+            await asyncio.gather(*waiting)
+            await writer.aclose()
         records = [record for record in caplog.records if record.name == "mcp_telegram.sqlite_writer"]
-        assert len(records) == 1
-        assert records[0].message == "sqlite_writer_queue_slow queue_wait_seconds=1.250"
+        assert [record.message for record in records] == [
+            "sqlite_writer_queue_slow waits=2 max_wait_seconds=1.250 duration_seconds=1.250"
+        ]
     finally:
         finish_first.set()
         await writer.aclose()
+
+
+def test_long_stall_is_reported_once_a_minute(caplog: pytest.LogCaptureFixture) -> None:
+    stall = sqlite_writer._QueueStall()
+    for second in range(150):
+        stall.record(90.0, 1000.0 + second)
+        stall.report(1000.0 + second, drained=False)
+    assert [record.getMessage().split()[1] for record in caplog.records] == ["waits=61", "waits=61"]
+    stall.report(1150.0, drained=True)
+    stall.record(0.5, 1151.0)
+    stall.report(1151.0, drained=True)
+    assert [record.getMessage().split()[1] for record in caplog.records] == ["waits=61", "waits=61", "waits=28"]
 
 
 @pytest.mark.asyncio
